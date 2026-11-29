@@ -1275,20 +1275,40 @@ setInterval(async () => {
 
     if (!schedules || schedules.length === 0) return;
 
+    // Compute current date/time/weekday in Thailand time (Asia/Bangkok, UTC+7)
     const now = new Date();
-    const currentHours = String(now.getHours()).padStart(2, '0');
-    const currentMinutes = String(now.getMinutes()).padStart(2, '0');
+    const bkkFormatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Bangkok',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'long',
+      hour12: false
+    });
+    const parts = Object.fromEntries(bkkFormatter.formatToParts(now).map((p) => [p.type, p.value]));
+    const currentHours = parts.hour === '24' ? '00' : parts.hour;
+    const currentMinutes = parts.minute;
     const currentTimeStr = `${currentHours}:${currentMinutes}`;
-    const daysMap = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const currentDay = daysMap[now.getDay()];
-    const currentDateStr = now.toISOString().slice(0, 10);
+    const currentDay = (parts.weekday || '').toLowerCase();
+    const currentDateStr = `${parts.year}-${parts.month}-${parts.day}`;
 
     for (const sched of schedules) {
       const schedTime = sched.schedule_time || '02:00';
       if (schedTime !== currentTimeStr) continue;
 
-      if (sched.last_run_at && sched.last_run_at.slice(0, 10) === currentDateStr && sched.last_run_at.slice(11, 16) === currentTimeStr) {
-        continue;
+      if (sched.last_run_at) {
+        try {
+          const lastRunParts = Object.fromEntries(
+            bkkFormatter.formatToParts(new Date(sched.last_run_at)).map((p) => [p.type, p.value])
+          );
+          const lastDateStr = `${lastRunParts.year}-${lastRunParts.month}-${lastRunParts.day}`;
+          const lastTimeStr = `${lastRunParts.hour === '24' ? '00' : lastRunParts.hour}:${lastRunParts.minute}`;
+          if (lastDateStr === currentDateStr && lastTimeStr === currentTimeStr) {
+            continue;
+          }
+        } catch {}
       }
 
       let shouldRun = false;

@@ -82,6 +82,10 @@ import {
   resolveExternalDatasetCatalogInfo
 } from '../data/externalAgencyCatalog';
 import {
+  ApiSchedulePickerPanel,
+  formatScheduleSummary
+} from '../components/ApiSchedulePickerPanel';
+import {
   runFourStepCleansingPipeline,
   THAILAND_77_PROVINCES,
   type DataHealthMetrics,
@@ -236,7 +240,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [isProcessingCleansing, setIsProcessingCleansing] = useState<boolean>(false);
 
   // API Scheduler Form State
-  const [newSchedule, setNewSchedule] = useState({
+  const [newSchedule, setNewSchedule] = useState<{
+    datasetName: string;
+    endpointUrl: string;
+    httpMethod: string;
+    headers: string;
+    scheduleType: string;
+    scheduleTime: string;
+    scheduleDays: string[];
+    customDates: string[];
+  }>({
     datasetName: '',
     endpointUrl: '',
     httpMethod: 'GET',
@@ -244,8 +257,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     scheduleType: 'daily',
     scheduleTime: '02:00',
     scheduleDays: ['monday', 'thursday'],
-    customDates: ''
+    customDates: []
   });
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [editingScheduleDatasetId, setEditingScheduleDatasetId] = useState<string | null>(null);
   const [isSyncingApiNow, setIsSyncingApiNow] = useState<boolean>(false);
 
   // Drill-down Import Action Bar Drawer: 'none' | 'file' | 'api' | 'mdc_file'
@@ -956,6 +971,25 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       alert('กรุณาระบุ Endpoint URL ให้ครบถ้วน');
       return;
     }
+    if (newSchedule.scheduleType === 'weekly' && newSchedule.scheduleDays.length === 0) {
+      alert('กรุณาเลือกอย่างน้อย 1 วันในสัปดาห์ (จันทร์ – อาทิตย์)');
+      return;
+    }
+    if (newSchedule.scheduleType === 'custom_calendar' && newSchedule.customDates.length === 0) {
+      alert('กรุณาคลิกเลือกอย่างน้อย 1 วันที่บนปฏิทิน');
+      return;
+    }
+
+    let parsedHeaders: Record<string, any> = {};
+    if (newSchedule.headers.trim()) {
+      try {
+        parsedHeaders = JSON.parse(newSchedule.headers);
+      } catch {
+        alert('รูปแบบ Headers JSON ไม่ถูกต้อง');
+        return;
+      }
+    }
+
     const dsName = importMeta.datasetName.trim() || newSchedule.datasetName.trim() || 'ชุดข้อมูล API Service';
     const schedId = `sched_${Date.now()}`;
     const datasetId = `api_${Date.now()}`;
@@ -966,11 +1000,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       datasetName: dsName,
       endpointUrl: newSchedule.endpointUrl,
       httpMethod: newSchedule.httpMethod,
-      headers: newSchedule.headers ? JSON.parse(newSchedule.headers) : {},
+      headers: parsedHeaders,
       scheduleType: newSchedule.scheduleType,
       scheduleTime: newSchedule.scheduleTime,
       scheduleDays: newSchedule.scheduleDays,
-      customDates: newSchedule.customDates ? [newSchedule.customDates] : [],
+      customDates: newSchedule.customDates,
       isActive: true,
       lastStatus: 'pending',
       lastMessage: 'รอรอบการทำงาน'
@@ -1023,35 +1057,107 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       cleanImmediately: true,
       apiKey: ''
     });
+    setNewSchedule({
+      datasetName: '',
+      endpointUrl: '',
+      httpMethod: 'GET',
+      headers: '',
+      scheduleType: 'daily',
+      scheduleTime: '02:00',
+      scheduleDays: ['monday', 'thursday'],
+      customDates: []
+    });
   };
 
-  // Handle Create API Schedule
+  // Start Editing an existing API Schedule
+  const handleStartEditApiSchedule = (sched: any) => {
+    setEditingScheduleId(sched.id);
+    setEditingScheduleDatasetId(sched.datasetId || `api_${Date.now()}`);
+    setNewSchedule({
+      datasetName: sched.datasetName || '',
+      endpointUrl: sched.endpointUrl || '',
+      httpMethod: sched.httpMethod || 'GET',
+      headers:
+        sched.headers && Object.keys(sched.headers).length > 0
+          ? JSON.stringify(sched.headers)
+          : '',
+      scheduleType: sched.scheduleType || 'daily',
+      scheduleTime: sched.scheduleTime || '02:00',
+      scheduleDays:
+        Array.isArray(sched.scheduleDays) && sched.scheduleDays.length > 0
+          ? sched.scheduleDays
+          : ['monday', 'thursday'],
+      customDates: Array.isArray(sched.customDates) ? sched.customDates.filter(Boolean).sort() : []
+    });
+  };
+
+  const handleCancelEditApiSchedule = () => {
+    setEditingScheduleId(null);
+    setEditingScheduleDatasetId(null);
+    setNewSchedule({
+      datasetName: '',
+      endpointUrl: '',
+      httpMethod: 'GET',
+      headers: '',
+      scheduleType: 'daily',
+      scheduleTime: '02:00',
+      scheduleDays: ['monday', 'thursday'],
+      customDates: []
+    });
+  };
+
+  // Handle Create or Update API Schedule
   const handleCreateApiSchedule = async () => {
     if (!newSchedule.datasetName.trim() || !newSchedule.endpointUrl.trim()) {
       alert('กรุณาระบุชื่อชุดข้อมูลและ Endpoint URL ให้ครบถ้วน');
       return;
     }
+    if (newSchedule.scheduleType === 'weekly' && newSchedule.scheduleDays.length === 0) {
+      alert('กรุณาเลือกอย่างน้อย 1 วันในสัปดาห์ (จันทร์ – อาทิตย์)');
+      return;
+    }
+    if (newSchedule.scheduleType === 'custom_calendar' && newSchedule.customDates.length === 0) {
+      alert('กรุณาคลิกเลือกอย่างน้อย 1 วันที่บนปฏิทิน');
+      return;
+    }
 
+    let parsedHeaders: Record<string, any> = {};
+    if (newSchedule.headers.trim()) {
+      try {
+        parsedHeaders = JSON.parse(newSchedule.headers);
+      } catch {
+        alert('รูปแบบ Headers JSON ไม่ถูกต้อง');
+        return;
+      }
+    }
+
+    const isEditing = Boolean(editingScheduleId);
     const payload = {
-      id: `sched_${Date.now()}`,
-      datasetId: `api_${Date.now()}`,
+      id: editingScheduleId || `sched_${Date.now()}`,
+      datasetId: editingScheduleDatasetId || `api_${Date.now()}`,
       datasetName: newSchedule.datasetName,
       endpointUrl: newSchedule.endpointUrl,
       httpMethod: newSchedule.httpMethod,
-      headers: newSchedule.headers ? JSON.parse(newSchedule.headers) : {},
+      headers: parsedHeaders,
       scheduleType: newSchedule.scheduleType,
       scheduleTime: newSchedule.scheduleTime,
       scheduleDays: newSchedule.scheduleDays,
-      customDates: newSchedule.customDates ? [newSchedule.customDates] : [],
+      customDates: newSchedule.customDates,
       isActive: true,
       lastStatus: 'pending',
-      lastMessage: 'รอรอบการทำงาน'
+      lastMessage: isEditing ? 'อัปเดตรอบเวลาแล้ว รอรอบการทำงาน' : 'รอรอบการทำงาน'
     };
 
     const ok = await saveApiScheduleToApi(payload);
     if (ok) {
       await loadPoolData();
-      showToast(`🔌 บันทึกการตั้งเวลารอบดึงข้อมูล API สำหรับ "${newSchedule.datasetName}" สำเร็จ!`);
+      showToast(
+        isEditing
+          ? `✏️ อัปเดตรอบเวลาดึงข้อมูล API สำหรับ "${newSchedule.datasetName}" สำเร็จ!`
+          : `🔌 บันทึกการตั้งเวลารอบดึงข้อมูล API สำหรับ "${newSchedule.datasetName}" สำเร็จ!`
+      );
+      setEditingScheduleId(null);
+      setEditingScheduleDatasetId(null);
       setNewSchedule({
         datasetName: '',
         endpointUrl: '',
@@ -1060,7 +1166,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         scheduleType: 'daily',
         scheduleTime: '02:00',
         scheduleDays: ['monday', 'thursday'],
-        customDates: ''
+        customDates: []
       });
     }
   };
@@ -3033,6 +3139,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       </div>
 
+                      <ApiSchedulePickerPanel
+                        scheduleType={newSchedule.scheduleType}
+                        scheduleDays={newSchedule.scheduleDays}
+                        customDates={newSchedule.customDates}
+                        scheduleTime={newSchedule.scheduleTime}
+                        onChangeDays={(days) => setNewSchedule({ ...newSchedule, scheduleDays: days })}
+                        onChangeDates={(dates) => setNewSchedule({ ...newSchedule, customDates: dates })}
+                      />
+
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                         <button
                           onClick={() => setImportDrawer('none')}
@@ -4487,27 +4602,90 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </div>
                         </div>
 
-                        <button
-                          onClick={handleCreateApiSchedule}
-                          style={{
-                            marginTop: '8px',
-                            background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '12px',
-                            borderRadius: '12px',
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px'
-                          }}
-                        >
-                          <Plus size={16} />
-                          บันทึกการตั้งเวลารอบดึงข้อมูล
-                        </button>
+                        <ApiSchedulePickerPanel
+                          scheduleType={newSchedule.scheduleType}
+                          scheduleDays={newSchedule.scheduleDays}
+                          customDates={newSchedule.customDates}
+                          scheduleTime={newSchedule.scheduleTime}
+                          onChangeDays={(days) => setNewSchedule({ ...newSchedule, scheduleDays: days })}
+                          onChangeDates={(dates) => setNewSchedule({ ...newSchedule, customDates: dates })}
+                        />
+
+                        {editingScheduleId && (
+                          <div
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: '10px',
+                              background: '#eff6ff',
+                              border: '1px solid #bfdbfe',
+                              fontSize: '12px',
+                              color: '#1d4ed8',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center'
+                            }}
+                          >
+                            <span>✏️ กำลังแก้ไขรอบเวลา: <strong>{newSchedule.datasetName || editingScheduleId}</strong></span>
+                            <button
+                              type="button"
+                              onClick={handleCancelEditApiSchedule}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#64748b',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ยกเลิกการแก้ไข
+                            </button>
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+                          {editingScheduleId && (
+                            <button
+                              type="button"
+                              onClick={handleCancelEditApiSchedule}
+                              style={{
+                                padding: '12px 16px',
+                                borderRadius: '12px',
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#475569',
+                                fontSize: '13px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ยกเลิก
+                            </button>
+                          )}
+                          <button
+                            onClick={handleCreateApiSchedule}
+                            style={{
+                              flex: 1,
+                              background: editingScheduleId
+                                ? 'linear-gradient(135deg, #059669, #047857)'
+                                : 'linear-gradient(135deg, #0284c7, #0369a1)',
+                              color: '#ffffff',
+                              border: 'none',
+                              padding: '12px',
+                              borderRadius: '12px',
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '8px'
+                            }}
+                          >
+                            {editingScheduleId ? <Check size={16} /> : <Plus size={16} />}
+                            {editingScheduleId ? 'บันทึกการแก้ไขรอบเวลา' : 'บันทึกการตั้งเวลารอบดึงข้อมูล'}
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -4518,98 +4696,141 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </h3>
 
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        {apiSchedules.map((sched) => (
-                          <div
-                            key={sched.id}
-                            style={{
-                              padding: '16px',
-                              borderRadius: '14px',
-                              background: '#ffffff',
-                              border: '1px solid #e2e8f0',
-                              boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                              <div>
-                                <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                                  {sched.datasetName}
-                                </h4>
-                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', wordBreak: 'break-all' }}>
-                                  {sched.endpointUrl}
-                                </div>
-                              </div>
-
-                              <span
-                                style={{
-                                  fontSize: '11px',
-                                  fontWeight: 700,
-                                  padding: '2px 8px',
-                                  borderRadius: '10px',
-                                  background: sched.lastStatus === 'success' ? '#d1fae5' : '#fef3c7',
-                                  color: sched.lastStatus === 'success' ? '#059669' : '#b45309'
-                                }}
-                              >
-                                {sched.lastStatus === 'success' ? 'ดึงสำเร็จ' : 'รอทำงาน'}
-                              </span>
-                            </div>
-
+                        {apiSchedules.map((sched) => {
+                          const summary = formatScheduleSummary(sched);
+                          const isBeingEdited = editingScheduleId === sched.id;
+                          return (
                             <div
+                              key={sched.id}
                               style={{
-                                marginTop: '12px',
-                                paddingTop: '10px',
-                                borderTop: '1px solid #f1f5f9',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                fontSize: '12px',
-                                color: '#64748b'
+                                padding: '16px',
+                                borderRadius: '14px',
+                                background: isBeingEdited ? '#eff6ff' : '#ffffff',
+                                border: isBeingEdited ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                                boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
                               }}
                             >
-                              <div>
-                                รอบ: {sched.scheduleType === 'daily' ? 'รายวัน' : 'รายสัปดาห์'} เวลา {sched.scheduleTime} น.
-                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                                <div>
+                                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                                    {sched.datasetName}
+                                  </h4>
+                                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', wordBreak: 'break-all' }}>
+                                    {sched.endpointUrl}
+                                  </div>
+                                </div>
 
-                              <div style={{ display: 'flex', gap: '8px' }}>
-                                <button
-                                  onClick={() => handleSyncApiNow(sched.id)}
-                                  disabled={isSyncingApiNow}
+                                <span
                                   style={{
-                                    background: '#0284c7',
-                                    color: '#ffffff',
-                                    border: 'none',
-                                    padding: '5px 10px',
-                                    borderRadius: '8px',
                                     fontSize: '11px',
                                     fontWeight: 700,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px'
+                                    padding: '2px 8px',
+                                    borderRadius: '10px',
+                                    background: sched.lastStatus === 'success' ? '#d1fae5' : '#fef3c7',
+                                    color: sched.lastStatus === 'success' ? '#059669' : '#b45309',
+                                    flexShrink: 0
                                   }}
                                 >
-                                  <Sparkles size={12} />
-                                  Sync Now
-                                </button>
-                                <button
-                                  onClick={async () => {
-                                    if (confirm('คุณต้องการลบรอบเวลานี้ใช่หรือไม่?')) {
-                                      await deleteApiScheduleFromApi(sched.id);
-                                      await loadPoolData();
-                                    }
-                                  }}
-                                  style={{
-                                    background: 'transparent',
-                                    border: 'none',
-                                    color: '#ef4444',
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  <Trash2 size={14} />
-                                </button>
+                                  {sched.lastStatus === 'success' ? 'ดึงสำเร็จ' : 'รอทำงาน'}
+                                </span>
+                              </div>
+
+                              <div
+                                style={{
+                                  marginTop: '12px',
+                                  paddingTop: '10px',
+                                  borderTop: '1px solid #f1f5f9',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: '8px',
+                                  fontSize: '12px',
+                                  color: '#475569'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                      padding: '2px 9px',
+                                      borderRadius: '10px',
+                                      background: summary.badgeBg,
+                                      color: summary.badgeColor
+                                    }}
+                                  >
+                                    {summary.badge}
+                                  </span>
+                                  <span>{summary.detail}</span>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditApiSchedule(sched)}
+                                    style={{
+                                      background: '#f8fafc',
+                                      color: '#334155',
+                                      border: '1px solid #cbd5e1',
+                                      padding: '5px 10px',
+                                      borderRadius: '8px',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '4px'
+                                    }}
+                                  >
+                                    <Edit2 size={12} />
+                                    แก้ไข
+                                  </button>
+                                  <button
+                                    onClick={() => handleSyncApiNow(sched.id)}
+                                    disabled={isSyncingApiNow}
+                                    style={{
+                                      background: '#0284c7',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      padding: '5px 10px',
+                                      borderRadius: '8px',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '4px'
+                                    }}
+                                  >
+                                    <Sparkles size={12} />
+                                    Sync Now
+                                  </button>
+                                  <button
+                                    onClick={async () => {
+                                      if (confirm('คุณต้องการลบรอบเวลานี้ใช่หรือไม่?')) {
+                                        if (editingScheduleId === sched.id) {
+                                          handleCancelEditApiSchedule();
+                                        }
+                                        await deleteApiScheduleFromApi(sched.id);
+                                        await loadPoolData();
+                                      }
+                                    }}
+                                    style={{
+                                      background: 'transparent',
+                                      border: 'none',
+                                      color: '#ef4444',
+                                      cursor: 'pointer'
+                                    }}
+                                    title="ลบรอบเวลานี้"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
