@@ -299,6 +299,65 @@ async function initMdcTables(pool) {
   `);
   console.log('[PostgreSQL] Tables in "DB-MDC" are ready!');
 
+  // Ensure source_website column exists on older DBs and upsert central_datasets_seed.json into PostgreSQL
+  try {
+    await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
+  } catch {}
+  try {
+    const seedCandidates = [
+      path.resolve(process.cwd(), 'data_seed/central_datasets_seed.json'),
+      path.resolve(process.cwd(), 'data/central_datasets_seed.json')
+    ];
+    const seedFile = seedCandidates.find((p) => fs.existsSync(p));
+    if (seedFile) {
+      const rawSeeds = JSON.parse(fs.readFileSync(seedFile, 'utf8'));
+      const nowSeed = new Date().toISOString();
+      for (const s of rawSeeds) {
+        await pool.query(
+          `INSERT INTO central_dataset_pool
+            (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+           ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            category = EXCLUDED.category,
+            domain_id = EXCLUDED.domain_id,
+            source_type = EXCLUDED.source_type,
+            source_agency = EXCLUDED.source_agency,
+            source_website = EXCLUDED.source_website,
+            row_count = EXCLUDED.row_count,
+            column_count = EXCLUDED.column_count,
+            columns_json = EXCLUDED.columns_json,
+            raw_data_json = EXCLUDED.raw_data_json,
+            cleansed_data_json = EXCLUDED.cleansed_data_json,
+            is_cleansed = EXCLUDED.is_cleansed,
+            is_ready_for_synergy = EXCLUDED.is_ready_for_synergy,
+            updated_at = EXCLUDED.updated_at`,
+          [
+            s.id,
+            s.name,
+            s.category || 'external_agency',
+            s.domain_id || 'moral-index',
+            s.source_type || 'API / Open Data',
+            s.source_agency || 'หน่วยงานภายนอก',
+            s.source_website || '',
+            s.row_count || 0,
+            s.column_count || 0,
+            s.columns_json || '[]',
+            s.raw_data_json || '[]',
+            s.cleansed_data_json || '[]',
+            s.is_cleansed ?? 1,
+            s.is_ready_for_synergy ?? 1,
+            s.created_at || nowSeed,
+            s.updated_at || nowSeed
+          ]
+        );
+      }
+      console.log(`[PostgreSQL] Synced ${rawSeeds.length} central external datasets into DB-MDC from ${path.basename(path.dirname(seedFile))}/central_datasets_seed.json`);
+    }
+  } catch (err) {
+    console.warn('[PostgreSQL] Bootstrap central_dataset_pool error:', err.message);
+  }
+
   // Seed coffee groups if table is empty
   const grpCountRes = await pool.query('SELECT COUNT(*) as cnt FROM pilot_coffee_groups');
   if (Number(grpCountRes.rows[0]?.cnt || 0) === 0) {
@@ -856,10 +915,14 @@ try {
   db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN source_website TEXT DEFAULT '';").run();
 } catch (e) {}
 
-// Seed default external datasets if table is empty
+// Seed default external datasets from seed file (checks data_seed in Docker or data locally)
 try {
-  const centralSeedFile = path.resolve(process.cwd(), 'data/central_datasets_seed.json');
-  if (fs.existsSync(centralSeedFile)) {
+  const seedCandidates = [
+    path.resolve(process.cwd(), 'data_seed/central_datasets_seed.json'),
+    path.resolve(process.cwd(), 'data/central_datasets_seed.json')
+  ];
+  const centralSeedFile = seedCandidates.find((p) => fs.existsSync(p));
+  if (centralSeedFile) {
     const rawSeeds = JSON.parse(fs.readFileSync(centralSeedFile, 'utf8'));
     const now = new Date().toISOString();
     const insertStmt = db.prepare(`

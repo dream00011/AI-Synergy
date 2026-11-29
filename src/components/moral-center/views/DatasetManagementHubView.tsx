@@ -78,6 +78,10 @@ import {
   type ExternalDatasetInput
 } from '../data/dataCompatibilityEvaluator';
 import {
+  SYNERGY_DOMAIN_META,
+  resolveExternalDatasetCatalogInfo
+} from '../data/externalAgencyCatalog';
+import {
   runFourStepCleansingPipeline,
   THAILAND_77_PROVINCES,
   type DataHealthMetrics,
@@ -285,10 +289,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Topic filter for MDC internal stories
   const [mdcTopicFilter, setMdcTopicFilter] = useState<'all' | 'moral-index' | 'life-capital' | 'moral-credit' | 'moral-lecturers'>('all');
 
-  // Topic filter for External stories
-  const [externalTopicFilter, setExternalTopicFilter] = useState<string>('all');
+  // Domain filter for External datasets by 4 Synergy Menus ('all' | DomainId) + Agency/Table Search
+  const [externalTopicFilter, setExternalTopicFilter] = useState<'all' | DomainId>('all');
+  const [externalAgencySearch, setExternalAgencySearch] = useState<string>('');
 
-  // Preview Data Modal State
+  // Inline Table Preview Refs (no popup dialog)
+  const mdcInlineTableZoneRef = useRef<HTMLDivElement | null>(null);
+  const extInlineTableZoneRef = useRef<HTMLDivElement | null>(null);
+
+  // Inline Table Preview State (shown in bottom zone of each section, no popup)
   const [previewModal, setPreviewModal] = useState<{
     isOpen: boolean;
     tableName?: string;
@@ -571,47 +580,113 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return MDC_CORE_DATASETS.filter((d) => d.domainId === mdcTopicFilter);
   }, [mdcTopicFilter]);
 
-  // Grouped external datasets by agency & externalTopicFilter
+  // Total unique Primary Agencies across all external datasets
+  const totalPrimaryAgenciesCount = useMemo(() => {
+    const agencies = new Set<string>();
+    for (const ds of poolDatasets) {
+      agencies.add(resolveExternalDatasetCatalogInfo(ds).primaryAgency);
+    }
+    return agencies.size;
+  }, [poolDatasets]);
+
+  // Domain counts for the 4 Synergy Menu filter chips in External Datasets
+  const externalDomainCounts = useMemo(() => {
+    const counts: Record<DomainId, number> = {
+      'moral-index': 0,
+      'life-capital': 0,
+      'moral-credit': 0,
+      'moral-lecturers': 0
+    };
+    for (const ds of poolDatasets) {
+      const meta = resolveExternalDatasetCatalogInfo(ds);
+      for (const dom of meta.synergyDomains) {
+        counts[dom] = (counts[dom] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [poolDatasets]);
+
+  // Grouped external datasets by Primary Agency, 4 Synergy Menus filter, status filter, and search
   const agencyGroupedDatasets = useMemo(() => {
+    const searchQ = externalAgencySearch.trim().toLowerCase();
+
     const filtered = poolDatasets.filter((ds) => {
       if (externalDataFilter === 'ready' && !ds.isReadyForSynergy) return false;
       if (externalDataFilter === 'raw' && ds.isReadyForSynergy) return false;
+
+      const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
+
       if (externalTopicFilter !== 'all') {
-        const agencyLower = (ds.sourceAgency || '').toLowerCase();
-        const nameLower = (ds.name || '').toLowerCase();
-        if (externalTopicFilter === 'economy' && !agencyLower.includes('ธปท') && !agencyLower.includes('ธนาคาร') && !nameLower.includes('หนี้') && !nameLower.includes('การเงิน')) return false;
-        if (externalTopicFilter === 'traffic' && !agencyLower.includes('ควบคุมโรค') && !agencyLower.includes('thairsc') && !nameLower.includes('อุบัติเหตุ')) return false;
-        if (externalTopicFilter === 'crime' && !agencyLower.includes('ตำรวจ') && !agencyLower.includes('สตช') && !nameLower.includes('อาชญา') && !nameLower.includes('คดี')) return false;
-        if (externalTopicFilter === 'poverty' && !agencyLower.includes('พม') && !agencyLower.includes('tpmap') && !nameLower.includes('ยากจน') && !nameLower.includes('เปราะบาง')) return false;
-        if (externalTopicFilter === 'integrity' && !agencyLower.includes('ป.ป.ช') && !agencyLower.includes('ปปช') && !nameLower.includes('ita') && !nameLower.includes('ทุจริต') && !nameLower.includes('โปร่งใส')) return false;
-        if (externalTopicFilter === 'volunteer' && !agencyLower.includes('สถิติ') && !nameLower.includes('จิตอาสา') && !nameLower.includes('บริจาค')) return false;
-        if (externalTopicFilter === 'family_elderly' && !agencyLower.includes('ผู้สูงอายุ') && !agencyLower.includes('พอช') && !nameLower.includes('ผู้สูงอายุ') && !nameLower.includes('ครอบครัว') && !nameLower.includes('บ้านมั่นคง') && !nameLower.includes('เบี้ยยังชีพ')) return false;
-        if (externalTopicFilter === 'environment' && !agencyLower.includes('มลพิษ') && !nameLower.includes('ขยะ') && !nameLower.includes('สิ่งแวดล้อม') && !nameLower.includes('pm2.5')) return false;
-        if (externalTopicFilter === 'community' && !agencyLower.includes('พัฒนาชุมชน') && !nameLower.includes('ออมทรัพย์')) return false;
+        if (!catalogMeta.synergyDomains.includes(externalTopicFilter)) return false;
       }
+
+      if (searchQ) {
+        const haystacks = [
+          catalogMeta.primaryAgency,
+          catalogMeta.agencyShort,
+          ds.sourceAgency || '',
+          ds.name || '',
+          ds.id || '',
+          ...catalogMeta.synergySubtopics.map((s) => s.topic)
+        ];
+        if (!haystacks.some((h) => h.toLowerCase().includes(searchQ))) return false;
+      }
+
       return true;
     });
 
-    const groups: Record<string, { agency: string; website: string; datasets: any[] }> = {};
+    const groups: Record<
+      string,
+      {
+        agency: string;
+        agencyShort: string;
+        website: string;
+        domains: Set<DomainId>;
+        datasets: Array<any>;
+      }
+    > = {};
+
     for (const ds of filtered) {
-      const agency = ds.sourceAgency || 'หน่วยงานทั่วไป';
-      if (!groups[agency]) {
-        groups[agency] = {
-          agency,
-          website: ds.sourceWebsite || '',
+      const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
+      const agencyKey = catalogMeta.primaryAgency;
+      if (!groups[agencyKey]) {
+        groups[agencyKey] = {
+          agency: agencyKey,
+          agencyShort: catalogMeta.agencyShort,
+          website: catalogMeta.agencyWebsite || ds.sourceWebsite || '',
+          domains: new Set<DomainId>(),
           datasets: []
         };
       }
-      if (!groups[agency].website && ds.sourceWebsite) {
-        groups[agency].website = ds.sourceWebsite;
+      if (!groups[agencyKey].website && (ds.sourceWebsite || catalogMeta.agencyWebsite)) {
+        groups[agencyKey].website = catalogMeta.agencyWebsite || ds.sourceWebsite || '';
       }
-      groups[agency].datasets.push(ds);
+      for (const dom of catalogMeta.synergyDomains) {
+        groups[agencyKey].domains.add(dom);
+      }
+      groups[agencyKey].datasets.push({
+        ...ds,
+        _catalogMeta: catalogMeta
+      });
     }
-    return Object.values(groups);
-  }, [poolDatasets, externalDataFilter, externalTopicFilter]);
 
-  // Open Preview for Internal Table (DuckDB / SQLite)
-  const handleOpenInternalTablePreview = (table: { id: string; name: string; rowCount: number; colCount: number; engine: string }, domainTitle: string) => {
+    return Object.values(groups)
+      .map((g) => ({
+        ...g,
+        domains: Array.from(g.domains)
+      }))
+      .sort((a, b) => b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th'));
+  }, [poolDatasets, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+
+  // Open Inline Table Preview for Internal Table (DuckDB / SQLite) - renders in bottom zone below 4 domains
+  const handleOpenInternalTablePreview = (
+    table: { id: string; name: string; rowCount: number; colCount: number; engine: string },
+    domainTitle: string
+  ) => {
+    if (previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === table.id) {
+      setPreviewModal((prev) => ({ ...prev, isOpen: false }));
+      return;
+    }
     setPreviewModal({
       isOpen: true,
       tableName: table.id,
@@ -627,16 +702,24 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     });
     setPreviewSearch('');
     setPreviewPage(1);
+    setTimeout(() => {
+      mdcInlineTableZoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
-  // Open Preview for External Dataset
+  // Open Inline Table Preview for External Dataset - renders in bottom zone below Agency cards
   const handleOpenExternalDatasetPreview = (ds: any) => {
+    if (previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id) {
+      setPreviewModal((prev) => ({ ...prev, isOpen: false }));
+      return;
+    }
+    const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
     setPreviewModal({
       isOpen: true,
       tableName: ds.id,
       displayName: ds.name,
-      sourceAgency: ds.sourceAgency,
-      sourceWebsite: ds.sourceWebsite || '',
+      sourceAgency: ds.sourceAgency || catalogMeta.primaryAgency,
+      sourceWebsite: ds.sourceWebsite || catalogMeta.agencyWebsite || '',
       isCustom: true,
       rawData: ds.rawDataSnippet || [],
       cleansedData: ds.cleansedDataSnippet || [],
@@ -646,6 +729,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     });
     setPreviewSearch('');
     setPreviewPage(1);
+    setTimeout(() => {
+      extInlineTableZoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   // On-demand Cleanse for Raw Dataset
@@ -1747,15 +1833,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       }}
                     >
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontSize: '11px', fontWeight: 800, color: '#4338ca', background: '#e0e7ff', padding: '3px 10px', borderRadius: '12px' }}>
-                            🗂️ REPOSITORY SECTIONS
-                          </span>
-                          <span style={{ fontSize: '12px', color: '#64748b' }}>
-                            เลือกหมวดหมู่ข้อมูลเพื่อเจาะลึกดูรายละเอียดเป็นเรื่อง ๆ
-                          </span>
-                        </div>
-                        <h3 style={{ margin: '6px 0 0 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                        <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
                           คลังชุดข้อมูลกลาง (Central Dataset Repository)
                         </h3>
                       </div>
@@ -1766,6 +1844,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           onClick={() => {
                             setPoolViewSection('mdc_core');
                             setImportDrawer('none');
+                            setPreviewModal((prev) => ({ ...prev, isOpen: false }));
                           }}
                           style={{
                             display: 'flex',
@@ -1813,6 +1892,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           onClick={() => {
                             setPoolViewSection('external');
                             setImportDrawer('none');
+                            setPreviewModal((prev) => ({ ...prev, isOpen: false }));
                           }}
                           style={{
                             display: 'flex',
@@ -1837,7 +1917,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               ข้อมูลภายนอก
                             </div>
                             <div style={{ fontSize: '11px', fontWeight: 600, opacity: 0.85 }}>
-                              หน่วยงานพันธมิตร (ธปท., ThaiRSC, สตช., TPMAP, พช.)
+                              แยกหมวดหมู่ตามหน่วยงานพันธมิตร ({totalPrimaryAgenciesCount} หน่วยงาน)
                             </div>
                           </div>
                           <span
@@ -1851,7 +1931,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               marginLeft: '4px'
                             }}
                           >
-                            {poolDatasets.length} ชุดข้อมูล
+                            {poolDatasets.length} ตาราง
                           </span>
                         </button>
                       </div>
@@ -3182,55 +3262,131 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                               {/* Tables List */}
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                {domain.tables.map((t) => (
-                                  <div
-                                    key={t.id}
-                                    style={{
-                                      padding: '8px 12px',
-                                      borderRadius: '8px',
-                                      background: '#ffffff',
-                                      border: '1px solid #e2e8f0',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: '8px'
-                                    }}
-                                  >
-                                    <div style={{ minWidth: 0, flex: 1 }}>
-                                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {t.name}
-                                      </div>
-                                      <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                                        {t.rowCount} แถว • {t.engine}
-                                      </div>
-                                    </div>
-
-                                    <button
-                                      onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle)}
+                                {domain.tables.map((t) => {
+                                  const isSelectedTable =
+                                    previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
+                                  return (
+                                    <div
+                                      key={t.id}
                                       style={{
-                                        background: '#f0f9ff',
-                                        color: '#0284c7',
-                                        border: '1px solid #bae6fd',
-                                        padding: '4px 8px',
-                                        borderRadius: '6px',
-                                        fontSize: '11px',
-                                        fontWeight: 700,
-                                        cursor: 'pointer',
+                                        padding: '8px 12px',
+                                        borderRadius: '8px',
+                                        background: isSelectedTable ? '#eff6ff' : '#ffffff',
+                                        border: isSelectedTable ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
+                                        boxShadow: isSelectedTable ? '0 2px 8px rgba(37,99,235,0.14)' : 'none',
                                         display: 'flex',
                                         alignItems: 'center',
-                                        gap: '4px',
-                                        flexShrink: 0
+                                        justifyContent: 'space-between',
+                                        gap: '8px',
+                                        transition: 'all 0.15s ease'
                                       }}
                                     >
-                                      <Eye size={12} />
-                                      ดูตาราง
-                                    </button>
-                                  </div>
-                                ))}
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: isSelectedTable ? '#1d4ed8' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          {t.name}
+                                        </div>
+                                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                                          {t.rowCount} แถว • {t.engine}
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle)}
+                                        style={{
+                                          background: isSelectedTable ? '#2563eb' : '#f0f9ff',
+                                          color: isSelectedTable ? '#ffffff' : '#0284c7',
+                                          border: isSelectedTable ? '1px solid #1d4ed8' : '1px solid #bae6fd',
+                                          padding: '4px 10px',
+                                          borderRadius: '6px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          flexShrink: 0
+                                        }}
+                                      >
+                                        <Eye size={12} />
+                                        {isSelectedTable ? 'กำลังดูตาราง' : 'ดูตาราง'}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
                           </div>
                         ))}
+                      </div>
+
+                      {/* INLINE TABLE VIEWER ZONE (ด้านล่างของ ข้อมูลของศูนย์คุณธรรม — ไม่ใช้ Popup Dialog) */}
+                      <div ref={mdcInlineTableZoneRef} style={{ marginTop: previewModal.isOpen && !previewModal.isCustom ? '24px' : '0px' }}>
+                        {previewModal.isOpen && !previewModal.isCustom && previewModal.tableName && (
+                          <div
+                            style={{
+                              borderRadius: '16px',
+                              border: '2px solid #93c5fd',
+                              background: '#ffffff',
+                              boxShadow: '0 8px 24px rgba(37, 99, 235, 0.08)',
+                              overflow: 'hidden'
+                            }}
+                          >
+                            <div
+                              style={{
+                                padding: '16px 20px',
+                                borderBottom: '1px solid #e2e8f0',
+                                background: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '12px'
+                              }}
+                            >
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#1d4ed8', background: '#dbeafe', padding: '2px 10px', borderRadius: '8px' }}>
+                                    {previewModal.sourceAgency}
+                                  </span>
+                                  <span style={{ fontSize: '11px', color: '#64748b' }}>
+                                    รหัสตาราง: <code>{previewModal.tableName}</code>
+                                  </span>
+                                </div>
+                                <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                                  📊 ตารางข้อมูล: {previewModal.displayName}
+                                </h4>
+                              </div>
+
+                              <button
+                                onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  padding: '7px 14px',
+                                  borderRadius: '10px',
+                                  border: '1px solid #cbd5e1',
+                                  background: '#ffffff',
+                                  color: '#475569',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <X size={15} />
+                                ปิดตาราง
+                              </button>
+                            </div>
+
+                            <div style={{ padding: '20px' }}>
+                              <InteractiveDataTableViewer
+                                tableName={previewModal.tableName}
+                                displayName={previewModal.displayName}
+                                sourceAgency={previewModal.sourceAgency}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3259,10 +3415,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </span>
                         </div>
                         <h3 style={{ margin: '6px 0 2px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                          ชุดข้อมูลภายนอกที่นำมาจัดเก็บและเชื่อมโยง Synergy (แยกตามเรื่อง & หน่วยงาน)
+                          ชุดข้อมูลภายนอกทั้งหมดที่ใช้ในการ Synergy (จัดหมวดหมู่ตามหน่วยงานเจ้าของข้อมูล)
                         </h3>
                         <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                          จัดกลุ่มแยกตามหน่วยงานเจ้าของข้อมูล พร้อมระบุเว็บไซต์แหล่งที่มา และป้ายความเชื่อมโยงกับหัวข้อ Synergy
+                          รวบรวมครบทุกตารางจากหน้า Synergy ทุกหัวข้อย่อยของเมนู ดัชนีคุณธรรม, ทุนชีวิต, Moral Credit และวิทยากรคุณธรรม ({poolDatasets.length} ตาราง • {totalPrimaryAgenciesCount} หน่วยงานหลัก)
                         </p>
                       </div>
 
@@ -3337,226 +3493,133 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     </div>
 
-                    {/* EXTERNAL STORY FILTER CHIPS: เลือกดูเป็นเรื่อง ๆ */}
+                    {/* 4 SYNERGY MENUS FILTER + AGENCY/TABLE SEARCH BAR */}
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '8px',
+                        justifyContent: 'space-between',
+                        gap: '12px',
                         marginBottom: '20px',
                         flexWrap: 'wrap',
                         background: '#f8fafc',
-                        padding: '10px 14px',
+                        padding: '12px 16px',
                         borderRadius: '14px',
                         border: '1px solid #e2e8f0'
                       }}
                     >
-                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '6px' }}>
-                        🎯 เลือกดูเป็นเรื่อง:
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '4px' }}>
+                          🎯 กรองตามเมนู Synergy:
+                        </span>
 
-                      <button
-                        onClick={() => setExternalTopicFilter('all')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'all' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'all' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'all' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        📌 ทุกเรื่อง / ทุกหน่วยงาน
-                      </button>
+                        <button
+                          onClick={() => setExternalTopicFilter('all')}
+                          style={{
+                            padding: '6px 13px',
+                            borderRadius: '8px',
+                            border: externalTopicFilter === 'all' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                            background: externalTopicFilter === 'all' ? '#d1fae5' : '#ffffff',
+                            color: externalTopicFilter === 'all' ? '#065f46' : '#64748b',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          📌 ทั้งหมด ({poolDatasets.length})
+                        </button>
 
-                      <button
-                        onClick={() => setExternalTopicFilter('economy')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'economy' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'economy' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'economy' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>💰</span>
-                        <span>เรื่อง: หนี้สินครัวเรือนและเศรษฐกิจ (ธปท.)</span>
-                      </button>
+                        {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
+                          const meta = SYNERGY_DOMAIN_META[domId];
+                          const isActive = externalTopicFilter === domId;
+                          return (
+                            <button
+                              key={domId}
+                              onClick={() => setExternalTopicFilter(domId)}
+                              style={{
+                                padding: '6px 13px',
+                                borderRadius: '8px',
+                                border: isActive ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
+                                background: isActive ? meta.bg : '#ffffff',
+                                color: isActive ? meta.color : '#64748b',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '5px'
+                              }}
+                            >
+                              <span>{meta.icon}</span>
+                              <span>{meta.label}</span>
+                              <span
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 800,
+                                  padding: '1px 6px',
+                                  borderRadius: '10px',
+                                  background: isActive ? meta.color : '#f1f5f9',
+                                  color: isActive ? '#ffffff' : '#64748b'
+                                }}
+                              >
+                                {externalDomainCounts[domId] || 0}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                      <button
-                        onClick={() => setExternalTopicFilter('traffic')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'traffic' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'traffic' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'traffic' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>🚗</span>
-                        <span>เรื่อง: ความปลอดภัยทางถนนและอุบัติเหตุ (ThaiRSC)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('crime')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'crime' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'crime' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'crime' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>👮</span>
-                        <span>เรื่อง: ความสงบเรียบร้อยและคดีอาญา (สตช.)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('poverty')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'poverty' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'poverty' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'poverty' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>🛖</span>
-                        <span>เรื่อง: ความยากจนหลายมิติ (พม. / TPMAP)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('integrity')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'integrity' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'integrity' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'integrity' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>⚖️</span>
-                        <span>เรื่อง: คุณธรรมและความโปร่งใส ITA (ป.ป.ช.)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('volunteer')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'volunteer' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'volunteer' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'volunteer' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>🤝</span>
-                        <span>เรื่อง: สถิติจิตอาสาและการบริจาค (สถิติแห่งชาติ)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('family_elderly')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'family_elderly' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'family_elderly' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'family_elderly' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>👵</span>
-                        <span>เรื่อง: ผู้สูงอายุและความอบอุ่นครอบครัว (พม. / พอช.)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('environment')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'environment' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'environment' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'environment' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>🌿</span>
-                        <span>เรื่อง: สิ่งแวดล้อมและขยะมูลฝอย (คพ.)</span>
-                      </button>
-
-                      <button
-                        onClick={() => setExternalTopicFilter('community')}
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: '8px',
-                          border: externalTopicFilter === 'community' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          background: externalTopicFilter === 'community' ? '#d1fae5' : '#ffffff',
-                          color: externalTopicFilter === 'community' ? '#065f46' : '#64748b',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span>🌱</span>
-                        <span>เรื่อง: กลุ่มออมทรัพย์และเศรษฐกิจชุมชน (พช.)</span>
-                      </button>
+                      {/* Search Box by Agency / Dataset / Subtopic */}
+                      <div style={{ position: 'relative', minWidth: '240px', flex: '0 1 300px' }}>
+                        <Search
+                          size={14}
+                          color="#94a3b8"
+                          style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                        />
+                        <input
+                          type="text"
+                          value={externalAgencySearch}
+                          onChange={(e) => setExternalAgencySearch(e.target.value)}
+                          placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
+                          style={{
+                            width: '100%',
+                            padding: '7px 28px 7px 32px',
+                            borderRadius: '9px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '12px',
+                            color: '#0f172a',
+                            outline: 'none'
+                          }}
+                        />
+                        {externalAgencySearch && (
+                          <button
+                            onClick={() => setExternalAgencySearch('')}
+                            style={{
+                              position: 'absolute',
+                              right: '8px',
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              border: 'none',
+                              background: 'transparent',
+                              cursor: 'pointer',
+                              color: '#94a3b8',
+                              padding: '2px',
+                              display: 'flex'
+                            }}
+                            title="ล้างคำค้นหา"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Agency Groups Accordion / Cards */}
+                    {/* Agency Groups Cards */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                       {agencyGroupedDatasets.length === 0 ? (
                         <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
-                          ไม่พบชุดข้อมูลในหมวดนี้ สามารถนำเข้าไฟล์ Excel/CSV หรือเชื่อมต่อ API ผ่านแถบด้านบน
+                          ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างตัวกรอง หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
                         </div>
                       ) : (
                         agencyGroupedDatasets.map((group) => (
@@ -3570,61 +3633,87 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             }}
                           >
                             {/* Agency Header */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                 <div
                                   style={{
-                                    width: '32px',
-                                    height: '32px',
-                                    borderRadius: '8px',
-                                    background: '#0284c7',
+                                    width: '36px',
+                                    height: '36px',
+                                    borderRadius: '10px',
+                                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
                                     color: '#ffffff',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     fontWeight: 800,
-                                    fontSize: '14px'
+                                    fontSize: '16px',
+                                    flexShrink: 0
                                   }}
                                 >
                                   🏢
                                 </div>
                                 <div>
-                                  <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                     {group.agency}
                                   </h4>
-                                  {group.website && (
-                                    <a
-                                      href={group.website}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      style={{
-                                        fontSize: '11px',
-                                        color: '#0284c7',
-                                        textDecoration: 'none',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                        marginTop: '2px'
-                                      }}
-                                    >
-                                      <Link2 size={11} />
-                                      {group.website}
-                                      <ExternalLink size={10} />
-                                    </a>
-                                  )}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '3px' }}>
+                                    {group.website && (
+                                      <a
+                                        href={group.website}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        style={{
+                                          fontSize: '11px',
+                                          color: '#0284c7',
+                                          textDecoration: 'none',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px'
+                                        }}
+                                      >
+                                        <Link2 size={11} />
+                                        {group.website}
+                                        <ExternalLink size={10} />
+                                      </a>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
-                              <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', background: '#e2e8f0', padding: '3px 10px', borderRadius: '12px' }}>
-                                {group.datasets.length} ชุดข้อมูล
-                              </span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                {group.domains.map((domId) => {
+                                  const dMeta = SYNERGY_DOMAIN_META[domId];
+                                  return (
+                                    <span
+                                      key={domId}
+                                      style={{
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        color: dMeta.color,
+                                        background: dMeta.bg,
+                                        border: `1px solid ${dMeta.border}`,
+                                        padding: '2px 8px',
+                                        borderRadius: '10px'
+                                      }}
+                                    >
+                                      {dMeta.icon} {dMeta.shortLabel}
+                                    </span>
+                                  );
+                                })}
+                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#334155', background: '#e2e8f0', padding: '3px 10px', borderRadius: '12px' }}>
+                                  {group.datasets.length} ตาราง
+                                </span>
+                              </div>
                             </div>
 
                             {/* Datasets in this Agency */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '14px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '14px' }}>
                               {group.datasets.map((ds) => {
+                                const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
                                 const linkedTopics = synergyLinkageMap[ds.id] || [];
                                 const isReady = Boolean(ds.isReadyForSynergy);
+                                const isSelectedExtTable =
+                                  previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id;
 
                                 return (
                                   <div
@@ -3632,13 +3721,20 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     style={{
                                       padding: '16px',
                                       borderRadius: '14px',
-                                      border: isReady ? '1px solid #bbf7d0' : '1.5px solid #fde68a',
-                                      background: '#ffffff',
+                                      border: isSelectedExtTable
+                                        ? '2px solid #059669'
+                                        : isReady
+                                          ? '1px solid #bbf7d0'
+                                          : '1.5px solid #fde68a',
+                                      background: isSelectedExtTable ? '#f0fdf4' : '#ffffff',
                                       display: 'flex',
                                       flexDirection: 'column',
                                       justifyContent: 'space-between',
                                       gap: '12px',
-                                      boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
+                                      boxShadow: isSelectedExtTable
+                                        ? '0 4px 14px rgba(5, 150, 105, 0.16)'
+                                        : '0 2px 8px rgba(0,0,0,0.02)',
+                                      transition: 'all 0.15s ease'
                                     }}
                                   >
                                     <div>
@@ -3698,8 +3794,68 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         {ds.name}
                                       </h4>
 
-                                      {/* Active Synergy Linkage Badge */}
-                                      {linkedTopics.length > 0 && (
+                                      {/* Co-partner agency & specific source link if distinct from group header */}
+                                      {ds.sourceAgency && ds.sourceAgency !== group.agency && (
+                                        <div style={{ fontSize: '11px', color: '#475569', marginBottom: '6px' }}>
+                                          หน่วยงานเจ้าของ/ร่วม: <strong>{ds.sourceAgency}</strong>
+                                        </div>
+                                      )}
+
+                                      {/* 4-Menu Synergy Domain Badges */}
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px', marginBottom: '6px' }}>
+                                        {catalogMeta.synergyDomains.map((domId: DomainId) => {
+                                          const dMeta = SYNERGY_DOMAIN_META[domId];
+                                          return (
+                                            <span
+                                              key={domId}
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 700,
+                                                color: dMeta.color,
+                                                background: dMeta.bg,
+                                                border: `1px solid ${dMeta.border}`,
+                                                padding: '2px 7px',
+                                                borderRadius: '6px'
+                                              }}
+                                            >
+                                              {dMeta.icon} {dMeta.shortLabel}
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+
+                                      {/* Detailed Synergy Sub-topics Linkage */}
+                                      {catalogMeta.synergySubtopics.length > 0 ? (
+                                        <div
+                                          style={{
+                                            marginTop: '6px',
+                                            padding: '6px 9px',
+                                            background: '#eff6ff',
+                                            border: '1px solid #bfdbfe',
+                                            borderRadius: '8px',
+                                            fontSize: '11px',
+                                            color: '#1e3a8a',
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: '3px'
+                                          }}
+                                        >
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: '#1d4ed8' }}>
+                                            <Repeat size={11} />
+                                            <span>หัวข้อย่อยที่นำไป Synergy ({catalogMeta.synergySubtopics.length} หัวข้อ):</span>
+                                          </div>
+                                          {catalogMeta.synergySubtopics.slice(0, 4).map((sub: { domain: DomainId; topic: string }, sIdx: number) => (
+                                            <div key={sIdx} style={{ paddingLeft: '14px', lineHeight: '1.35', color: '#334155' }}>
+                                              • [{SYNERGY_DOMAIN_META[sub.domain].shortLabel}] {sub.topic}
+                                            </div>
+                                          ))}
+                                          {catalogMeta.synergySubtopics.length > 4 && (
+                                            <div style={{ paddingLeft: '14px', fontSize: '10px', color: '#64748b' }}>
+                                              และอีก {catalogMeta.synergySubtopics.length - 4} หัวข้อย่อย
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : linkedTopics.length > 0 ? (
                                         <div
                                           style={{
                                             marginTop: '6px',
@@ -3719,7 +3875,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             <strong>ใช้ใน Synergy:</strong> {linkedTopics.join(', ')}
                                           </span>
                                         </div>
-                                      )}
+                                      ) : null}
                                     </div>
 
                                     {/* Footer details & Actions */}
@@ -3742,10 +3898,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         <button
                                           onClick={() => handleOpenExternalDatasetPreview(ds)}
                                           style={{
-                                            background: '#f0f9ff',
-                                            color: '#0284c7',
-                                            border: '1px solid #bae6fd',
-                                            padding: '4px 8px',
+                                            background: isSelectedExtTable ? '#059669' : '#f0f9ff',
+                                            color: isSelectedExtTable ? '#ffffff' : '#0284c7',
+                                            border: isSelectedExtTable ? '1px solid #047857' : '1px solid #bae6fd',
+                                            padding: '4px 10px',
                                             borderRadius: '6px',
                                             fontSize: '11px',
                                             fontWeight: 700,
@@ -3756,7 +3912,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           }}
                                         >
                                           <Eye size={12} />
-                                          ดูตาราง
+                                          {isSelectedExtTable ? 'กำลังดูตาราง' : 'ดูตาราง'}
                                         </button>
 
                                         {!isReady && (
@@ -3809,6 +3965,248 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             </div>
                           </div>
                         ))
+                      )}
+                    </div>
+
+                    {/* INLINE TABLE VIEWER ZONE (ด้านล่างของ ข้อมูลภายนอก — ไม่ใช้ Popup Dialog) */}
+                    <div ref={extInlineTableZoneRef} style={{ marginTop: previewModal.isOpen && previewModal.isCustom ? '24px' : '0px' }}>
+                      {previewModal.isOpen && previewModal.isCustom && (
+                        <div
+                          style={{
+                            borderRadius: '16px',
+                            border: '2px solid #6ee7b7',
+                            background: '#ffffff',
+                            boxShadow: '0 8px 24px rgba(5, 150, 105, 0.08)',
+                            overflow: 'hidden'
+                          }}
+                        >
+                          {/* Inline Zone Header */}
+                          <div
+                            style={{
+                              padding: '16px 20px',
+                              borderBottom: '1px solid #e2e8f0',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              background: 'linear-gradient(135deg, #ecfdf5 0%, #f8fafc 100%)',
+                              flexWrap: 'wrap',
+                              gap: '12px'
+                            }}
+                          >
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '11px', fontWeight: 800, color: '#047857', background: '#d1fae5', padding: '2px 10px', borderRadius: '8px' }}>
+                                  {previewModal.sourceAgency}
+                                </span>
+                                {previewModal.sourceWebsite && (
+                                  <a
+                                    href={previewModal.sourceWebsite}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ fontSize: '11px', color: '#0284c7', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                  >
+                                    <Link2 size={11} />
+                                    {previewModal.sourceWebsite}
+                                    <ExternalLink size={10} />
+                                  </a>
+                                )}
+                              </div>
+                              <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                                📊 ตารางข้อมูลภายนอก: {previewModal.displayName}
+                              </h4>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                              {/* Dual-State Tab Toggle */}
+                              <div style={{ display: 'flex', background: '#e2e8f0', padding: '3px', borderRadius: '10px', gap: '4px' }}>
+                                <button
+                                  onClick={() => setPreviewModal({ ...previewModal, activeTab: 'cleansed' })}
+                                  style={{
+                                    padding: '6px 12px',
+                                    borderRadius: '7px',
+                                    border: 'none',
+                                    background: previewModal.activeTab === 'cleansed' ? '#ffffff' : 'transparent',
+                                    color: previewModal.activeTab === 'cleansed' ? '#059669' : '#64748b',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px'
+                                  }}
+                                >
+                                  <CheckCircle2 size={12} color="#059669" />
+                                  ข้อมูลคลีนแล้ว (Cleansed)
+                                </button>
+                                <button
+                                  onClick={() => setPreviewModal({ ...previewModal, activeTab: 'raw' })}
+                                  style={{
+                                    padding: '6px 12px',
+                                    borderRadius: '7px',
+                                    border: 'none',
+                                    background: previewModal.activeTab === 'raw' ? '#ffffff' : 'transparent',
+                                    color: previewModal.activeTab === 'raw' ? '#d97706' : '#64748b',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px'
+                                  }}
+                                >
+                                  <AlertTriangle size={12} color="#d97706" />
+                                  ข้อมูลดิบตั้งต้น (Raw Data)
+                                </button>
+                              </div>
+
+                              <button
+                                onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  padding: '7px 14px',
+                                  borderRadius: '10px',
+                                  border: '1px solid #cbd5e1',
+                                  background: '#ffffff',
+                                  color: '#475569',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <X size={15} />
+                                ปิดตาราง
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Inline External Table Body */}
+                          <div style={{ padding: '20px' }}>
+                            {(() => {
+                              const rows: Record<string, any>[] =
+                                (previewModal.activeTab === 'cleansed' ? previewModal.cleansedData : previewModal.rawData) || [];
+                              const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+
+                              const filtered = rows.filter((r) => {
+                                if (!previewSearch.trim()) return true;
+                                return Object.values(r).some((v) =>
+                                  String(v).toLowerCase().includes(previewSearch.toLowerCase())
+                                );
+                              });
+
+                              const pageSize = 12;
+                              const totalPages = Math.ceil(filtered.length / pageSize) || 1;
+                              const paged = filtered.slice((previewPage - 1) * pageSize, previewPage * pageSize);
+
+                              return (
+                                <div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+                                    <span style={{ fontSize: '13px', color: '#64748b' }}>
+                                      แสดง <strong>{filtered.length}</strong> แถว (จากทั้งหมด {rows.length} แถว • {columns.length} คอลัมน์)
+                                    </span>
+
+                                    <input
+                                      type="text"
+                                      value={previewSearch}
+                                      onChange={(e) => {
+                                        setPreviewSearch(e.target.value);
+                                        setPreviewPage(1);
+                                      }}
+                                      placeholder="ค้นหาจังหวัดหรือข้อมูลในตาราง..."
+                                      style={{
+                                        padding: '7px 12px',
+                                        borderRadius: '8px',
+                                        border: '1px solid #cbd5e1',
+                                        fontSize: '12px',
+                                        width: '240px'
+                                      }}
+                                    />
+                                  </div>
+
+                                  {rows.length === 0 ? (
+                                    <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                                      ไม่มีแถวข้อมูลตัวอย่างในสถานะนี้
+                                    </div>
+                                  ) : (
+                                    <div style={{ overflowX: 'auto', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
+                                        <thead>
+                                          <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                            <th style={{ padding: '10px 14px', color: '#475569', fontWeight: 700, width: '50px' }}>#</th>
+                                            {columns.map((c) => (
+                                              <th key={c} style={{ padding: '10px 14px', color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                {c}
+                                              </th>
+                                            ))}
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {paged.map((row, idx) => (
+                                            <tr
+                                              key={idx}
+                                              style={{
+                                                borderBottom: '1px solid #f1f5f9',
+                                                background: idx % 2 === 0 ? '#ffffff' : '#fcfcfd'
+                                              }}
+                                            >
+                                              <td style={{ padding: '10px 14px', color: '#94a3b8', fontSize: '11px' }}>
+                                                {(previewPage - 1) * pageSize + idx + 1}
+                                              </td>
+                                              {columns.map((c) => (
+                                                <td key={c} style={{ padding: '10px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                                  {row[c] !== null && row[c] !== undefined ? String(row[c]) : '-'}
+                                                </td>
+                                              ))}
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+
+                                  {totalPages > 1 && (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px' }}>
+                                      <span style={{ fontSize: '12px', color: '#64748b' }}>
+                                        หน้า {previewPage} จาก {totalPages}
+                                      </span>
+                                      <div style={{ display: 'flex', gap: '6px' }}>
+                                        <button
+                                          onClick={() => setPreviewPage(Math.max(1, previewPage - 1))}
+                                          disabled={previewPage <= 1}
+                                          style={{
+                                            padding: '5px 12px',
+                                            borderRadius: '6px',
+                                            border: '1px solid #cbd5e1',
+                                            background: previewPage <= 1 ? '#f1f5f9' : '#ffffff',
+                                            cursor: previewPage <= 1 ? 'not-allowed' : 'pointer',
+                                            fontSize: '12px'
+                                          }}
+                                        >
+                                          ก่อนหน้า
+                                        </button>
+                                        <button
+                                          onClick={() => setPreviewPage(Math.min(totalPages, previewPage + 1))}
+                                          disabled={previewPage >= totalPages}
+                                          style={{
+                                            padding: '5px 12px',
+                                            borderRadius: '6px',
+                                            border: '1px solid #cbd5e1',
+                                            background: previewPage >= totalPages ? '#f1f5f9' : '#ffffff',
+                                            cursor: previewPage >= totalPages ? 'not-allowed' : 'pointer',
+                                            fontSize: '12px'
+                                          }}
+                                        >
+                                          ถัดไป
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -5219,284 +5617,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           )}
         </div>
       </div>
-
-      {/* =================================================================
-          INTERACTIVE DATA TABLE PREVIEW MODAL (DUAL-STATE: RAW VS CLEANSED)
-      ================================================================= */}
-      {previewModal.isOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '20px'
-          }}
-          onClick={() => setPreviewModal({ ...previewModal, isOpen: false })}
-        >
-          <div
-            style={{
-              background: '#ffffff',
-              borderRadius: '20px',
-              width: '100%',
-              maxWidth: '1200px',
-              maxHeight: '88vh',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div
-              style={{
-                padding: '20px 24px',
-                borderBottom: '1px solid #e2e8f0',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                background: '#f8fafc',
-                flexWrap: 'wrap',
-                gap: '12px'
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7', background: '#e0f2fe', padding: '2px 8px', borderRadius: '8px' }}>
-                    {previewModal.sourceAgency}
-                  </span>
-                  {previewModal.sourceWebsite && (
-                    <a
-                      href={previewModal.sourceWebsite}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ fontSize: '11px', color: '#64748b', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    >
-                      <Link2 size={11} />
-                      {previewModal.sourceWebsite}
-                      <ExternalLink size={10} />
-                    </a>
-                  )}
-                </div>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                  ตารางข้อมูล: {previewModal.displayName}
-                </h3>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                {/* Dual-State Tab Toggle for custom datasets */}
-                {previewModal.isCustom && (
-                  <div style={{ display: 'flex', background: '#e2e8f0', padding: '3px', borderRadius: '10px', gap: '4px' }}>
-                    <button
-                      onClick={() => setPreviewModal({ ...previewModal, activeTab: 'cleansed' })}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: '7px',
-                        border: 'none',
-                        background: previewModal.activeTab === 'cleansed' ? '#ffffff' : 'transparent',
-                        color: previewModal.activeTab === 'cleansed' ? '#059669' : '#64748b',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px'
-                      }}
-                    >
-                      <CheckCircle2 size={12} color="#059669" />
-                      ข้อมูลคลีนแล้ว (Cleansed)
-                    </button>
-                    <button
-                      onClick={() => setPreviewModal({ ...previewModal, activeTab: 'raw' })}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: '7px',
-                        border: 'none',
-                        background: previewModal.activeTab === 'raw' ? '#ffffff' : 'transparent',
-                        color: previewModal.activeTab === 'raw' ? '#d97706' : '#64748b',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px'
-                      }}
-                    >
-                      <AlertTriangle size={12} color="#d97706" />
-                      ข้อมูลดิบตั้งต้น (Raw Data)
-                    </button>
-                  </div>
-                )}
-
-                <button
-                  onClick={() => setPreviewModal({ ...previewModal, isOpen: false })}
-                  style={{
-                    width: '34px',
-                    height: '34px',
-                    borderRadius: '10px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                    color: '#64748b'
-                  }}
-                >
-                  <X size={18} />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
-              {!previewModal.isCustom && previewModal.tableName ? (
-                <InteractiveDataTableViewer
-                  tableName={previewModal.tableName}
-                  displayName={previewModal.displayName}
-                  sourceAgency={previewModal.sourceAgency}
-                />
-              ) : (
-                <div>
-                  {/* Custom Data Preview Table */}
-                  {(() => {
-                    const rows: Record<string, any>[] = (previewModal.activeTab === 'cleansed' ? previewModal.cleansedData : previewModal.rawData) || [];
-                    const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
-
-                    const filtered = rows.filter((r) => {
-                      if (!previewSearch.trim()) return true;
-                      return Object.values(r).some((v) => String(v).toLowerCase().includes(previewSearch.toLowerCase()));
-                    });
-
-                    const pageSize = 12;
-                    const totalPages = Math.ceil(filtered.length / pageSize) || 1;
-                    const paged = filtered.slice((previewPage - 1) * pageSize, previewPage * pageSize);
-
-                    return (
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                            <span style={{ fontSize: '13px', color: '#64748b' }}>
-                              แสดง <strong>{filtered.length}</strong> แถว (จากทั้งหมด {rows.length} แถว)
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <input
-                              type="text"
-                              value={previewSearch}
-                              onChange={(e) => {
-                                setPreviewSearch(e.target.value);
-                                setPreviewPage(1);
-                              }}
-                              placeholder="ค้นหาข้อมูลในตาราง..."
-                              style={{
-                                padding: '7px 12px',
-                                borderRadius: '8px',
-                                border: '1px solid #cbd5e1',
-                                fontSize: '12px',
-                                width: '220px'
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        {rows.length === 0 ? (
-                          <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                            ไม่มีแถวข้อมูลตัวอย่างในสถานะนี้
-                          </div>
-                        ) : (
-                          <div style={{ overflowX: 'auto', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
-                              <thead>
-                                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                  <th style={{ padding: '10px 14px', color: '#475569', fontWeight: 700, width: '50px' }}>#</th>
-                                  {columns.map((c) => (
-                                    <th key={c} style={{ padding: '10px 14px', color: '#0f172a', fontWeight: 700 }}>
-                                      {c}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {paged.map((row, idx) => (
-                                  <tr
-                                    key={idx}
-                                    style={{
-                                      borderBottom: '1px solid #f1f5f9',
-                                      background: idx % 2 === 0 ? '#ffffff' : '#fcfcfd'
-                                    }}
-                                  >
-                                    <td style={{ padding: '10px 14px', color: '#94a3b8', fontSize: '11px' }}>
-                                      {(previewPage - 1) * pageSize + idx + 1}
-                                    </td>
-                                    {columns.map((c) => (
-                                      <td key={c} style={{ padding: '10px 14px', color: '#334155' }}>
-                                        {row[c] !== null && row[c] !== undefined ? String(row[c]) : '-'}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {/* Pagination */}
-                        {totalPages > 1 && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px' }}>
-                            <span style={{ fontSize: '12px', color: '#64748b' }}>
-                              หน้า {previewPage} จาก {totalPages}
-                            </span>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button
-                                onClick={() => setPreviewPage(Math.max(1, previewPage - 1))}
-                                disabled={previewPage <= 1}
-                                style={{
-                                  padding: '5px 12px',
-                                  borderRadius: '6px',
-                                  border: '1px solid #cbd5e1',
-                                  background: previewPage <= 1 ? '#f1f5f9' : '#ffffff',
-                                  cursor: previewPage <= 1 ? 'not-allowed' : 'pointer',
-                                  fontSize: '12px'
-                                }}
-                              >
-                                ก่อนหน้า
-                              </button>
-                              <button
-                                onClick={() => setPreviewPage(Math.min(totalPages, previewPage + 1))}
-                                disabled={previewPage >= totalPages}
-                                style={{
-                                  padding: '5px 12px',
-                                  borderRadius: '6px',
-                                  border: '1px solid #cbd5e1',
-                                  background: previewPage >= totalPages ? '#f1f5f9' : '#ffffff',
-                                  cursor: previewPage >= totalPages ? 'not-allowed' : 'pointer',
-                                  fontSize: '12px'
-                                }}
-                              >
-                                ถัดไป
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
