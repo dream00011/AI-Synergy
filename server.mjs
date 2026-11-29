@@ -1296,7 +1296,6 @@ setInterval(async () => {
 
     for (const sched of schedules) {
       const schedTime = sched.schedule_time || '02:00';
-      if (schedTime !== currentTimeStr) continue;
 
       if (sched.last_run_at) {
         try {
@@ -1313,19 +1312,29 @@ setInterval(async () => {
 
       let shouldRun = false;
       if (sched.schedule_type === 'daily') {
-        shouldRun = true;
+        shouldRun = schedTime === currentTimeStr;
       } else if (sched.schedule_type === 'weekly') {
-        try {
-          const days = JSON.parse(sched.schedule_days_json || '[]');
-          if (Array.isArray(days) && days.includes(currentDay)) {
-            shouldRun = true;
-          }
-        } catch {}
+        if (schedTime === currentTimeStr) {
+          try {
+            const days = JSON.parse(sched.schedule_days_json || '[]');
+            if (Array.isArray(days) && days.includes(currentDay)) {
+              shouldRun = true;
+            }
+          } catch {}
+        }
       } else if (sched.schedule_type === 'custom_calendar') {
         try {
           const dates = JSON.parse(sched.custom_dates_json || '[]');
-          if (Array.isArray(dates) && dates.some(d => d.startsWith(currentDateStr))) {
-            shouldRun = true;
+          if (Array.isArray(dates)) {
+            shouldRun = dates.some((entry) => {
+              const str = String(entry || '').trim();
+              if (!str.startsWith(currentDateStr)) return false;
+              const entryTime =
+                str.length >= 16 && (str[10] === 'T' || str[10] === ' ')
+                  ? str.slice(11, 16)
+                  : schedTime;
+              return entryTime === currentTimeStr;
+            });
           }
         } catch {}
       }

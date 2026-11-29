@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Clock, X, AlertTriangle, Check } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Clock, X, AlertTriangle, Check, Plus } from 'lucide-react';
 
 export interface ThaiWeekdayOption {
   key: 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
@@ -49,6 +49,38 @@ const THAI_MONTHS_SHORT = [
 
 const CALENDAR_DAY_HEADERS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
+export interface ParsedCalendarSlot {
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+}
+
+export function parseCalendarEntry(entry: string, fallbackTime = '02:00'): ParsedCalendarSlot {
+  const trimmed = (entry || '').trim();
+  const datePart = trimmed.slice(0, 10);
+  if (trimmed.length >= 16 && (trimmed[10] === 'T' || trimmed[10] === ' ')) {
+    const timeCandidate = trimmed.slice(11, 16);
+    if (/^\d{2}:\d{2}$/.test(timeCandidate)) {
+      return { date: datePart, time: timeCandidate };
+    }
+  }
+  return { date: datePart, time: fallbackTime || '02:00' };
+}
+
+export function normalizeCalendarEntries(entries: string[], fallbackTime = '02:00'): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of entries) {
+    if (!raw || !/^\d{4}-\d{2}-\d{2}/.test(raw.trim())) continue;
+    const { date, time } = parseCalendarEntry(raw, fallbackTime);
+    const key = `${date}T${time}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(key);
+    }
+  }
+  return normalized.sort();
+}
+
 export function formatThaiDateShort(isoDate: string): string {
   if (!isoDate || !/^\d{4}-\d{2}-\d{2}/.test(isoDate)) return isoDate;
   const [yStr, mStr, dStr] = isoDate.slice(0, 10).split('-');
@@ -81,15 +113,23 @@ export function formatScheduleSummary(sched: {
   }
 
   if (type === 'custom_calendar') {
-    const rawDates = Array.isArray(sched.customDates) ? sched.customDates.filter(Boolean).sort() : [];
+    const rawDates = Array.isArray(sched.customDates) ? sched.customDates.filter(Boolean) : [];
+    const normalized = normalizeCalendarEntries(rawDates, timeStr);
     let datesText = 'ยังไม่เลือกวันที่';
-    if (rawDates.length > 0) {
-      const shown = rawDates.slice(0, 3).map(formatThaiDateShort).join(', ');
-      datesText = rawDates.length > 3 ? `${shown} (+อีก ${rawDates.length - 3} วัน)` : shown;
+    if (normalized.length > 0) {
+      const formatted = normalized.map((entry) => {
+        const { date, time } = parseCalendarEntry(entry, timeStr);
+        return `${formatThaiDateShort(date)} (${time} น.)`;
+      });
+      const shown = formatted.slice(0, 3).join(', ');
+      datesText =
+        formatted.length > 3
+          ? `${shown} (+อีก ${formatted.length - 3} รอบ)`
+          : shown;
     }
     return {
       badge: 'ปฏิทินกำหนดเอง',
-      detail: `${datesText} • เวลา ${timeStr} น. (เวลาไทย)`,
+      detail: `${datesText} • เวลาไทย`,
       badgeBg: '#ede9fe',
       badgeColor: '#6d28d9'
     };
@@ -108,6 +148,24 @@ function toIsoDate(year: number, monthIdx: number, day: number): string {
   const m = String(monthIdx + 1).padStart(2, '0');
   const d = String(day).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function suggestNextTimeSlot(existingTimes: string[], fallbackTime: string): string {
+  const candidates = ['09:00', '12:00', '15:00', '18:00', '21:00', '06:00', '00:00'];
+  // Try +1 hour from the last existing time first
+  if (existingTimes.length > 0) {
+    const last = existingTimes[existingTimes.length - 1];
+    const [hh, mm] = last.split(':').map(Number);
+    if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
+      const nextH = (hh + 1) % 24;
+      const nextStr = `${String(nextH).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      if (!existingTimes.includes(nextStr)) return nextStr;
+    }
+  }
+  for (const c of candidates) {
+    if (!existingTimes.includes(c)) return c;
+  }
+  return fallbackTime || '02:00';
 }
 
 export interface ApiSchedulePickerPanelProps {
@@ -129,6 +187,7 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
 }) => {
   const today = new Date();
   const todayIso = toIsoDate(today.getFullYear(), today.getMonth(), today.getDate());
+  const defaultTime = scheduleTime || '02:00';
 
   const [viewYear, setViewYear] = useState<number>(() => {
     if (customDates.length > 0 && /^\d{4}-\d{2}-\d{2}/.test(customDates[0])) {
@@ -155,7 +214,6 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
         onChangeDays(scheduleDays.filter((d) => d !== dayKey));
       } else {
         const next = [...scheduleDays, dayKey];
-        // Keep canonical Mon -> Sun order
         const ordered = THAI_WEEKDAYS.map((w) => w.key).filter((k) => next.includes(k));
         onChangeDays(ordered);
       }
@@ -281,15 +339,27 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
           </div>
         ) : (
           <div style={{ fontSize: '11px', color: '#0369a1', fontWeight: 600 }}>
-            ✅ เลือกแล้ว <strong>{scheduleDays.length} วัน</strong>: {selectedFullLabels.join(', ')} • เวลา <strong>{scheduleTime || '02:00'} น.</strong>
+            ✅ เลือกแล้ว <strong>{scheduleDays.length} วัน</strong>: {selectedFullLabels.join(', ')} • เวลา <strong>{defaultTime} น.</strong>
           </div>
         )}
       </div>
     );
   }
 
-  // ---- INTERACTIVE THAI MONTHLY CALENDAR (ปฏิทินกำหนดวันเวลา) ----
-  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay(); // 0=Sun..6=Sat
+  // ---- INTERACTIVE THAI MONTHLY CALENDAR WITH INDEPENDENT PER-DATE TIMES ----
+  const parsedSlots = normalizeCalendarEntries(customDates, defaultTime).map((entry) =>
+    parseCalendarEntry(entry, defaultTime)
+  );
+
+  // Group slots by YYYY-MM-DD so each selected date shows its independent time(s)
+  const slotsByDate: Record<string, string[]> = {};
+  for (const slot of parsedSlots) {
+    if (!slotsByDate[slot.date]) slotsByDate[slot.date] = [];
+    slotsByDate[slot.date].push(slot.time);
+  }
+  const selectedUniqueDates = Object.keys(slotsByDate).sort();
+
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
 
   const handlePrevMonth = () => {
@@ -315,12 +385,62 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
     setViewMonth(today.getMonth());
   };
 
-  const toggleDate = (isoDate: string) => {
-    if (customDates.includes(isoDate)) {
-      onChangeDates(customDates.filter((d) => d !== isoDate));
+  // Toggle entire date on calendar grid click
+  const toggleCalendarDate = (isoDate: string) => {
+    if (slotsByDate[isoDate]) {
+      // Remove all slots for this date
+      const next = parsedSlots
+        .filter((s) => s.date !== isoDate)
+        .map((s) => `${s.date}T${s.time}`);
+      onChangeDates(next);
     } else {
-      onChangeDates([...customDates, isoDate].sort());
+      // Add new date with current default time
+      const next = normalizeCalendarEntries(
+        [...parsedSlots.map((s) => `${s.date}T${s.time}`), `${isoDate}T${defaultTime}`],
+        defaultTime
+      );
+      onChangeDates(next);
     }
+  };
+
+  // Update a specific slot's time on a date
+  const updateSlotTime = (isoDate: string, slotIndex: number, newTime: string) => {
+    if (!newTime || !/^\d{2}:\d{2}$/.test(newTime)) return;
+    const timesForDate = [...(slotsByDate[isoDate] || [])];
+    timesForDate[slotIndex] = newTime;
+    const otherSlots = parsedSlots
+      .filter((s) => s.date !== isoDate)
+      .map((s) => `${s.date}T${s.time}`);
+    const updatedForDate = timesForDate.map((t) => `${isoDate}T${t}`);
+    onChangeDates(normalizeCalendarEntries([...otherSlots, ...updatedForDate], defaultTime));
+  };
+
+  // Add another independent time slot on the same date
+  const addTimeSlotToDate = (isoDate: string) => {
+    const existingTimes = slotsByDate[isoDate] || [];
+    const nextTime = suggestNextTimeSlot(existingTimes, defaultTime);
+    const next = normalizeCalendarEntries(
+      [...parsedSlots.map((s) => `${s.date}T${s.time}`), `${isoDate}T${nextTime}`],
+      defaultTime
+    );
+    onChangeDates(next);
+  };
+
+  // Remove one specific time slot on a date
+  const removeTimeSlot = (isoDate: string, slotIndex: number) => {
+    const timesForDate = [...(slotsByDate[isoDate] || [])];
+    timesForDate.splice(slotIndex, 1);
+    const otherSlots = parsedSlots
+      .filter((s) => s.date !== isoDate)
+      .map((s) => `${s.date}T${s.time}`);
+    const remainingForDate = timesForDate.map((t) => `${isoDate}T${t}`);
+    onChangeDates(normalizeCalendarEntries([...otherSlots, ...remainingForDate], defaultTime));
+  };
+
+  // Apply default time to all selected dates (collapses duplicates cleanly)
+  const applyDefaultTimeToAll = () => {
+    const next = selectedUniqueDates.map((d) => `${d}T${defaultTime}`);
+    onChangeDates(normalizeCalendarEntries(next, defaultTime));
   };
 
   const cells: Array<{ day: number | null; iso?: string }> = [];
@@ -337,7 +457,7 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
         padding: '14px 16px',
         borderRadius: '12px',
         background: '#f8fafc',
-        border: customDates.length === 0 ? '1.5px solid #f59e0b' : '1.5px solid #c4b5fd',
+        border: parsedSlots.length === 0 ? '1.5px solid #f59e0b' : '1.5px solid #c4b5fd',
         display: 'flex',
         flexDirection: 'column',
         gap: '12px'
@@ -346,7 +466,7 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#6d28d9' }}>
           <Calendar size={14} />
-          <span>คลิกเลือกวันที่บนปฏิทิน (เลือกได้ 1 วัน หรือหลายวันพร้อมกัน)</span>
+          <span>คลิกเลือกวันที่บนปฏิทิน แล้วกำหนดเวลาแยกอิสระได้ในแต่ละวัน</span>
         </div>
 
         <button
@@ -445,19 +565,25 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '4px' }}>
           {cells.map((cell, idx) => {
             if (!cell.day || !cell.iso) {
-              return <div key={`empty-${idx}`} style={{ height: '32px' }} />;
+              return <div key={`empty-${idx}`} style={{ height: '34px' }} />;
             }
-            const isSelected = customDates.includes(cell.iso);
+            const dateSlots = slotsByDate[cell.iso] || [];
+            const isSelected = dateSlots.length > 0;
             const isToday = cell.iso === todayIso;
             return (
               <button
                 key={cell.iso}
                 type="button"
-                onClick={() => toggleDate(cell.iso!)}
+                onClick={() => toggleCalendarDate(cell.iso!)}
                 aria-pressed={isSelected}
-                title={formatThaiDateShort(cell.iso)}
+                title={
+                  isSelected
+                    ? `${formatThaiDateShort(cell.iso)} (${dateSlots.map((t) => `${t} น.`).join(', ')})`
+                    : formatThaiDateShort(cell.iso)
+                }
                 style={{
-                  height: '32px',
+                  position: 'relative',
+                  height: '34px',
                   borderRadius: '8px',
                   border: isSelected
                     ? '2px solid #6d28d9'
@@ -479,76 +605,180 @@ export const ApiSchedulePickerPanel: React.FC<ApiSchedulePickerPanelProps> = ({
                   transition: 'all 0.12s ease'
                 }}
               >
-                {cell.day}
+                <span style={{ color: isSelected ? '#ffffff' : isToday ? '#0369a1' : '#334155' }}>
+                  {cell.day}
+                </span>
+                {dateSlots.length > 1 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '1px',
+                      right: '2px',
+                      fontSize: '9px',
+                      fontWeight: 800,
+                      lineHeight: 1,
+                      padding: '1px 3px',
+                      borderRadius: '6px',
+                      background: '#fde68a',
+                      color: '#78350f'
+                    }}
+                  >
+                    {dateSlots.length}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Selected Dates Chip Tray */}
-      {customDates.length === 0 ? (
+      {/* Per-Date Independent Time Picker List */}
+      {selectedUniqueDates.length === 0 ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, color: '#b45309' }}>
           <AlertTriangle size={13} />
           <span>กรุณาคลิกเลือกอย่างน้อย 1 วันที่บนปฏิทินก่อนบันทึก</span>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6d28d9' }}>
-              📅 วันที่ที่เลือกแล้ว ({customDates.length} วัน) • เวลา {scheduleTime || '02:00'} น.
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 800, color: '#5b21b6' }}>
+              🕒 กำหนดวันและเวลาแยกอิสระ ({selectedUniqueDates.length} วัน • {parsedSlots.length} รอบ)
             </span>
-            <button
-              type="button"
-              onClick={() => onChangeDates([])}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                color: '#dc2626',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
-            >
-              ล้างทั้งหมด
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {customDates.map((iso) => (
-              <span
-                key={iso}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={applyDefaultTimeToAll}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
                   padding: '3px 9px',
-                  borderRadius: '14px',
-                  background: '#ede9fe',
+                  borderRadius: '8px',
                   border: '1px solid #c4b5fd',
-                  color: '#5b21b6',
+                  background: '#ffffff',
+                  color: '#6d28d9',
                   fontSize: '11px',
-                  fontWeight: 700
+                  fontWeight: 700,
+                  cursor: 'pointer'
                 }}
               >
-                {formatThaiDateShort(iso)}
-                <button
-                  type="button"
-                  onClick={() => toggleDate(iso)}
-                  aria-label={`ลบวันที่ ${formatThaiDateShort(iso)}`}
+                ใช้เวลา {defaultTime} น. กับทุกวัน
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDates([])}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#dc2626',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                ล้างทั้งหมด
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {selectedUniqueDates.map((isoDate) => {
+              const times = slotsByDate[isoDate] || [defaultTime];
+              return (
+                <div
+                  key={isoDate}
                   style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: '#7c3aed',
-                    cursor: 'pointer',
-                    padding: 0,
+                    padding: '8px 12px',
+                    borderRadius: '10px',
+                    background: '#ffffff',
+                    border: '1px solid #ddd6fe',
                     display: 'flex',
-                    alignItems: 'center'
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '8px'
                   }}
                 >
-                  <X size={12} />
-                </button>
-              </span>
-            ))}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '125px' }}>
+                    <Calendar size={13} color="#7c3aed" />
+                    <span style={{ fontSize: '12px', fontWeight: 800, color: '#1e1b4b' }}>
+                      {formatThaiDateShort(isoDate)}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flex: 1 }}>
+                    {times.map((t, tIdx) => (
+                      <div
+                        key={`${isoDate}-${tIdx}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 6px',
+                          borderRadius: '8px',
+                          background: '#f5f3ff',
+                          border: '1px solid #c4b5fd'
+                        }}
+                      >
+                        <input
+                          type="time"
+                          value={t}
+                          aria-label={`เวลาดึงข้อมูลวันที่ ${formatThaiDateShort(isoDate)} รอบที่ ${tIdx + 1}`}
+                          onChange={(e) => updateSlotTime(isoDate, tIdx, e.target.value)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            color: '#4c1d95',
+                            outline: 'none',
+                            cursor: 'pointer'
+                          }}
+                        />
+                        <span style={{ fontSize: '11px', color: '#6d28d9', fontWeight: 700 }}>น.</span>
+                        <button
+                          type="button"
+                          onClick={() => removeTimeSlot(isoDate, tIdx)}
+                          aria-label={`ลบรอบเวลา ${t} น. วันที่ ${formatThaiDateShort(isoDate)}`}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#dc2626',
+                            cursor: 'pointer',
+                            padding: '1px',
+                            display: 'flex',
+                            alignItems: 'center'
+                          }}
+                          title="ลบรอบเวลานี้"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() => addTimeSlotToDate(isoDate)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        padding: '4px 8px',
+                        borderRadius: '8px',
+                        border: '1px dashed #8b5cf6',
+                        background: '#ffffff',
+                        color: '#6d28d9',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                      title="เพิ่มช่วงเวลาอีก 1 รอบในวันเดียวกัน"
+                    >
+                      <Plus size={11} />
+                      เพิ่มเวลา
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -3112,7 +3112,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                         <div>
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                            เวลาดึงข้อมูล (Schedule Time)
+                            {newSchedule.scheduleType === 'custom_calendar'
+                              ? 'เวลาเริ่มต้น (Default Time)'
+                              : 'เวลาดึงข้อมูล (Schedule Time)'}
                           </label>
                           <input
                             type="time"
@@ -4584,7 +4586,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                           <div>
                             <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                              เวลาดึงข้อมูล (Schedule Time)
+                              {newSchedule.scheduleType === 'custom_calendar'
+                                ? 'เวลาเริ่มต้น (Default Time)'
+                                : 'เวลาดึงข้อมูล (Schedule Time)'}
                             </label>
                             <input
                               type="time"
