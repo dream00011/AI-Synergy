@@ -462,13 +462,66 @@ export async function triggerImmediateApiSyncFromApi(id: string): Promise<any> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id })
     });
-    if (res.ok) {
-      return await res.json();
-    }
-  } catch (err) {
+    const data = await res.json();
+    return data;
+  } catch (err: any) {
     console.error('triggerImmediateApiSyncFromApi error:', err);
+    return { ok: false, error: err.message };
   }
-  return null;
+}
+
+export interface ApiSchemaFieldDef {
+  name: string;
+  pgType: 'BIGINT' | 'NUMERIC' | 'DOUBLE PRECISION' | 'TEXT' | 'TIMESTAMPTZ' | 'DATE' | 'BOOLEAN';
+  isSequenceKey?: boolean;
+}
+
+export async function detectApiSchemaFromApi(
+  endpointUrl: string,
+  httpMethod = 'GET',
+  headers: Record<string, any> = {}
+): Promise<{ ok: boolean; fields?: ApiSchemaFieldDef[]; sampleRowCount?: number; suggestedSeqKey?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/api-schedules/detect-schema', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpointUrl, httpMethod, headers })
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { ok: false, error: err.message };
+  }
+}
+
+export async function resetApiScheduleCursorFromApi(id: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/api-schedules/reset-cursor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchApiTargetTablePreviewFromApi(tableName: string): Promise<{
+  ok: boolean;
+  tableName?: string;
+  engine?: string;
+  columns?: Array<{ name: string; type: string }>;
+  rows?: Record<string, any>[];
+  totalRows?: number;
+  note?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`/api/pilot-sqlite/api-table-preview?table=${encodeURIComponent(tableName)}`);
+    return await res.json();
+  } catch (err: any) {
+    return { ok: false, error: err.message };
+  }
 }
 
 export async function fetchTransformationLogsFromApi(datasetId?: string): Promise<TransformationAuditRecord[]> {

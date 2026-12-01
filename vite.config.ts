@@ -349,6 +349,21 @@ function createPilotSqlitePlugin(): Plugin {
   try {
     db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN source_website TEXT DEFAULT '';").run();
   } catch (e) {}
+  for (const alterSql of [
+    "ALTER TABLE api_sync_schedules ADD COLUMN target_table_name TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN schema_fields_json TEXT DEFAULT '[]';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN sync_mode TEXT DEFAULT 'replacement';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN sequence_key_field TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN last_cursor_value TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN sql_query_template TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN source_table_name TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN sql_delivery_mode TEXT DEFAULT 'post_body';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN total_synced_rows INTEGER DEFAULT 0;"
+  ]) {
+    try {
+      db.prepare(alterSql).run();
+    } catch {}
+  }
 
   // Seed default external datasets from central_datasets_seed.json
   try {
@@ -1905,6 +1920,15 @@ function createPilotSqlitePlugin(): Plugin {
                 scheduleTime: r.schedule_time,
                 scheduleDays: r.schedule_days_json ? JSON.parse(r.schedule_days_json) : [],
                 customDates: r.custom_dates_json ? JSON.parse(r.custom_dates_json) : [],
+                targetTableName: r.target_table_name || '',
+                schemaFields: r.schema_fields_json ? JSON.parse(r.schema_fields_json) : [],
+                syncMode: r.sync_mode || 'replacement',
+                sequenceKeyField: r.sequence_key_field || '',
+                lastCursorValue: r.last_cursor_value || '',
+                sqlQueryTemplate: r.sql_query_template || '',
+                sourceTableName: r.source_table_name || '',
+                sqlDeliveryMode: r.sql_delivery_mode || 'post_body',
+                totalSyncedRows: Number(r.total_synced_rows || 0),
                 isActive: Boolean(r.is_active),
                 lastRunAt: r.last_run_at,
                 lastStatus: r.last_status,
@@ -1923,6 +1947,54 @@ function createPilotSqlitePlugin(): Plugin {
             return;
           }
 
+          const sanitizeApiTable = (raw: any) => {
+            let clean = String(raw || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+            if (!clean) clean = `dataset_${Date.now()}`;
+            if (!clean.startsWith('api_')) clean = `api_${clean}`;
+            return clean.slice(0, 60);
+          };
+          const sanitizeApiCol = (raw: any) => {
+            const clean = String(raw || '').trim().replace(/["';\-\s]+/g, '_').replace(/[^a-zA-Z0-9_\u0E00-\u0E7F]/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+            return (clean || 'col_value').slice(0, 60);
+          };
+          const pgToSqlite = (t: string) => {
+            const up = String(t || 'TEXT').toUpperCase();
+            if (up === 'BIGINT' || up === 'BOOLEAN') return 'INTEGER';
+            if (up === 'NUMERIC' || up === 'DOUBLE PRECISION') return 'REAL';
+            return 'TEXT';
+          };
+          const inferPgType = (val: any) => {
+            if (val === null || val === undefined || val === '') return 'TEXT';
+            if (typeof val === 'boolean') return 'BOOLEAN';
+            if (typeof val === 'number') return Number.isInteger(val) ? 'BIGINT' : 'DOUBLE PRECISION';
+            const s = String(val).trim();
+            if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) return 'TIMESTAMPTZ';
+            if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'DATE';
+            if (/^-?[1-9]\d{0,14}$/.test(s) || s === '0') return 'BIGINT';
+            if (/^-?\d+\.\d+$/.test(s)) return 'NUMERIC';
+            return 'TEXT';
+          };
+          const ensureSqliteDynamicTable = (tableName: string, fields: any[], seqKey: string) => {
+            const safeTable = sanitizeApiTable(tableName);
+            const cleanFields = (Array.isArray(fields) ? fields : []).filter((f: any) => f && f.name).map((f: any) => ({
+              name: sanitizeApiCol(f.name),
+              pgType: String(f.pgType || f.type || 'TEXT').toUpperCase(),
+              isSequenceKey: Boolean(f.isSequenceKey) || sanitizeApiCol(f.name) === sanitizeApiCol(seqKey)
+            }));
+            if (cleanFields.length === 0) return { safeTable, cleanFields };
+            const colDefs = cleanFields.map((f: any) => `"${f.name}" ${pgToSqlite(f.pgType)}`).join(', ');
+            db.exec(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TEXT)`);
+            for (const f of cleanFields) {
+              try { db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "${f.name}" ${pgToSqlite(f.pgType)}`).run(); } catch {}
+            }
+            try { db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "_synced_at" TEXT`).run(); } catch {}
+            const safeSeq = seqKey ? sanitizeApiCol(seqKey) : '';
+            if (safeSeq && cleanFields.some((f: any) => f.name === safeSeq)) {
+              try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "uidx_${safeTable}_${safeSeq}" ON "${safeTable}" ("${safeSeq}")`); } catch {}
+            }
+            return { safeTable, cleanFields };
+          };
+
           if (req.method === 'POST' && pathname === '/api/pilot-sqlite/api-schedules') {
             try {
               const b = await readJsonBody(req);
@@ -1937,19 +2009,120 @@ function createPilotSqlitePlugin(): Plugin {
               const scheduleTime = b.scheduleTime || b.schedule_time || '02:00';
               const scheduleDaysJson = b.scheduleDays ? JSON.stringify(b.scheduleDays) : '["monday","thursday"]';
               const customDatesJson = b.customDates ? JSON.stringify(b.customDates) : '[]';
+              const targetTableName = sanitizeApiTable(b.targetTableName || b.target_table_name || datasetId);
+              const schemaFields = Array.isArray(b.schemaFields) ? b.schemaFields : [];
+              const schemaFieldsJson = JSON.stringify(schemaFields);
+              const syncMode = b.syncMode === 'incremental' ? 'incremental' : 'replacement';
+              const sequenceKeyField = b.sequenceKeyField
+                ? sanitizeApiCol(b.sequenceKeyField)
+                : (schemaFields.find((f: any) => f.isSequenceKey)?.name ? sanitizeApiCol(schemaFields.find((f: any) => f.isSequenceKey).name) : '');
+              const lastCursorValue = b.lastCursorValue !== undefined ? String(b.lastCursorValue) : '';
+              const sqlQueryTemplate = b.sqlQueryTemplate || '';
+              const sourceTableName = b.sourceTableName || '';
+              const sqlDeliveryMode = b.sqlDeliveryMode === 'query_string' ? 'query_string' : 'post_body';
+              const totalSyncedRows = Number(b.totalSyncedRows || 0);
               const isActive = b.isActive !== undefined ? (b.isActive ? 1 : 0) : 1;
               const lastStatus = b.lastStatus || 'pending';
               const lastMessage = b.lastMessage || 'รอรอบการทำงาน';
 
+              if (schemaFields.length > 0) {
+                ensureSqliteDynamicTable(targetTableName, schemaFields, sequenceKeyField);
+              }
+
               db.prepare(`
                 INSERT OR REPLACE INTO api_sync_schedules 
-                (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
-              `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
+                (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT last_cursor_value FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, COALESCE((SELECT total_synced_rows FROM api_sync_schedules WHERE id = ?), ?), ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
+              `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, id, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, id, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
 
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ ok: true, id, message: 'บันทึกการตั้งค่ารอบเวลา API สำเร็จ' }));
+              res.end(JSON.stringify({ ok: true, id, targetTableName, message: 'บันทึกการตั้งค่ารอบเวลา API และสร้างตารางสำเร็จ' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/api-schedules/detect-schema') {
+            try {
+              const b = await readJsonBody(req);
+              const endpointUrl = (b.endpointUrl || '').trim();
+              if (!endpointUrl) throw new Error('endpointUrl is required');
+              const headers: Record<string, string> = { Accept: 'application/json', ...(b.headers || {}) };
+              const apiRes = await fetch(endpointUrl, { method: (b.httpMethod || 'GET').toUpperCase(), headers });
+              if (!apiRes.ok) throw new Error(`HTTP ${apiRes.status} ${apiRes.statusText}`);
+              const json: any = await apiRes.json();
+              let rows: any[] = Array.isArray(json) ? json : (Object.values(json || {}).find((v) => Array.isArray(v)) as any[]) || [json];
+              if (!rows.length || typeof rows[0] !== 'object' || rows[0] === null) throw new Error('ไม่พบโครงสร้างข้อมูลแบบ Object Array จาก API นี้');
+              const sample = rows[0];
+              const keys = Object.keys(sample);
+              let suggestedSeqKey = '';
+              for (const k of keys) {
+                const low = k.toLowerCase();
+                if (low === 'id' || low.endsWith('_id') || low.includes('index') || low.includes('seq')) {
+                  suggestedSeqKey = sanitizeApiCol(k);
+                  break;
+                }
+              }
+              if (!suggestedSeqKey && keys.length > 0) suggestedSeqKey = sanitizeApiCol(keys[0]);
+              const fields = keys.map((k) => {
+                const cleanName = sanitizeApiCol(k);
+                return { name: cleanName, pgType: inferPgType(sample[k]), isSequenceKey: cleanName === suggestedSeqKey };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, fields, sampleRowCount: rows.length, suggestedSeqKey }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/api-schedules/reset-cursor') {
+            try {
+              const b = await readJsonBody(req);
+              const scheduleId = b.scheduleId || b.id;
+              const now = new Date().toISOString();
+              db.prepare(`UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = ? WHERE id = ?`).run(now, scheduleId);
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id: scheduleId, message: 'รีเซ็ตค่า Last Key / Cursor เรียบร้อยแล้ว' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/api-table-preview') {
+            try {
+              const rawTable = urlObj.searchParams.get('table') || '';
+              if (!/^api_[a-z0-9_]+$/.test(rawTable)) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Invalid target table name' }));
+                return;
+              }
+              const existsRow = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`).get(rawTable);
+              if (!existsRow) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: true, tableName: rawTable, engine: 'PostgreSQL / SQLite (Local Dev)', columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
+                return;
+              }
+              const pragmaCols = db.prepare(`PRAGMA table_info("${rawTable}")`).all() as any[];
+              const columns = pragmaCols.map((c) => ({ name: c.name, type: c.type || 'TEXT' }));
+              const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`).get() as any;
+              const rows = db.prepare(`SELECT * FROM "${rawTable}" ORDER BY rowid DESC LIMIT 200`).all();
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, tableName: rawTable, engine: 'PostgreSQL / SQLite (Local Dev)', columns, rows, totalRows: Number(cntRow?.cnt || 0) }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -1989,12 +2162,129 @@ function createPilotSqlitePlugin(): Plugin {
               }
 
               const now = new Date().toISOString();
-              db.prepare('UPDATE api_sync_schedules SET last_run_at = ?, last_status = ?, last_message = ? WHERE id = ?')
-                .run(now, 'success', 'ดึงข้อมูลจำลองสำเร็จ', scheduleId);
+              const syncMode = sched.sync_mode === 'incremental' ? 'incremental' : 'replacement';
+              const safeTable = sanitizeApiTable(sched.target_table_name || sched.dataset_id || sched.dataset_name);
+              let schemaFields: any[] = [];
+              try { schemaFields = sched.schema_fields_json ? JSON.parse(sched.schema_fields_json) : []; } catch {}
+              const seqField = sched.sequence_key_field ? sanitizeApiCol(sched.sequence_key_field) : (schemaFields.find((f: any) => f.isSequenceKey)?.name || '');
+              let effectiveLastKey = sched.last_cursor_value ? String(sched.last_cursor_value).trim() : '';
+
+              let fetchUrl = sched.endpoint_url;
+              let fetchMethod = (sched.http_method || 'GET').toUpperCase();
+              const headers: Record<string, string> = { Accept: 'application/json', ...(sched.headers_json ? JSON.parse(sched.headers_json) : {}) };
+              let fetchBody: string | undefined = undefined;
+              const isNumKey = ['BIGINT', 'NUMERIC', 'DOUBLE PRECISION'].includes(String(schemaFields.find((f: any) => sanitizeApiCol(f.name) === seqField)?.pgType || 'BIGINT').toUpperCase());
+
+              if (syncMode === 'incremental' && seqField) {
+                const tpl = (sched.sql_query_template || '').trim() || 'SELECT * FROM {{source_table}} WHERE {{key_field}} > {{last_key}} ORDER BY {{key_field}} ASC';
+                const formattedKey = !effectiveLastKey ? (isNumKey ? '0' : "'1970-01-01'") : (isNumKey ? effectiveLastKey : `'${effectiveLastKey.replace(/'/g, "''")}'`);
+                const renderedSql = tpl
+                  .replace(/\{\{\s*source_table\s*\}\}/gi, sched.source_table_name || safeTable)
+                  .replace(/\{\{\s*key_field\s*\}\}/gi, seqField)
+                  .replace(/\{\{\s*last_key\s*\}\}/gi, formattedKey);
+                const deliveryMode = sched.sql_delivery_mode || (fetchMethod === 'POST' ? 'post_body' : 'query_string');
+                if (deliveryMode === 'post_body') {
+                  fetchMethod = 'POST';
+                  headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+                  fetchBody = JSON.stringify({ sql: renderedSql, sync_mode: 'incremental', key_field: seqField, last_key: effectiveLastKey || (isNumKey ? 0 : '') });
+                } else {
+                  const u = new URL(fetchUrl);
+                  u.searchParams.set('sql', renderedSql);
+                  u.searchParams.set('key_field', seqField);
+                  u.searchParams.set('last_key', effectiveLastKey || (isNumKey ? '0' : ''));
+                  fetchUrl = u.toString();
+                }
+              }
+
+              const apiRes = await fetch(fetchUrl, { method: fetchMethod, headers, body: fetchBody });
+              if (!apiRes.ok) throw new Error(`HTTP ${apiRes.status} ${apiRes.statusText}`);
+              const json: any = await apiRes.json();
+              const fetchedRows: any[] = Array.isArray(json) ? json : (Object.values(json || {}).find((v) => Array.isArray(v)) as any[]) || [json];
+
+              if (schemaFields.length === 0 && fetchedRows.length > 0 && typeof fetchedRows[0] === 'object' && fetchedRows[0] !== null) {
+                schemaFields = Object.keys(fetchedRows[0]).map((k) => ({
+                  name: sanitizeApiCol(k),
+                  pgType: inferPgType(fetchedRows[0][k]),
+                  isSequenceKey: sanitizeApiCol(k) === seqField
+                }));
+              }
+              const { cleanFields } = ensureSqliteDynamicTable(safeTable, schemaFields, seqField);
+              const colNames = cleanFields.map((f: any) => f.name);
+
+              const normalizedRows = fetchedRows.filter((r) => r && typeof r === 'object').map((rawRow) => {
+                const mapped: Record<string, any> = {};
+                const rawEntries = Object.entries(rawRow);
+                for (const f of cleanFields) {
+                  if (Object.prototype.hasOwnProperty.call(rawRow, f.name)) mapped[f.name] = rawRow[f.name];
+                  else {
+                    const found = rawEntries.find(([rk]) => sanitizeApiCol(rk) === f.name);
+                    mapped[f.name] = found ? found[1] : null;
+                  }
+                }
+                return mapped;
+              });
+
+              let rowsToInsert = normalizedRows;
+              if (syncMode === 'incremental' && seqField && effectiveLastKey) {
+                rowsToInsert = normalizedRows.filter((r) => {
+                  const v = r[seqField];
+                  if (v === null || v === undefined) return false;
+                  return isNumKey ? Number(v) > Number(effectiveLastKey) : String(v) > effectiveLastKey;
+                });
+              }
+
+              let insertedCount = 0;
+              let totalRowsInTable = 0;
+              let nextCursorValue = effectiveLastKey;
+
+              if (colNames.length > 0) {
+                db.exec('BEGIN');
+                try {
+                  if (syncMode === 'replacement') {
+                    db.prepare(`DELETE FROM "${safeTable}"`).run();
+                  }
+                  const quotedCols = colNames.map((c: string) => `"${c}"`).join(', ');
+                  const placeholders = colNames.map(() => '?').join(', ');
+                  const prefix = syncMode === 'incremental' && seqField && colNames.includes(seqField) ? 'INSERT OR IGNORE INTO' : 'INSERT INTO';
+                  const stmt = db.prepare(`${prefix} "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, ?)`);
+                  for (const row of rowsToInsert) {
+                    const params = cleanFields.map((f: any) => {
+                      const v = row[f.name];
+                      if (v === null || v === undefined) return null;
+                      if (typeof v === 'boolean') return v ? 1 : 0;
+                      if (typeof v === 'object') return JSON.stringify(v);
+                      return v;
+                    });
+                    params.push(now);
+                    const rIns = stmt.run(...params);
+                    insertedCount += Number(rIns.changes || 0);
+                    if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
+                      if (!nextCursorValue || (isNumKey ? Number(row[seqField]) > Number(nextCursorValue) : String(row[seqField]) > nextCursorValue)) {
+                        nextCursorValue = String(row[seqField]);
+                      }
+                    }
+                  }
+                  const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`).get() as any;
+                  totalRowsInTable = Number(cntRow?.cnt || 0);
+                  db.exec('COMMIT');
+                } catch (txErr) {
+                  db.exec('ROLLBACK');
+                  throw txErr;
+                }
+              }
+
+              const statusMsg =
+                syncMode === 'incremental'
+                  ? `Incremental: เพิ่มใหม่ +${insertedCount} แถว (รวม ${totalRowsInTable} แถว) • Last Key: ${nextCursorValue || '-'}`
+                  : `Replacement: ลบของเดิมและนำเข้าใหม่ทั้งหมด ${insertedCount} แถว`;
+
+              db.prepare(
+                `UPDATE api_sync_schedules SET target_table_name = ?, schema_fields_json = ?, last_cursor_value = ?, total_synced_rows = ?, last_run_at = ?, last_status = 'success', last_message = ?, updated_at = ? WHERE id = ?`
+              ).run(safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, scheduleId);
 
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ ok: true, message: 'Sync triggered successfully' }));
+              res.end(JSON.stringify({ ok: true, syncResult: { success: true, targetTableName: safeTable, syncMode, insertedCount, totalRows: totalRowsInTable, lastCursorValue: nextCursorValue } }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

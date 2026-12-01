@@ -302,6 +302,15 @@ async function initMdcTables(pool) {
   // Ensure source_website column exists on older DBs and upsert central_datasets_seed.json into PostgreSQL
   try {
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS target_table_name TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS schema_fields_json TEXT DEFAULT '[]'");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sync_mode TEXT DEFAULT 'replacement'");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sequence_key_field TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS last_cursor_value TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sql_query_template TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS source_table_name TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sql_delivery_mode TEXT DEFAULT 'post_body'");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS total_synced_rows INTEGER DEFAULT 0");
   } catch {}
   try {
     const seedCandidates = [
@@ -914,6 +923,21 @@ db.exec(`
 try {
   db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN source_website TEXT DEFAULT '';").run();
 } catch (e) {}
+for (const alterSql of [
+  "ALTER TABLE api_sync_schedules ADD COLUMN target_table_name TEXT DEFAULT '';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN schema_fields_json TEXT DEFAULT '[]';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN sync_mode TEXT DEFAULT 'replacement';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN sequence_key_field TEXT DEFAULT '';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN last_cursor_value TEXT DEFAULT '';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN sql_query_template TEXT DEFAULT '';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN source_table_name TEXT DEFAULT '';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN sql_delivery_mode TEXT DEFAULT 'post_body';",
+  "ALTER TABLE api_sync_schedules ADD COLUMN total_synced_rows INTEGER DEFAULT 0;"
+]) {
+  try {
+    db.prepare(alterSql).run();
+  } catch {}
+}
 
 // Seed default external datasets from seed file (checks data_seed in Docker or data locally)
 try {
@@ -1125,14 +1149,238 @@ async function sendAdminAlertNotification(subject, message) {
 }
 
 // --------------------------------------------------------------------------
-// API SCHEDULER SYNC JOB EXECUTOR
+// POSTGRESQL / SQLITE DYNAMIC API TABLE HELPERS (INCREMENTAL & REPLACEMENT)
+// --------------------------------------------------------------------------
+const ALLOWED_PG_TYPES = new Set([
+  'BIGINT',
+  'NUMERIC',
+  'DOUBLE PRECISION',
+  'TEXT',
+  'TIMESTAMPTZ',
+  'DATE',
+  'BOOLEAN'
+]);
+
+function sanitizePgTableName(raw) {
+  let clean = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!clean) clean = `dataset_${Date.now()}`;
+  if (!clean.startsWith('api_')) clean = `api_${clean}`;
+  return clean.slice(0, 60);
+}
+
+function sanitizePgColumnName(raw) {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/["';\-\s]+/g, '_')
+    .replace(/[^a-zA-Z0-9_\u0E00-\u0E7F]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return (clean || 'col_value').slice(0, 60);
+}
+
+function normalizePgType(t) {
+  const up = String(t || 'TEXT').trim().toUpperCase();
+  if (ALLOWED_PG_TYPES.has(up)) return up;
+  if (up === 'INT' || up === 'INTEGER' || up === 'SERIAL') return 'BIGINT';
+  if (up === 'FLOAT' || up === 'REAL' || up === 'DOUBLE') return 'DOUBLE PRECISION';
+  if (up === 'DECIMAL' || up === 'NUMBER') return 'NUMERIC';
+  if (up === 'TIMESTAMP' || up === 'DATETIME') return 'TIMESTAMPTZ';
+  if (up === 'BOOL') return 'BOOLEAN';
+  return 'TEXT';
+}
+
+function pgTypeToSqliteType(pgType) {
+  const t = normalizePgType(pgType);
+  if (t === 'BIGINT' || t === 'BOOLEAN') return 'INTEGER';
+  if (t === 'NUMERIC' || t === 'DOUBLE PRECISION') return 'REAL';
+  return 'TEXT';
+}
+
+function inferPgTypeFromValue(val) {
+  if (val === null || val === undefined || val === '') return 'TEXT';
+  if (typeof val === 'boolean') return 'BOOLEAN';
+  if (typeof val === 'number') return Number.isInteger(val) ? 'BIGINT' : 'DOUBLE PRECISION';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) return 'TIMESTAMPTZ';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'DATE';
+  if (/^-?[1-9]\d{0,14}$/.test(s) || s === '0') return 'BIGINT';
+  if (/^-?\d+\.\d+$/.test(s)) return 'NUMERIC';
+  return 'TEXT';
+}
+
+function isNumericPgType(pgType) {
+  const t = normalizePgType(pgType);
+  return t === 'BIGINT' || t === 'NUMERIC' || t === 'DOUBLE PRECISION';
+}
+
+function coerceValueForPgType(val, pgType) {
+  if (val === null || val === undefined || val === '') return null;
+  const t = normalizePgType(pgType);
+  if (t === 'BIGINT') {
+    const n = Number(String(val).replace(/,/g, ''));
+    return Number.isFinite(n) ? Math.trunc(n) : null;
+  }
+  if (t === 'NUMERIC' || t === 'DOUBLE PRECISION') {
+    const n = Number(String(val).replace(/,/g, ''));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (t === 'BOOLEAN') {
+    if (typeof val === 'boolean') return val;
+    const low = String(val).toLowerCase();
+    return low === 'true' || low === '1' || low === 'yes';
+  }
+  if (typeof val === 'object') return JSON.stringify(val);
+  return String(val);
+}
+
+function coerceValueForSqlite(val, pgType) {
+  const v = coerceValueForPgType(val, pgType);
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  return v;
+}
+
+function compareCursorValues(a, b, pgType) {
+  if (b === null || b === undefined || String(b).trim() === '') return true;
+  if (a === null || a === undefined || String(a).trim() === '') return false;
+  if (isNumericPgType(pgType)) {
+    const na = Number(String(a).replace(/,/g, ''));
+    const nb = Number(String(b).replace(/,/g, ''));
+    if (Number.isFinite(na) && Number.isFinite(nb)) return na > nb;
+  }
+  return String(a) > String(b);
+}
+
+function buildIncrementalSqlQuery(template, sourceTable, keyField, lastKey, pgType) {
+  const tpl =
+    (template || '').trim() ||
+    'SELECT * FROM {{source_table}} WHERE {{key_field}} > {{last_key}} ORDER BY {{key_field}} ASC';
+  const safeSrc = (sourceTable || 'source_table').trim();
+  const safeKey = (keyField || 'id').trim();
+  let formattedLastKey;
+  if (lastKey === null || lastKey === undefined || String(lastKey).trim() === '') {
+    formattedLastKey = isNumericPgType(pgType) ? '0' : "'1970-01-01'";
+  } else {
+    formattedLastKey = isNumericPgType(pgType)
+      ? String(lastKey).trim()
+      : `'${String(lastKey).replace(/'/g, "''")}'`;
+  }
+  return tpl
+    .replace(/\{\{\s*source_table\s*\}\}/gi, safeSrc)
+    .replace(/\{\{\s*key_field\s*\}\}/gi, safeKey)
+    .replace(/\{\{\s*last_key\s*\}\}/gi, formattedLastKey);
+}
+
+async function ensureDynamicTargetTable(tableName, fields, sequenceKeyField) {
+  const safeTable = sanitizePgTableName(tableName);
+  const cleanFields = (Array.isArray(fields) ? fields : [])
+    .filter((f) => f && f.name)
+    .map((f) => ({
+      name: sanitizePgColumnName(f.name),
+      pgType: normalizePgType(f.pgType || f.type),
+      isSequenceKey: Boolean(f.isSequenceKey) || sanitizePgColumnName(f.name) === sanitizePgColumnName(sequenceKeyField)
+    }));
+
+  if (cleanFields.length === 0) return { safeTable, cleanFields };
+
+  const safeSeqKey = sequenceKeyField ? sanitizePgColumnName(sequenceKeyField) : '';
+
+  if (pgMdcPool) {
+    const colDefs = cleanFields.map((f) => `"${f.name}" ${f.pgType}`).join(', ');
+    await pgMdcPool.query(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TIMESTAMPTZ DEFAULT NOW())`);
+    for (const f of cleanFields) {
+      await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "${f.name}" ${f.pgType}`);
+    }
+    await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "_synced_at" TIMESTAMPTZ DEFAULT NOW()`);
+    if (safeSeqKey && cleanFields.some((f) => f.name === safeSeqKey)) {
+      const idxName = `uidx_${safeTable}_${safeSeqKey}`.slice(0, 60);
+      await pgMdcPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON "${safeTable}" ("${safeSeqKey}")`);
+    }
+  } else {
+    const colDefs = cleanFields.map((f) => `"${f.name}" ${pgTypeToSqliteType(f.pgType)}`).join(', ');
+    db.exec(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TEXT)`);
+    for (const f of cleanFields) {
+      try {
+        db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "${f.name}" ${pgTypeToSqliteType(f.pgType)}`).run();
+      } catch {}
+    }
+    try {
+      db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "_synced_at" TEXT`).run();
+    } catch {}
+    if (safeSeqKey && cleanFields.some((f) => f.name === safeSeqKey)) {
+      const idxName = `uidx_${safeTable}_${safeSeqKey}`.slice(0, 60);
+      try {
+        db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON "${safeTable}" ("${safeSeqKey}")`);
+      } catch {}
+    }
+  }
+  return { safeTable, cleanFields };
+}
+
+function extractRowsFromApiJson(json) {
+  if (Array.isArray(json)) return json;
+  if (json && typeof json === 'object') {
+    const arrProp = Object.values(json).find((v) => Array.isArray(v));
+    if (arrProp) return arrProp;
+    return [json];
+  }
+  return [];
+}
+
+// --------------------------------------------------------------------------
+// API SCHEDULER SYNC JOB EXECUTOR (POSTGRESQL DB-MDC + SQLITE FALLBACK)
 // --------------------------------------------------------------------------
 async function executeApiSyncJob(sched) {
   const now = new Date().toISOString();
   try {
-    console.log(`[API Scheduler] Executing sync for "${sched.dataset_name}" (${sched.endpoint_url})...`);
+    const syncMode = sched.sync_mode === 'incremental' ? 'incremental' : 'replacement';
+    const safeTable = sanitizePgTableName(sched.target_table_name || sched.dataset_id || sched.dataset_name);
+    let schemaFields = [];
+    try {
+      schemaFields = sched.schema_fields_json ? JSON.parse(sched.schema_fields_json) : [];
+    } catch {}
+    const seqFieldRaw =
+      sched.sequence_key_field ||
+      (schemaFields.find((f) => f.isSequenceKey)?.name || '');
+    const seqField = seqFieldRaw ? sanitizePgColumnName(seqFieldRaw) : '';
+    const seqFieldMeta = schemaFields.find((f) => sanitizePgColumnName(f.name) === seqField);
+    const seqPgType = seqFieldMeta ? normalizePgType(seqFieldMeta.pgType || seqFieldMeta.type) : 'BIGINT';
 
-    let headers = { 'Accept': 'application/json' };
+    // Determine effective last cursor for Incremental mode (also cross-check MAX in DB!)
+    let effectiveLastKey = sched.last_cursor_value ? String(sched.last_cursor_value).trim() : '';
+    if (syncMode === 'incremental' && seqField && !effectiveLastKey) {
+      try {
+        if (pgMdcPool) {
+          const maxRes = await pgMdcPool.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
+          if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
+            effectiveLastKey = String(maxRes.rows[0].max_val);
+          }
+        } else {
+          const maxRow = db.prepare(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`).get();
+          if (maxRow?.max_val !== null && maxRow?.max_val !== undefined) {
+            effectiveLastKey = String(maxRow.max_val);
+          }
+        }
+      } catch {}
+    }
+
+    let renderedSql = '';
+    if (syncMode === 'incremental' && seqField) {
+      renderedSql = buildIncrementalSqlQuery(
+        sched.sql_query_template,
+        sched.source_table_name || safeTable,
+        seqField,
+        effectiveLastKey,
+        seqPgType
+      );
+    }
+
+    console.log(`[API Scheduler] Executing ${syncMode.toUpperCase()} sync for "${sched.dataset_name}" -> ${safeTable} (${sched.endpoint_url})...`);
+
+    let headers = { Accept: 'application/json' };
     if (sched.headers_json) {
       try {
         const parsedH = JSON.parse(sched.headers_json);
@@ -1140,12 +1388,38 @@ async function executeApiSyncJob(sched) {
       } catch {}
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    let fetchUrl = sched.endpoint_url;
+    let fetchMethod = (sched.http_method || 'GET').toUpperCase();
+    let fetchBody = undefined;
 
-    const apiRes = await fetch(sched.endpoint_url, {
-      method: sched.http_method || 'GET',
+    if (syncMode === 'incremental' && seqField) {
+      const deliveryMode = sched.sql_delivery_mode || (fetchMethod === 'POST' ? 'post_body' : 'query_string');
+      if (deliveryMode === 'post_body') {
+        fetchMethod = 'POST';
+        headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+        fetchBody = JSON.stringify({
+          sql: renderedSql,
+          sync_mode: 'incremental',
+          key_field: seqField,
+          last_key: effectiveLastKey || (isNumericPgType(seqPgType) ? 0 : '')
+        });
+      } else {
+        const u = new URL(fetchUrl);
+        u.searchParams.set('sql', renderedSql);
+        u.searchParams.set('sync_mode', 'incremental');
+        u.searchParams.set('key_field', seqField);
+        u.searchParams.set('last_key', effectiveLastKey || (isNumericPgType(seqPgType) ? '0' : ''));
+        fetchUrl = u.toString();
+      }
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+    const apiRes = await fetch(fetchUrl, {
+      method: fetchMethod,
       headers,
+      body: fetchBody,
       signal: controller.signal
     });
     clearTimeout(timeoutId);
@@ -1155,65 +1429,189 @@ async function executeApiSyncJob(sched) {
     }
 
     const json = await apiRes.json();
-    let rows = [];
-    if (Array.isArray(json)) {
-      rows = json;
-    } else if (json && typeof json === 'object') {
-      const arrProp = Object.values(json).find(v => Array.isArray(v));
-      rows = arrProp || [json];
+    const fetchedRows = extractRowsFromApiJson(json);
+
+    // Infer schema automatically if admin didn't pre-define columns
+    if ((!Array.isArray(schemaFields) || schemaFields.length === 0) && fetchedRows.length > 0 && typeof fetchedRows[0] === 'object' && fetchedRows[0] !== null) {
+      schemaFields = Object.keys(fetchedRows[0]).map((k) => ({
+        name: sanitizePgColumnName(k),
+        pgType: inferPgTypeFromValue(fetchedRows[0][k]),
+        isSequenceKey: sanitizePgColumnName(k) === seqField
+      }));
     }
 
-    const rowCount = rows.length;
-    const columns = rows.length > 0 && typeof rows[0] === 'object' && rows[0] !== null
-      ? Object.keys(rows[0]).map(k => ({ name: k, type: typeof rows[0][k] }))
-      : [];
-    const columnCount = columns.length;
+    const { cleanFields } = await ensureDynamicTargetTable(safeTable, schemaFields, seqField);
+    const colNames = cleanFields.map((f) => f.name);
 
+    // Map each incoming raw row to sanitized column names (keeping raw key lookup fallback)
+    const normalizedRows = fetchedRows
+      .filter((r) => r && typeof r === 'object')
+      .map((rawRow) => {
+        const mapped = {};
+        const rawEntries = Object.entries(rawRow);
+        for (const f of cleanFields) {
+          if (Object.prototype.hasOwnProperty.call(rawRow, f.name)) {
+            mapped[f.name] = rawRow[f.name];
+          } else {
+            const found = rawEntries.find(([rk]) => sanitizePgColumnName(rk) === f.name);
+            mapped[f.name] = found ? found[1] : null;
+          }
+        }
+        return mapped;
+      });
+
+    // Server-side Safety Filter for Incremental mode (in case remote API returned full table)
+    let rowsToInsert = normalizedRows;
+    if (syncMode === 'incremental' && seqField && effectiveLastKey) {
+      rowsToInsert = normalizedRows.filter((r) => compareCursorValues(r[seqField], effectiveLastKey, seqPgType));
+    }
+
+    let insertedCount = 0;
+    let totalRowsInTable = 0;
+    let nextCursorValue = effectiveLastKey;
+
+    if (colNames.length > 0) {
+      if (pgMdcPool) {
+        const client = await pgMdcPool.connect();
+        try {
+          await client.query('BEGIN');
+          if (syncMode === 'replacement') {
+            await client.query(`DELETE FROM "${safeTable}"`);
+          }
+          const quotedCols = colNames.map((c) => `"${c}"`).join(', ');
+          const placeholders = colNames.map((_, i) => `$${i + 1}`).join(', ');
+          const conflictClause =
+            syncMode === 'incremental' && seqField && colNames.includes(seqField)
+              ? ` ON CONFLICT ("${seqField}") DO NOTHING`
+              : '';
+          const insertSql = `INSERT INTO "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, $${colNames.length + 1})${conflictClause}`;
+
+          for (const row of rowsToInsert) {
+            const params = cleanFields.map((f) => coerceValueForPgType(row[f.name], f.pgType));
+            params.push(now);
+            const rIns = await client.query(insertSql, params);
+            insertedCount += rIns.rowCount || 0;
+            if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
+              if (!nextCursorValue || compareCursorValues(row[seqField], nextCursorValue, seqPgType)) {
+                nextCursorValue = String(row[seqField]);
+              }
+            }
+          }
+
+          const cntRes = await client.query(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`);
+          totalRowsInTable = Number(cntRes.rows[0]?.cnt || 0);
+          if (syncMode === 'incremental' && seqField && colNames.includes(seqField)) {
+            const maxRes = await client.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
+            if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
+              nextCursorValue = String(maxRes.rows[0].max_val);
+            }
+          }
+          await client.query('COMMIT');
+        } catch (txErr) {
+          await client.query('ROLLBACK');
+          throw txErr;
+        } finally {
+          client.release();
+        }
+      } else {
+        db.exec('BEGIN');
+        try {
+          if (syncMode === 'replacement') {
+            db.prepare(`DELETE FROM "${safeTable}"`).run();
+          }
+          const quotedCols = colNames.map((c) => `"${c}"`).join(', ');
+          const placeholders = colNames.map(() => '?').join(', ');
+          const insertPrefix =
+            syncMode === 'incremental' && seqField && colNames.includes(seqField)
+              ? 'INSERT OR IGNORE INTO'
+              : 'INSERT INTO';
+          const stmt = db.prepare(`${insertPrefix} "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, ?)`);
+
+          for (const row of rowsToInsert) {
+            const params = cleanFields.map((f) => coerceValueForSqlite(row[f.name], f.pgType));
+            params.push(now);
+            const rIns = stmt.run(...params);
+            insertedCount += Number(rIns.changes || 0);
+            if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
+              if (!nextCursorValue || compareCursorValues(row[seqField], nextCursorValue, seqPgType)) {
+                nextCursorValue = String(row[seqField]);
+              }
+            }
+          }
+
+          const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`).get();
+          totalRowsInTable = Number(cntRow?.cnt || 0);
+          if (syncMode === 'incremental' && seqField && colNames.includes(seqField)) {
+            const maxRow = db.prepare(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`).get();
+            if (maxRow?.max_val !== null && maxRow?.max_val !== undefined) {
+              nextCursorValue = String(maxRow.max_val);
+            }
+          }
+          db.exec('COMMIT');
+        } catch (txErr) {
+          db.exec('ROLLBACK');
+          throw txErr;
+        }
+      }
+    }
+
+    // Mirror latest snapshot into central_dataset_pool so it is visible in Central Pool & Synergy
     const datasetId = sched.dataset_id;
     const datasetName = sched.dataset_name;
-    const columnsJson = JSON.stringify(columns);
-    const rawDataJson = JSON.stringify(rows);
+    const columnsJson = JSON.stringify(cleanFields.map((f) => ({ name: f.name, type: f.pgType })));
+    let previewRows = rowsToInsert.slice(0, 300);
+    try {
+      if (pgMdcPool && colNames.length > 0) {
+        previewRows = (await pgMdcPool.query(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`)).rows;
+      } else if (colNames.length > 0) {
+        previewRows = db.prepare(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`).all();
+      }
+    } catch {}
+    const rawDataJson = JSON.stringify(previewRows);
+    const statusMsg =
+      syncMode === 'incremental'
+        ? `Incremental: เพิ่มใหม่ +${insertedCount} แถว (รวม ${totalRowsInTable} แถว) • Last Key: ${nextCursorValue || '-'}`
+        : `Replacement: ลบของเดิมและนำเข้าใหม่ทั้งหมด ${insertedCount} แถว`;
 
     if (pgMdcPool) {
       await pgMdcPool.query(`
         INSERT INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES ($1, $2, 'external_agency', 'moral-index', 'API Service', 'API External Ingestion', $3, $4, $5, $6, 0, 0, $7, $8)
+        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+        VALUES ($1, $2, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', $3, $4, $5, $6, $7, 0, 0, $8, $9)
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name,
           row_count = EXCLUDED.row_count,
           column_count = EXCLUDED.column_count,
           columns_json = EXCLUDED.columns_json,
           raw_data_json = EXCLUDED.raw_data_json,
-          is_cleansed = 0,
-          is_ready_for_synergy = 0,
           updated_at = EXCLUDED.updated_at
-      `, [datasetId, datasetName, rowCount, columnCount, columnsJson, rawDataJson, now, now]);
+      `, [datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, now, now]);
 
       await pgMdcPool.query(`
         UPDATE api_sync_schedules 
-        SET last_run_at = $1, last_status = 'success', last_message = $2, updated_at = $3
-        WHERE id = $4
-      `, [now, `ดึงข้อมูลสำเร็จ ${rowCount} รายการ`, now, sched.id]);
+        SET target_table_name = $1, schema_fields_json = $2, last_cursor_value = $3, total_synced_rows = $4, last_run_at = $5, last_status = 'success', last_message = $6, updated_at = $7
+        WHERE id = $8
+      `, [safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, sched.id]);
     } else {
       db.prepare(`
         INSERT OR REPLACE INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES (?, ?, 'external_agency', 'moral-index', 'API Service', 'API External Ingestion', ?, ?, ?, ?, 0, 0, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
-      `).run(datasetId, datasetName, rowCount, columnCount, columnsJson, rawDataJson, datasetId, now, now);
+        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+        VALUES (?, ?, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', ?, ?, ?, ?, ?, 0, 0, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
+      `).run(datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, datasetId, now, now);
 
       db.prepare(`
         UPDATE api_sync_schedules 
-        SET last_run_at = ?, last_status = 'success', last_message = ?, updated_at = ?
+        SET target_table_name = ?, schema_fields_json = ?, last_cursor_value = ?, total_synced_rows = ?, last_run_at = ?, last_status = 'success', last_message = ?, updated_at = ?
         WHERE id = ?
-      `).run(now, `ดึงข้อมูลสำเร็จ ${rowCount} รายการ`, now, sched.id);
+      `).run(safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, sched.id);
     }
 
     const logId = `log_${Date.now()}`;
     const logSummary = [
-      `ดึงข้อมูลผ่าน API Service สำเร็จ: ${sched.endpoint_url}`,
-      `จำนวนแถวข้อมูลดิบที่ได้รับ: ${rowCount} แถว (${columnCount} คอลัมน์)`,
-      `บันทึกเข้าคลังข้อมูลกลาง (Central Pool) เรียบร้อยแล้ว (รอการตรวจสอบและ Cleansing ข้อมูล)`
+      `ดึงข้อมูลผ่าน API Service (${syncMode.toUpperCase()}) สำเร็จ: ${sched.endpoint_url}`,
+      `ตารางปลายทาง PostgreSQL: ${safeTable} (${colNames.length} คอลัมน์)`,
+      statusMsg,
+      ...(renderedSql ? [`SQL Query ที่ใช้: ${renderedSql}`] : [])
     ];
     if (pgMdcPool) {
       await pgMdcPool.query(`
@@ -1230,11 +1628,21 @@ async function executeApiSyncJob(sched) {
     }
 
     await sendAdminAlertNotification(
-      `🔔 [MDC Dataset Alert] ดึงข้อมูล API สำเร็จ: "${datasetName}"`,
-      `ระบบได้ทำการดึงข้อมูลตามรอบเวลาอัตโนมัติสำเร็จแล้ว\nชุดข้อมูล: ${datasetName}\nจำนวน: ${rowCount} แถว\nวัน-เวลา: ${now}\nกรุณาเข้าสู่ระบบหน้า Admin Dataset เพื่อตรวจสอบความถูกต้องและดำเนินการทำ Cleansing ข้อมูลต่อไป`
+      `🔔 [MDC Dataset Alert] ดึงข้อมูล API (${syncMode}) สำเร็จ: "${datasetName}"`,
+      `ตารางปลายทาง: ${safeTable}\n${statusMsg}\nวัน-เวลา: ${now}`
     );
 
-    return { success: true, rowCount, columnCount, timestamp: now };
+    return {
+      success: true,
+      targetTableName: safeTable,
+      syncMode,
+      insertedCount,
+      totalRows: totalRowsInTable,
+      lastCursorValue: nextCursorValue,
+      renderedSql,
+      columnCount: colNames.length,
+      timestamp: now
+    };
   } catch (err) {
     console.error(`[API Scheduler Error] ${sched.dataset_name}:`, err.message);
     const failMsg = `เกิดข้อผิดพลาด: ${err.message}`;
@@ -1254,7 +1662,7 @@ async function executeApiSyncJob(sched) {
 
     await sendAdminAlertNotification(
       `⚠️ [MDC Dataset Alert] ดึงข้อมูล API ล้มเหลว: "${sched.dataset_name}"`,
-      `ระบบไม่สามารถดึงข้อมูลตามรอบเวลาได้\nสาเหตุ: ${err.message}\nEndpoint: ${sched.endpoint_url}\nกรุณาตรวจสอบการตั้งค่า API ในหน้า Admin Dataset`
+      `ระบบไม่สามารถดึงข้อมูลตามรอบเวลาได้\nสาเหตุ: ${err.message}\nEndpoint: ${sched.endpoint_url}`
     );
 
     throw err;
@@ -3836,47 +4244,41 @@ async function handleApiRequest(req, res, urlObj) {
   // 11. GET /api/pilot-sqlite/api-schedules
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/api-schedules' || pathname === '/api/pilot-postgres/api-schedules')) {
     try {
+      const mapSchedRow = (r) => ({
+        id: r.id,
+        datasetId: r.dataset_id,
+        datasetName: r.dataset_name,
+        endpointUrl: r.endpoint_url,
+        httpMethod: r.http_method,
+        headers: r.headers_json ? JSON.parse(r.headers_json) : {},
+        scheduleType: r.schedule_type,
+        scheduleTime: r.schedule_time,
+        scheduleDays: r.schedule_days_json ? JSON.parse(r.schedule_days_json) : [],
+        customDates: r.custom_dates_json ? JSON.parse(r.custom_dates_json) : [],
+        targetTableName: r.target_table_name || '',
+        schemaFields: r.schema_fields_json ? JSON.parse(r.schema_fields_json) : [],
+        syncMode: r.sync_mode || 'replacement',
+        sequenceKeyField: r.sequence_key_field || '',
+        lastCursorValue: r.last_cursor_value || '',
+        sqlQueryTemplate: r.sql_query_template || '',
+        sourceTableName: r.source_table_name || '',
+        sqlDeliveryMode: r.sql_delivery_mode || 'post_body',
+        totalSyncedRows: Number(r.total_synced_rows || 0),
+        isActive: Boolean(r.is_active),
+        lastRunAt: r.last_run_at,
+        lastStatus: r.last_status,
+        lastMessage: r.last_message,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      });
+
       let rows = [];
       if (pgMdcPool) {
         const resDb = await pgMdcPool.query('SELECT * FROM api_sync_schedules ORDER BY created_at DESC');
-        rows = resDb.rows.map(r => ({
-          id: r.id,
-          datasetId: r.dataset_id,
-          datasetName: r.dataset_name,
-          endpointUrl: r.endpoint_url,
-          httpMethod: r.http_method,
-          headers: r.headers_json ? JSON.parse(r.headers_json) : {},
-          scheduleType: r.schedule_type,
-          scheduleTime: r.schedule_time,
-          scheduleDays: r.schedule_days_json ? JSON.parse(r.schedule_days_json) : [],
-          customDates: r.custom_dates_json ? JSON.parse(r.custom_dates_json) : [],
-          isActive: Boolean(r.is_active),
-          lastRunAt: r.last_run_at,
-          lastStatus: r.last_status,
-          lastMessage: r.last_message,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at
-        }));
+        rows = resDb.rows.map(mapSchedRow);
       } else {
         const dbRows = db.prepare('SELECT * FROM api_sync_schedules ORDER BY created_at DESC').all();
-        rows = dbRows.map(r => ({
-          id: r.id,
-          datasetId: r.dataset_id,
-          datasetName: r.dataset_name,
-          endpointUrl: r.endpoint_url,
-          httpMethod: r.http_method,
-          headers: r.headers_json ? JSON.parse(r.headers_json) : {},
-          scheduleType: r.schedule_type,
-          scheduleTime: r.schedule_time,
-          scheduleDays: r.schedule_days_json ? JSON.parse(r.schedule_days_json) : [],
-          customDates: r.custom_dates_json ? JSON.parse(r.custom_dates_json) : [],
-          isActive: Boolean(r.is_active),
-          lastRunAt: r.last_run_at,
-          lastStatus: r.last_status,
-          lastMessage: r.last_message,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at
-        }));
+        rows = dbRows.map(mapSchedRow);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3904,15 +4306,34 @@ async function handleApiRequest(req, res, urlObj) {
       const scheduleTime = b.scheduleTime || b.schedule_time || '02:00';
       const scheduleDaysJson = b.scheduleDays ? JSON.stringify(b.scheduleDays) : '["monday","thursday"]';
       const customDatesJson = b.customDates ? JSON.stringify(b.customDates) : '[]';
+      const targetTableName = b.targetTableName || b.target_table_name
+        ? sanitizePgTableName(b.targetTableName || b.target_table_name)
+        : sanitizePgTableName(datasetId);
+      const schemaFields = Array.isArray(b.schemaFields) ? b.schemaFields : [];
+      const schemaFieldsJson = JSON.stringify(schemaFields);
+      const syncMode = b.syncMode === 'incremental' ? 'incremental' : 'replacement';
+      const sequenceKeyField = b.sequenceKeyField
+        ? sanitizePgColumnName(b.sequenceKeyField)
+        : (schemaFields.find((f) => f.isSequenceKey)?.name ? sanitizePgColumnName(schemaFields.find((f) => f.isSequenceKey).name) : '');
+      const lastCursorValue = b.lastCursorValue !== undefined ? String(b.lastCursorValue) : '';
+      const sqlQueryTemplate = b.sqlQueryTemplate || '';
+      const sourceTableName = b.sourceTableName || '';
+      const sqlDeliveryMode = b.sqlDeliveryMode === 'query_string' ? 'query_string' : 'post_body';
+      const totalSyncedRows = Number(b.totalSyncedRows || 0);
       const isActive = b.isActive !== undefined ? (b.isActive ? 1 : 0) : 1;
       const lastStatus = b.lastStatus || 'pending';
       const lastMessage = b.lastMessage || 'รอรอบการทำงาน';
 
+      // Create/update target PostgreSQL/SQLite table immediately if schemaFields are provided
+      if (schemaFields.length > 0) {
+        await ensureDynamicTargetTable(targetTableName, schemaFields, sequenceKeyField);
+      }
+
       if (pgMdcPool) {
         await pgMdcPool.query(`
           INSERT INTO api_sync_schedules 
-          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
           ON CONFLICT (id) DO UPDATE SET
             dataset_name = EXCLUDED.dataset_name,
             endpoint_url = EXCLUDED.endpoint_url,
@@ -3922,20 +4343,188 @@ async function handleApiRequest(req, res, urlObj) {
             schedule_time = EXCLUDED.schedule_time,
             schedule_days_json = EXCLUDED.schedule_days_json,
             custom_dates_json = EXCLUDED.custom_dates_json,
+            target_table_name = EXCLUDED.target_table_name,
+            schema_fields_json = EXCLUDED.schema_fields_json,
+            sync_mode = EXCLUDED.sync_mode,
+            sequence_key_field = EXCLUDED.sequence_key_field,
+            sql_query_template = EXCLUDED.sql_query_template,
+            source_table_name = EXCLUDED.source_table_name,
+            sql_delivery_mode = EXCLUDED.sql_delivery_mode,
             is_active = EXCLUDED.is_active,
             updated_at = EXCLUDED.updated_at
-        `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
+        `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
       } else {
         db.prepare(`
           INSERT OR REPLACE INTO api_sync_schedules 
-          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
-        `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
+          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT last_cursor_value FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, COALESCE((SELECT total_synced_rows FROM api_sync_schedules WHERE id = ?), ?), ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
+        `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, id, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, id, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
       }
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'บันทึกการตั้งค่ารอบเวลา API สำเร็จ' }));
+      res.end(JSON.stringify({ ok: true, id, targetTableName, message: 'บันทึกการตั้งค่ารอบเวลา API และสร้างตาราง PostgreSQL สำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 12b. POST /api/pilot-sqlite/api-schedules/detect-schema (Auto-detect columns & PG types from API)
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/api-schedules/detect-schema' || pathname === '/api/pilot-postgres/api-schedules/detect-schema')) {
+    try {
+      const b = await readJsonBody(req);
+      const endpointUrl = (b.endpointUrl || '').trim();
+      if (!endpointUrl) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'endpointUrl is required' }));
+        return;
+      }
+
+      let headers = { Accept: 'application/json' };
+      if (b.headers && typeof b.headers === 'object') {
+        headers = { ...headers, ...b.headers };
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const apiRes = await fetch(endpointUrl, {
+        method: (b.httpMethod || 'GET').toUpperCase(),
+        headers,
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      if (!apiRes.ok) {
+        throw new Error(`HTTP ${apiRes.status} ${apiRes.statusText}`);
+      }
+      const json = await apiRes.json();
+      const rows = extractRowsFromApiJson(json);
+      if (rows.length === 0 || typeof rows[0] !== 'object' || rows[0] === null) {
+        throw new Error('ไม่พบโครงสร้างข้อมูลแบบ Object Array จาก API นี้');
+      }
+
+      const sample = rows[0];
+      const keys = Object.keys(sample);
+      let suggestedSeqKey = '';
+      for (const k of keys) {
+        const low = k.toLowerCase();
+        if (low === 'id' || low.endsWith('_id') || low.includes('index') || low.includes('seq')) {
+          suggestedSeqKey = sanitizePgColumnName(k);
+          break;
+        }
+      }
+      if (!suggestedSeqKey && keys.length > 0) {
+        suggestedSeqKey = sanitizePgColumnName(keys[0]);
+      }
+
+      const fields = keys.map((k) => {
+        const cleanName = sanitizePgColumnName(k);
+        return {
+          name: cleanName,
+          pgType: inferPgTypeFromValue(sample[k]),
+          isSequenceKey: cleanName === suggestedSeqKey
+        };
+      });
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, fields, sampleRowCount: rows.length, suggestedSeqKey }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 12c. POST /api/pilot-sqlite/api-schedules/reset-cursor
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/api-schedules/reset-cursor' || pathname === '/api/pilot-postgres/api-schedules/reset-cursor')) {
+    try {
+      const b = await readJsonBody(req);
+      const scheduleId = b.scheduleId || b.id;
+      if (!scheduleId) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'scheduleId is required' }));
+        return;
+      }
+      const now = new Date().toISOString();
+      if (pgMdcPool) {
+        await pgMdcPool.query(
+          `UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = $1 WHERE id = $2`,
+          [now, scheduleId]
+        );
+      } else {
+        db.prepare(
+          `UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = ? WHERE id = ?`
+        ).run(now, scheduleId);
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id: scheduleId, message: 'รีเซ็ตค่า Last Key / Cursor เรียบร้อยแล้ว' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 12d. GET /api/pilot-sqlite/api-table-preview?table=api_...
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/api-table-preview' || pathname === '/api/pilot-postgres/api-table-preview')) {
+    try {
+      const rawTable = urlObj.searchParams.get('table') || '';
+      if (!/^api_[a-z0-9_]+$/.test(rawTable)) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Invalid target table name (must start with api_)' }));
+        return;
+      }
+
+      let rows = [];
+      let totalRows = 0;
+      let columns = [];
+      const engine = pgMdcPool ? 'PostgreSQL 16 (DB-MDC)' : 'SQLite (Local Fallback)';
+
+      if (pgMdcPool) {
+        const existsRes = await pgMdcPool.query(`SELECT to_regclass($1) AS reg`, [`public."${rawTable}"`]);
+        if (!existsRes.rows[0]?.reg) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
+          return;
+        }
+        const colRes = await pgMdcPool.query(
+          `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
+          [rawTable]
+        );
+        columns = colRes.rows.map((c) => ({ name: c.column_name, type: c.data_type.toUpperCase() }));
+        const cntRes = await pgMdcPool.query(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`);
+        totalRows = Number(cntRes.rows[0]?.cnt || 0);
+        const dataRes = await pgMdcPool.query(`SELECT * FROM "${rawTable}" ORDER BY "_synced_at" DESC LIMIT 200`);
+        rows = dataRes.rows;
+      } else {
+        const existsRow = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`).get(rawTable);
+        if (!existsRow) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
+          return;
+        }
+        const pragmaCols = db.prepare(`PRAGMA table_info("${rawTable}")`).all();
+        columns = pragmaCols.map((c) => ({ name: c.name, type: c.type || 'TEXT' }));
+        const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`).get();
+        totalRows = Number(cntRow?.cnt || 0);
+        rows = db.prepare(`SELECT * FROM "${rawTable}" ORDER BY rowid DESC LIMIT 200`).all();
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns, rows, totalRows }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3978,7 +4567,6 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      // Fetch schedule row
       let sched;
       if (pgMdcPool) {
         sched = (await pgMdcPool.query('SELECT * FROM api_sync_schedules WHERE id = $1', [scheduleId])).rows[0];
@@ -3993,7 +4581,6 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      // Execute Sync
       const syncResult = await executeApiSyncJob(sched);
 
       res.statusCode = 200;

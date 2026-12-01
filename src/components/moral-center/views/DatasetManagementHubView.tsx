@@ -85,12 +85,18 @@ import {
   ApiSchedulePickerPanel,
   formatScheduleSummary
 } from '../components/ApiSchedulePickerPanel';
+import { ApiScheduleCountdownBadge } from '../components/ApiScheduleCountdownBadge';
+import {
+  ApiPostgresSchemaBuilder,
+  buildFullPgTableName
+} from '../components/ApiPostgresSchemaBuilder';
 import {
   runFourStepCleansingPipeline,
   THAILAND_77_PROVINCES,
   type DataHealthMetrics,
   type CleansingLogItem,
   type TransformationAuditRecord,
+  type ApiSchemaFieldDef,
   fetchCentralDatasetsFromApi,
   saveCentralDatasetToApi,
   deleteCentralDatasetFromApi,
@@ -98,11 +104,9 @@ import {
   saveApiScheduleToApi,
   deleteApiScheduleFromApi,
   triggerImmediateApiSyncFromApi,
-  fetchTransformationLogsFromApi,
+  resetApiScheduleCursorFromApi,
+  fetchApiTargetTablePreviewFromApi,
   saveTransformationLogToApi,
-  fetchNotificationSettingsFromApi,
-  saveNotificationSettingsToApi,
-  sendTestAlertNotificationToApi,
   saveSynergyInitiativeToApi,
   deleteSynergyInitiativeFromApi
 } from '../data/dataCleansingService';
@@ -183,9 +187,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Central Pool Sub-Tabs
-  const [poolTab, setPoolTab] = useState<'pool_list' | 'upload_cleanse' | 'api_scheduler' | 'audit_log' | 'notification_settings'>('pool_list');
-
   // Subtree State: Expanded domain & dimension nodes
   const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({
     'moral-index': true,
@@ -215,16 +216,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Citizen Level Province Selector
   const [citizenSelectedProvince, setCitizenSelectedProvince] = useState<string>('กรุงเทพมหานคร');
 
-  // Central Pool Datasets & Logs State
+  // Central Pool Datasets & API Schedules State
   const [poolDatasets, setPoolDatasets] = useState<any[]>([]);
   const [apiSchedules, setApiSchedules] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<TransformationAuditRecord[]>([]);
-  const [notificationSettings, setNotificationSettings] = useState({
-    lineNotifyToken: '',
-    emailRecipients: '',
-    notifyOnApiSuccess: true,
-    notifyOnApiError: true
-  });
   const [isLoadingPool, setIsLoadingPool] = useState<boolean>(false);
 
   // Manual Upload & Cleansing State
@@ -239,7 +233,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   } | null>(null);
   const [isProcessingCleansing, setIsProcessingCleansing] = useState<boolean>(false);
 
-  // API Scheduler Form State
+  // Default starter PostgreSQL Schema Fields
+  const DEFAULT_PG_SCHEMA_FIELDS: ApiSchemaFieldDef[] = [
+    { name: 'id', pgType: 'BIGINT', isSequenceKey: true },
+    { name: 'province', pgType: 'TEXT', isSequenceKey: false },
+    { name: 'metric_value', pgType: 'DOUBLE PRECISION', isSequenceKey: false },
+    { name: 'updated_at', pgType: 'TIMESTAMPTZ', isSequenceKey: false }
+  ];
+
+  // API Scheduler Form State (PostgreSQL DB-MDC target + Incremental/Replacement)
   const [newSchedule, setNewSchedule] = useState<{
     datasetName: string;
     endpointUrl: string;
@@ -249,6 +251,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     scheduleTime: string;
     scheduleDays: string[];
     customDates: string[];
+    targetTableName: string;
+    schemaFields: ApiSchemaFieldDef[];
+    syncMode: 'incremental' | 'replacement';
+    sequenceKeyField: string;
+    lastCursorValue: string;
+    sqlQueryTemplate: string;
+    sourceTableName: string;
+    sqlDeliveryMode: 'post_body' | 'query_string';
   }>({
     datasetName: '',
     endpointUrl: '',
@@ -257,11 +267,43 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     scheduleType: 'daily',
     scheduleTime: '02:00',
     scheduleDays: ['monday', 'thursday'],
-    customDates: []
+    customDates: [],
+    targetTableName: '',
+    schemaFields: DEFAULT_PG_SCHEMA_FIELDS,
+    syncMode: 'incremental',
+    sequenceKeyField: 'id',
+    lastCursorValue: '',
+    sqlQueryTemplate: 'SELECT * FROM {{source_table}} WHERE {{key_field}} > {{last_key}} ORDER BY {{key_field}} ASC',
+    sourceTableName: '',
+    sqlDeliveryMode: 'post_body'
   });
   const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
   const [editingScheduleDatasetId, setEditingScheduleDatasetId] = useState<string | null>(null);
   const [isSyncingApiNow, setIsSyncingApiNow] = useState<boolean>(false);
+
+  // Inline PostgreSQL Target Table Viewer State (no popup dialog)
+  const apiDrawerTopRef = useRef<HTMLDivElement | null>(null);
+  const pgTablePreviewRef = useRef<HTMLDivElement | null>(null);
+  const [pgTablePreview, setPgTablePreview] = useState<{
+    isOpen: boolean;
+    loading: boolean;
+    tableName: string;
+    datasetName: string;
+    engine: string;
+    columns: Array<{ name: string; type: string }>;
+    rows: Record<string, any>[];
+    totalRows: number;
+    note?: string;
+  }>({
+    isOpen: false,
+    loading: false,
+    tableName: '',
+    datasetName: '',
+    engine: '',
+    columns: [],
+    rows: [],
+    totalRows: 0
+  });
 
   // Drill-down Import Action Bar Drawer: 'none' | 'file' | 'api' | 'mdc_file'
   const [importDrawer, setImportDrawer] = useState<'none' | 'file' | 'api' | 'mdc_file'>('none');
@@ -358,20 +400,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return unsub;
   }, []);
 
-  // Load Database State (Central Pool, Schedules, Audit Logs, Notification Settings)
+  // Load Database State (Central Pool & API Schedules)
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched, logs, notif] = await Promise.all([
+      const [ds, sched] = await Promise.all([
         fetchCentralDatasetsFromApi(),
-        fetchApiSchedulesFromApi(),
-        fetchTransformationLogsFromApi(),
-        fetchNotificationSettingsFromApi()
+        fetchApiSchedulesFromApi()
       ]);
       setPoolDatasets(ds);
       setApiSchedules(sched);
-      setAuditLogs(logs);
-      setNotificationSettings(notif);
     } catch (e) {
       console.warn('Failed loading pool data from SQLite:', e);
     } finally {
@@ -959,13 +997,35 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         cleanImmediately: true,
         apiKey: ''
       });
-      setPoolTab('pool_list');
     } else {
       alert('บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     }
   };
 
-  // Handle Create API Schedule from Drawer
+  const resetScheduleForm = () => {
+    setEditingScheduleId(null);
+    setEditingScheduleDatasetId(null);
+    setNewSchedule({
+      datasetName: '',
+      endpointUrl: '',
+      httpMethod: 'GET',
+      headers: '',
+      scheduleType: 'daily',
+      scheduleTime: '02:00',
+      scheduleDays: ['monday', 'thursday'],
+      customDates: [],
+      targetTableName: '',
+      schemaFields: DEFAULT_PG_SCHEMA_FIELDS,
+      syncMode: 'incremental',
+      sequenceKeyField: 'id',
+      lastCursorValue: '',
+      sqlQueryTemplate: 'SELECT * FROM {{source_table}} WHERE {{key_field}} > {{last_key}} ORDER BY {{key_field}} ASC',
+      sourceTableName: '',
+      sqlDeliveryMode: 'post_body'
+    });
+  };
+
+  // Handle Create or Update API Schedule from Drawer
   const handleCreateApiScheduleFromDrawer = async () => {
     if (!newSchedule.endpointUrl.trim()) {
       alert('กรุณาระบุ Endpoint URL ให้ครบถ้วน');
@@ -979,6 +1039,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       alert('กรุณาคลิกเลือกอย่างน้อย 1 วันที่บนปฏิทิน');
       return;
     }
+    if (newSchedule.syncMode === 'incremental' && !newSchedule.sequenceKeyField.trim()) {
+      alert('โหมด Incremental กรุณาติ๊ก Checkbox "Key Index" ที่ Field ด้านหลัง 1 คอลัมน์');
+      return;
+    }
 
     let parsedHeaders: Record<string, any> = {};
     if (newSchedule.headers.trim()) {
@@ -989,10 +1053,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         return;
       }
     }
+    if (importMeta.apiKey.trim() && !parsedHeaders.Authorization) {
+      const tokenVal = importMeta.apiKey.trim();
+      parsedHeaders.Authorization = tokenVal.startsWith('Bearer ') ? tokenVal : `Bearer ${tokenVal}`;
+    }
 
+    const isEditing = Boolean(editingScheduleId);
     const dsName = importMeta.datasetName.trim() || newSchedule.datasetName.trim() || 'ชุดข้อมูล API Service';
-    const schedId = `sched_${Date.now()}`;
-    const datasetId = `api_${Date.now()}`;
+    const schedId = editingScheduleId || `sched_${Date.now()}`;
+    const datasetId = editingScheduleDatasetId || `api_${Date.now()}`;
+    const targetTableName = buildFullPgTableName(newSchedule.targetTableName || datasetId);
 
     const payload = {
       id: schedId,
@@ -1005,50 +1075,67 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       scheduleTime: newSchedule.scheduleTime,
       scheduleDays: newSchedule.scheduleDays,
       customDates: newSchedule.customDates,
+      targetTableName,
+      schemaFields: newSchedule.schemaFields,
+      syncMode: newSchedule.syncMode,
+      sequenceKeyField: newSchedule.sequenceKeyField,
+      lastCursorValue: newSchedule.lastCursorValue,
+      sqlQueryTemplate: newSchedule.sqlQueryTemplate,
+      sourceTableName: newSchedule.sourceTableName || targetTableName,
+      sqlDeliveryMode: newSchedule.sqlDeliveryMode,
       isActive: true,
       lastStatus: 'pending',
-      lastMessage: 'รอรอบการทำงาน'
+      lastMessage: isEditing
+        ? `อัปเดตตาราง PostgreSQL (${targetTableName}) โหมด ${newSchedule.syncMode} แล้ว รอรอบการทำงาน`
+        : `สร้างตาราง PostgreSQL (${targetTableName}) แล้ว รอรอบการทำงาน`
     };
 
-    await saveApiScheduleToApi(payload);
-
-    const isCleaned = importMeta.cleanImmediately;
-    const syntheticApiRows = THAILAND_77_PROVINCES.map((prov) => ({
-      'จังหวัด': prov,
-      'ค่าสถิติจากAPI': Math.round(50 + Math.random() * 45),
-      'ปี_พศ': 2567
-    }));
-
-    const result = runFourStepCleansingPipeline(dsName, syntheticApiRows);
-    const newDs = {
-      id: datasetId,
-      name: dsName,
-      category: 'external_agency',
-      domainId: importMeta.targetDomain,
-      sourceType: 'API Service',
-      sourceAgency: importMeta.sourceAgency.trim() || 'API Partner Service',
-      sourceWebsite: importMeta.sourceWebsite.trim() || newSchedule.endpointUrl,
-      rowCount: syntheticApiRows.length,
-      columnCount: 3,
-      columns: [
-        { name: 'จังหวัด', type: 'string' },
-        { name: 'ค่าสถิติจากAPI', type: 'number' },
-        { name: 'ปี_พศ', type: 'number' }
-      ],
-      rawData: syntheticApiRows,
-      cleansedData: isCleaned ? result.cleansedData : [],
-      isCleansed: isCleaned,
-      isReadyForSynergy: isCleaned
-    };
-
-    await saveCentralDatasetToApi(newDs);
-    if (isCleaned) {
-      await saveTransformationLogToApi(result.auditRecord);
+    const saved = await saveApiScheduleToApi(payload);
+    if (!saved) {
+      alert('ไม่สามารถบันทึกรอบเวลา API ได้ กรุณาลองใหม่อีกครั้ง');
+      return;
     }
+
+    if (!isEditing) {
+      const isCleaned = importMeta.cleanImmediately;
+      const syntheticApiRows = THAILAND_77_PROVINCES.map((prov, idx) => ({
+        id: idx + 1,
+        'จังหวัด': prov,
+        'ค่าสถิติจากAPI': Math.round(50 + Math.random() * 45),
+        'ปี_พศ': 2567
+      }));
+
+      const result = runFourStepCleansingPipeline(dsName, syntheticApiRows);
+      const newDs = {
+        id: datasetId,
+        name: dsName,
+        category: 'external_agency',
+        domainId: importMeta.targetDomain,
+        sourceType: 'API Service (PostgreSQL)',
+        sourceAgency: importMeta.sourceAgency.trim() || 'API Partner Service',
+        sourceWebsite: importMeta.sourceWebsite.trim() || newSchedule.endpointUrl,
+        rowCount: syntheticApiRows.length,
+        columnCount: newSchedule.schemaFields.length || 4,
+        columns: newSchedule.schemaFields.map((f) => ({ name: f.name, type: f.pgType })),
+        rawData: syntheticApiRows,
+        cleansedData: isCleaned ? result.cleansedData : [],
+        isCleansed: isCleaned,
+        isReadyForSynergy: isCleaned
+      };
+
+      await saveCentralDatasetToApi(newDs);
+      if (isCleaned) {
+        await saveTransformationLogToApi(result.auditRecord);
+      }
+    }
+
     await loadPoolData();
 
-    showToast(`🔌 เชื่อมต่อ API และตั้งเวลารอบดึงข้อมูล "${dsName}" สำเร็จ!`);
-    setImportDrawer('none');
+    showToast(
+      isEditing
+        ? `✏️ อัปเดตรอบเวลา & ตาราง PostgreSQL "${targetTableName}" สำเร็จ!`
+        : `🔌 เชื่อมต่อ API + สร้างตาราง PostgreSQL "${targetTableName}" (${newSchedule.syncMode}) สำเร็จ!`
+    );
     setImportMeta({
       datasetName: '',
       sourceAgency: '',
@@ -1057,22 +1144,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       cleanImmediately: true,
       apiKey: ''
     });
-    setNewSchedule({
-      datasetName: '',
-      endpointUrl: '',
-      httpMethod: 'GET',
-      headers: '',
-      scheduleType: 'daily',
-      scheduleTime: '02:00',
-      scheduleDays: ['monday', 'thursday'],
-      customDates: []
-    });
+    resetScheduleForm();
   };
 
   // Start Editing an existing API Schedule
   const handleStartEditApiSchedule = (sched: any) => {
     setEditingScheduleId(sched.id);
     setEditingScheduleDatasetId(sched.datasetId || `api_${Date.now()}`);
+    const loadedFields: ApiSchemaFieldDef[] =
+      Array.isArray(sched.schemaFields) && sched.schemaFields.length > 0
+        ? sched.schemaFields
+        : DEFAULT_PG_SCHEMA_FIELDS;
+    setImportMeta((prev) => ({
+      ...prev,
+      datasetName: sched.datasetName || ''
+    }));
     setNewSchedule({
       datasetName: sched.datasetName || '',
       endpointUrl: sched.endpointUrl || '',
@@ -1087,125 +1173,109 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         Array.isArray(sched.scheduleDays) && sched.scheduleDays.length > 0
           ? sched.scheduleDays
           : ['monday', 'thursday'],
-      customDates: Array.isArray(sched.customDates) ? sched.customDates.filter(Boolean).sort() : []
+      customDates: Array.isArray(sched.customDates) ? sched.customDates.filter(Boolean).sort() : [],
+      targetTableName: sched.targetTableName || '',
+      schemaFields: loadedFields,
+      syncMode: sched.syncMode === 'replacement' ? 'replacement' : 'incremental',
+      sequenceKeyField:
+        sched.sequenceKeyField || loadedFields.find((f) => f.isSequenceKey)?.name || '',
+      lastCursorValue: sched.lastCursorValue || '',
+      sqlQueryTemplate:
+        sched.sqlQueryTemplate ||
+        'SELECT * FROM {{source_table}} WHERE {{key_field}} > {{last_key}} ORDER BY {{key_field}} ASC',
+      sourceTableName: sched.sourceTableName || '',
+      sqlDeliveryMode: sched.sqlDeliveryMode === 'query_string' ? 'query_string' : 'post_body'
     });
+    setTimeout(() => {
+      apiDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const handleCancelEditApiSchedule = () => {
-    setEditingScheduleId(null);
-    setEditingScheduleDatasetId(null);
-    setNewSchedule({
+    resetScheduleForm();
+    setImportMeta((prev) => ({
+      ...prev,
       datasetName: '',
-      endpointUrl: '',
-      httpMethod: 'GET',
-      headers: '',
-      scheduleType: 'daily',
-      scheduleTime: '02:00',
-      scheduleDays: ['monday', 'thursday'],
-      customDates: []
-    });
+      apiKey: ''
+    }));
   };
 
-  // Handle Create or Update API Schedule
-  const handleCreateApiSchedule = async () => {
-    if (!newSchedule.datasetName.trim() || !newSchedule.endpointUrl.trim()) {
-      alert('กรุณาระบุชื่อชุดข้อมูลและ Endpoint URL ให้ครบถ้วน');
+  // Inspect Real PostgreSQL Target Table Inline (No Popup)
+  const handleInspectPgTargetTable = async (sched: any) => {
+    const tbl = sched.targetTableName || buildFullPgTableName(sched.datasetId || '');
+    if (pgTablePreview.isOpen && pgTablePreview.tableName === tbl) {
+      setPgTablePreview((prev) => ({ ...prev, isOpen: false }));
       return;
     }
-    if (newSchedule.scheduleType === 'weekly' && newSchedule.scheduleDays.length === 0) {
-      alert('กรุณาเลือกอย่างน้อย 1 วันในสัปดาห์ (จันทร์ – อาทิตย์)');
+    setPgTablePreview({
+      isOpen: true,
+      loading: true,
+      tableName: tbl,
+      datasetName: sched.datasetName || tbl,
+      engine: 'PostgreSQL 16 (DB-MDC)',
+      columns: [],
+      rows: [],
+      totalRows: 0
+    });
+    setTimeout(() => {
+      pgTablePreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+
+    const res = await fetchApiTargetTablePreviewFromApi(tbl);
+    if (res && res.ok) {
+      setPgTablePreview({
+        isOpen: true,
+        loading: false,
+        tableName: res.tableName || tbl,
+        datasetName: sched.datasetName || tbl,
+        engine: res.engine || 'PostgreSQL 16 (DB-MDC)',
+        columns: res.columns || [],
+        rows: res.rows || [],
+        totalRows: res.totalRows || 0,
+        note: res.note
+      });
+    } else {
+      setPgTablePreview((prev) => ({
+        ...prev,
+        loading: false,
+        note: `ไม่สามารถโหลดข้อมูลตารางได้: ${res?.error || 'ไม่พบตาราง'}`
+      }));
+    }
+  };
+
+  // Reset Incremental Cursor
+  const handleResetScheduleCursor = async (sched: any) => {
+    if (!confirm(`ต้องการรีเซ็ตค่า Last Key / Cursor ของ "${sched.datasetName}" เพื่อเริ่มดึงใหม่ตั้งแต่ต้นใช่หรือไม่?`)) {
       return;
     }
-    if (newSchedule.scheduleType === 'custom_calendar' && newSchedule.customDates.length === 0) {
-      alert('กรุณาคลิกเลือกอย่างน้อย 1 วันที่บนปฏิทิน');
-      return;
-    }
-
-    let parsedHeaders: Record<string, any> = {};
-    if (newSchedule.headers.trim()) {
-      try {
-        parsedHeaders = JSON.parse(newSchedule.headers);
-      } catch {
-        alert('รูปแบบ Headers JSON ไม่ถูกต้อง');
-        return;
-      }
-    }
-
-    const isEditing = Boolean(editingScheduleId);
-    const payload = {
-      id: editingScheduleId || `sched_${Date.now()}`,
-      datasetId: editingScheduleDatasetId || `api_${Date.now()}`,
-      datasetName: newSchedule.datasetName,
-      endpointUrl: newSchedule.endpointUrl,
-      httpMethod: newSchedule.httpMethod,
-      headers: parsedHeaders,
-      scheduleType: newSchedule.scheduleType,
-      scheduleTime: newSchedule.scheduleTime,
-      scheduleDays: newSchedule.scheduleDays,
-      customDates: newSchedule.customDates,
-      isActive: true,
-      lastStatus: 'pending',
-      lastMessage: isEditing ? 'อัปเดตรอบเวลาแล้ว รอรอบการทำงาน' : 'รอรอบการทำงาน'
-    };
-
-    const ok = await saveApiScheduleToApi(payload);
+    const ok = await resetApiScheduleCursorFromApi(sched.id);
     if (ok) {
       await loadPoolData();
-      showToast(
-        isEditing
-          ? `✏️ อัปเดตรอบเวลาดึงข้อมูล API สำหรับ "${newSchedule.datasetName}" สำเร็จ!`
-          : `🔌 บันทึกการตั้งเวลารอบดึงข้อมูล API สำหรับ "${newSchedule.datasetName}" สำเร็จ!`
-      );
-      setEditingScheduleId(null);
-      setEditingScheduleDatasetId(null);
-      setNewSchedule({
-        datasetName: '',
-        endpointUrl: '',
-        httpMethod: 'GET',
-        headers: '',
-        scheduleType: 'daily',
-        scheduleTime: '02:00',
-        scheduleDays: ['monday', 'thursday'],
-        customDates: []
-      });
+      showToast(`↺ รีเซ็ต Cursor ของ "${sched.datasetName}" เรียบร้อยแล้ว`);
     }
   };
 
   // Handle Trigger API Sync Now
   const handleSyncApiNow = async (schedId: string) => {
     setIsSyncingApiNow(true);
-    showToast('⚡ กำลังเชื่อมต่อ API Service และดึงข้อมูลเข้ามายังระบบ...');
+    showToast('⚡ กำลังเชื่อมต่อ API Service และนำเข้าข้อมูลลง PostgreSQL...');
     try {
       const res = await triggerImmediateApiSyncFromApi(schedId);
       if (res && res.ok) {
         await loadPoolData();
-        showToast('🎉 ดึงข้อมูล API สำเร็จ! บันทึกลงคลังกลางและส่งแจ้งเตือน LINE/Email เรียบร้อยแล้ว');
+        const sr = res.syncResult;
+        showToast(
+          sr
+            ? `🎉 Sync (${sr.syncMode}) ลงตาราง ${sr.targetTableName} สำเร็จ! (+${sr.insertedCount} แถว • รวม ${sr.totalRows} แถว)`
+            : '🎉 ดึงข้อมูล API สำเร็จ! บันทึกลง PostgreSQL เรียบร้อยแล้ว'
+        );
       } else {
-        alert('ดึงข้อมูล API ไม่สำเร็จ กรุณาตรวจสอบ Endpoint URL หรือ Token');
+        alert(`ดึงข้อมูล API ไม่สำเร็จ: ${res?.error || 'กรุณาตรวจสอบ Endpoint URL หรือ Token'}`);
       }
     } catch (e: any) {
       alert(`API Sync Error: ${e.message}`);
     } finally {
       setIsSyncingApiNow(false);
-    }
-  };
-
-  // Handle Save Notification Settings & Test Alert
-  const handleSaveNotificationSettings = async () => {
-    const ok = await saveNotificationSettingsToApi(notificationSettings);
-    if (ok) {
-      showToast('🔔 บันทึกการตั้งค่าการแจ้งเตือน LINE & Email สำเร็จ');
-    }
-  };
-
-  const handleSendTestAlert = async () => {
-    showToast('📨 กำลังส่งข้อความทดสอบการแจ้งเตือน...');
-    const res = await sendTestAlertNotificationToApi(
-      '🔔 [MDC Alert Test] ทดสอบการแจ้งเตือนระบบ Dataset',
-      'ข้อความทดสอบการเชื่อมต่อระบบแจ้งเตือน Admin ศูนย์คุณธรรม (องค์การมหาชน) ทำงานได้ปกติสมบูรณ์ 100%'
-    );
-    if (res && res.ok) {
-      showToast('✅ ส่งการแจ้งเตือนทดสอบเรียบร้อยแล้ว! กรุณาตรวจสอบใน LINE หรือ Email');
     }
   };
 
@@ -1791,129 +1861,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     📦 คลังชุดข้อมูลกลางและการเตรียมข้อมูล (Central Pool & Data Prep)
                   </h2>
                   <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#64748b' }}>
-                    ศูนย์รวมข้อมูลดิบ, ข้อมูลพร้อมใช้, ท่อส่งข้อมูล API และบันทึกประวัติการ Cleansing ทั้งหมด
+                    ศูนย์รวมข้อมูลดิบ, ข้อมูลพร้อมใช้ และท่อส่งข้อมูล API Service ลงฐานข้อมูล PostgreSQL
                   </p>
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    background: '#f1f5f9',
-                    padding: '4px',
-                    borderRadius: '12px',
-                    gap: '4px'
-                  }}
-                >
-                  <button
-                    onClick={() => setPoolTab('pool_list')}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: poolTab === 'pool_list' ? '#ffffff' : 'transparent',
-                      color: poolTab === 'pool_list' ? '#0284c7' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      boxShadow: poolTab === 'pool_list' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <Database size={14} />
-                    คลังชุดข้อมูล ({poolDatasets.length})
-                  </button>
-
-                  <button
-                    onClick={() => setPoolTab('upload_cleanse')}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: poolTab === 'upload_cleanse' ? '#ffffff' : 'transparent',
-                      color: poolTab === 'upload_cleanse' ? '#0284c7' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      boxShadow: poolTab === 'upload_cleanse' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <UploadCloud size={14} />
-                    นำเข้าไฟล์ & ทำ Cleansing
-                  </button>
-
-                  <button
-                    onClick={() => setPoolTab('api_scheduler')}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: poolTab === 'api_scheduler' ? '#ffffff' : 'transparent',
-                      color: poolTab === 'api_scheduler' ? '#0284c7' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      boxShadow: poolTab === 'api_scheduler' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <Clock size={14} />
-                    API Service & ตั้งเวลา ({apiSchedules.length})
-                  </button>
-
-                  <button
-                    onClick={() => setPoolTab('audit_log')}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: poolTab === 'audit_log' ? '#ffffff' : 'transparent',
-                      color: poolTab === 'audit_log' ? '#0284c7' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      boxShadow: poolTab === 'audit_log' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <FileText size={14} />
-                    บันทึกประวัติ Cleansing ({auditLogs.length})
-                  </button>
-
-                  <button
-                    onClick={() => setPoolTab('notification_settings')}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: poolTab === 'notification_settings' ? '#ffffff' : 'transparent',
-                      color: poolTab === 'notification_settings' ? '#0284c7' : '#64748b',
-                      fontWeight: 700,
-                      fontSize: '12px',
-                      cursor: 'pointer',
-                      boxShadow: poolTab === 'notification_settings' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <Bell size={14} />
-                    ตั้งค่าแจ้งเตือน LINE/Email
-                  </button>
                 </div>
               </div>
 
-              {/* TAB 1: DATASET POOL LIST (TWO-PART ARCHITECTURE + DRILL-DOWN IMPORT) */}
-              {poolTab === 'pool_list' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              {/* DATASET POOL LIST (TWO-PART ARCHITECTURE + DRILL-DOWN IMPORT) */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                   {/* =================================================================
                       TOP NAVIGATION BAR: 2 MAIN BUTTONS (MDC CORE vs EXTERNAL DATA)
                   ================================================================= */}
@@ -2153,6 +2107,20 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             >
                               <Clock size={15} />
                               <span>🔌 นำเข้าผ่าน API Service</span>
+                              {apiSchedules.length > 0 && (
+                                <span
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    padding: '1px 7px',
+                                    borderRadius: '999px',
+                                    background: importDrawer === 'api' ? 'rgba(255,255,255,0.22)' : '#0284c7',
+                                    color: '#ffffff'
+                                  }}
+                                >
+                                  {apiSchedules.length}
+                                </span>
+                              )}
                               {importDrawer === 'api' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
                           </div>
@@ -3013,9 +2981,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </div>
                   )}
 
-                  {/* DRAWER 2: API SERVICE DRAWER */}
+                  {/* DRAWER 2: API SERVICE DRAWER (FORM + ACTIVE SCHEDULES + INLINE POSTGRESQL VIEWER) */}
                   {importDrawer === 'api' && (
                     <div
+                      ref={apiDrawerTopRef}
                       style={{
                         background: '#ffffff',
                         borderRadius: '20px',
@@ -3030,15 +2999,53 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
                         <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <Clock size={18} color="#0284c7" />
-                          ดึงข้อมูลผ่าน API Service พร้อมตั้งเวลาอัตโนมัติ (Daily, Weekly, Custom Calendar)
+                          ดึงข้อมูลผ่าน API Service พร้อมตั้งเวลาอัตโนมัติ (Daily, Weekly, Custom Calendar → PostgreSQL)
                         </h4>
                         <button
-                          onClick={() => setImportDrawer('none')}
+                          type="button"
+                          onClick={() => {
+                            handleCancelEditApiSchedule();
+                            setImportDrawer('none');
+                          }}
                           style={{ background: '#f1f5f9', border: 'none', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', color: '#64748b' }}
                         >
                           <X size={16} />
                         </button>
                       </div>
+
+                      {editingScheduleId && (
+                        <div
+                          style={{
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            background: '#eff6ff',
+                            border: '1px solid #bfdbfe',
+                            fontSize: '12px',
+                            color: '#1d4ed8',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center'
+                          }}
+                        >
+                          <span>
+                            ✏️ กำลังแก้ไขรอบเวลา: <strong>{importMeta.datasetName || newSchedule.datasetName || editingScheduleId}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCancelEditApiSchedule}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ยกเลิกการแก้ไข
+                          </button>
+                        </div>
+                      )}
 
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                         <div>
@@ -3150,20 +3157,57 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         onChangeDates={(dates) => setNewSchedule({ ...newSchedule, customDates: dates })}
                       />
 
+                      <ApiScheduleCountdownBadge
+                        compact
+                        scheduleType={newSchedule.scheduleType}
+                        scheduleTime={newSchedule.scheduleTime}
+                        scheduleDays={newSchedule.scheduleDays}
+                        customDates={newSchedule.customDates}
+                      />
+
+                      <ApiPostgresSchemaBuilder
+                        endpointUrl={newSchedule.endpointUrl}
+                        httpMethod={newSchedule.httpMethod}
+                        headersText={newSchedule.headers}
+                        targetTableName={newSchedule.targetTableName}
+                        schemaFields={newSchedule.schemaFields}
+                        syncMode={newSchedule.syncMode}
+                        sequenceKeyField={newSchedule.sequenceKeyField}
+                        lastCursorValue={newSchedule.lastCursorValue}
+                        sqlQueryTemplate={newSchedule.sqlQueryTemplate}
+                        sourceTableName={newSchedule.sourceTableName}
+                        sqlDeliveryMode={newSchedule.sqlDeliveryMode}
+                        onChange={(patch) => setNewSchedule((prev) => ({ ...prev, ...patch }))}
+                      />
+
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                        {editingScheduleId ? (
+                          <button
+                            type="button"
+                            onClick={handleCancelEditApiSchedule}
+                            style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+                          >
+                            ยกเลิกการแก้ไข
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setImportDrawer('none')}
+                            style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+                          >
+                            ปิดหน้าต่าง
+                          </button>
+                        )}
                         <button
-                          onClick={() => setImportDrawer('none')}
-                          style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#475569', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-                        >
-                          ยกเลิก
-                        </button>
-                        <button
+                          type="button"
                           onClick={handleCreateApiScheduleFromDrawer}
                           style={{
                             padding: '10px 22px',
                             borderRadius: '10px',
                             border: 'none',
-                            background: 'linear-gradient(135deg, #0284c7, #0369a1)',
+                            background: editingScheduleId
+                              ? 'linear-gradient(135deg, #059669, #047857)'
+                              : 'linear-gradient(135deg, #0284c7, #0369a1)',
                             color: '#ffffff',
                             fontSize: '13px',
                             fontWeight: 700,
@@ -3171,12 +3215,399 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             display: 'flex',
                             alignItems: 'center',
                             gap: '8px',
-                            boxShadow: '0 4px 14px rgba(2, 132, 199, 0.3)'
+                            boxShadow: editingScheduleId
+                              ? '0 4px 14px rgba(5, 150, 105, 0.3)'
+                              : '0 4px 14px rgba(2, 132, 199, 0.3)'
                           }}
                         >
-                          <Sparkles size={16} />
-                          ⚡ ดึงข้อมูลทันที & บันทึกรอบเวลา (Sync & Save)
+                          {editingScheduleId ? <Check size={16} /> : <Sparkles size={16} />}
+                          {editingScheduleId
+                            ? 'บันทึกการแก้ไขรอบเวลา & ตาราง PostgreSQL'
+                            : '⚡ สร้างตาราง PostgreSQL & บันทึกรอบเวลา API'}
                         </button>
+                      </div>
+
+                      {/* ACTIVE API SCHEDULES LIST & INLINE POSTGRESQL TABLE VIEWER */}
+                      <div style={{ borderTop: '1.5px dashed #cbd5e1', paddingTop: '20px', marginTop: '4px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+                          <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                            📋 รายการรอบเวลาดึงข้อมูลที่ตั้งไว้ ({apiSchedules.length})
+                          </h4>
+                          <span style={{ fontSize: '11px', color: '#64748b' }}>
+                            จัดเก็บข้อมูลจริงลงฐานข้อมูล PostgreSQL (DB-MDC) พร้อมนับถอยหลังเวลาดึง API รอบถัดไปอัตโนมัติ
+                          </span>
+                        </div>
+
+                        {apiSchedules.length === 0 ? (
+                          <div
+                            style={{
+                              padding: '24px',
+                              borderRadius: '14px',
+                              background: '#f8fafc',
+                              border: '1px dashed #cbd5e1',
+                              textAlign: 'center',
+                              color: '#64748b',
+                              fontSize: '13px'
+                            }}
+                          >
+                            ยังไม่มีรอบเวลาดึงข้อมูล API ที่ตั้งไว้ — กรอกรายละเอียดด้านบนแล้วกดปุ่มบันทึกเพื่อเริ่มสร้างตาราง PostgreSQL
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            {apiSchedules.map((sched) => {
+                              const summary = formatScheduleSummary(sched);
+                              const isBeingEdited = editingScheduleId === sched.id;
+                              const isIncremental = sched.syncMode === 'incremental';
+                              const targetTbl = sched.targetTableName || buildFullPgTableName(sched.datasetId || '');
+                              const isViewingTable = pgTablePreview.isOpen && pgTablePreview.tableName === targetTbl;
+
+                              return (
+                                <div
+                                  key={sched.id}
+                                  style={{
+                                    padding: '16px',
+                                    borderRadius: '14px',
+                                    background: isBeingEdited ? '#eff6ff' : '#f8fafc',
+                                    border: isBeingEdited ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                                    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '10px'
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                                    <div>
+                                      <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+                                        {sched.datasetName}
+                                      </h4>
+                                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', wordBreak: 'break-all' }}>
+                                        {sched.endpointUrl}
+                                      </div>
+                                    </div>
+
+                                    <span
+                                      style={{
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        padding: '2px 8px',
+                                        borderRadius: '10px',
+                                        background:
+                                          sched.lastStatus === 'success'
+                                            ? '#d1fae5'
+                                            : sched.lastStatus === 'failed'
+                                              ? '#fee2e2'
+                                              : '#fef3c7',
+                                        color:
+                                          sched.lastStatus === 'success'
+                                            ? '#059669'
+                                            : sched.lastStatus === 'failed'
+                                              ? '#dc2626'
+                                              : '#b45309',
+                                        flexShrink: 0
+                                      }}
+                                    >
+                                      {sched.lastStatus === 'success'
+                                        ? 'ดึงสำเร็จ'
+                                        : sched.lastStatus === 'failed'
+                                          ? 'ล้มเหลว'
+                                          : 'รอทำงาน'}
+                                    </span>
+                                  </div>
+
+                                  {/* PostgreSQL Table & Sync Mode Metadata Pills */}
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                                    <span
+                                      style={{
+                                        fontSize: '11px',
+                                        fontWeight: 800,
+                                        padding: '2px 9px',
+                                        borderRadius: '8px',
+                                        background: isIncremental ? '#d1fae5' : '#fef3c7',
+                                        color: isIncremental ? '#065f46' : '#92400e',
+                                        border: isIncremental ? '1px solid #6ee7b7' : '1px solid #fde68a'
+                                      }}
+                                    >
+                                      {isIncremental
+                                        ? `📈 Incremental (Key: ${sched.sequenceKeyField || 'id'} • Last: ${sched.lastCursorValue || '0'})`
+                                        : '🔄 Replacement (ลบและแทนที่ทั้งหมด)'}
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        padding: '2px 9px',
+                                        borderRadius: '8px',
+                                        background: '#eff6ff',
+                                        color: '#1d4ed8',
+                                        border: '1px solid #bfdbfe',
+                                        fontFamily: 'monospace'
+                                      }}
+                                    >
+                                      🗄️ PostgreSQL: {targetTbl} ({sched.totalSyncedRows || 0} แถว)
+                                    </span>
+                                  </div>
+
+                                  {/* LIVE COUNTDOWN TIMER (DD วัน HH ชม. MM นาที SS วินาที) */}
+                                  <ApiScheduleCountdownBadge
+                                    scheduleType={sched.scheduleType}
+                                    scheduleTime={sched.scheduleTime}
+                                    scheduleDays={sched.scheduleDays}
+                                    customDates={sched.customDates}
+                                  />
+
+                                  {sched.lastMessage && (
+                                    <div style={{ fontSize: '11px', color: '#475569' }}>
+                                      สถานะล่าสุด: <strong>{sched.lastMessage}</strong>
+                                    </div>
+                                  )}
+
+                                  <div
+                                    style={{
+                                      paddingTop: '10px',
+                                      borderTop: '1px solid #e2e8f0',
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      fontSize: '12px',
+                                      color: '#475569'
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                      <span
+                                        style={{
+                                          fontSize: '11px',
+                                          fontWeight: 800,
+                                          padding: '2px 9px',
+                                          borderRadius: '10px',
+                                          background: summary.badgeBg,
+                                          color: summary.badgeColor
+                                        }}
+                                      >
+                                        {summary.badge}
+                                      </span>
+                                      <span>{summary.detail}</span>
+                                    </div>
+
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleInspectPgTargetTable(sched)}
+                                        style={{
+                                          background: isViewingTable ? '#1d4ed8' : '#eff6ff',
+                                          color: isViewingTable ? '#ffffff' : '#1d4ed8',
+                                          border: '1px solid #93c5fd',
+                                          padding: '5px 10px',
+                                          borderRadius: '8px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px'
+                                        }}
+                                      >
+                                        <Eye size={12} />
+                                        {isViewingTable ? 'กำลังดูตาราง PG' : 'ดูตาราง PostgreSQL'}
+                                      </button>
+
+                                      {isIncremental && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetScheduleCursor(sched)}
+                                          style={{
+                                            background: '#fffbeb',
+                                            color: '#b45309',
+                                            border: '1px solid #fcd34d',
+                                            padding: '5px 9px',
+                                            borderRadius: '8px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '4px'
+                                          }}
+                                          title="รีเซ็ตค่า Last Key เพื่อดึงใหม่ตั้งแต่ต้น"
+                                        >
+                                          <RefreshCw size={11} />
+                                          Reset Cursor
+                                        </button>
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStartEditApiSchedule(sched)}
+                                        style={{
+                                          background: '#ffffff',
+                                          color: '#334155',
+                                          border: '1px solid #cbd5e1',
+                                          padding: '5px 10px',
+                                          borderRadius: '8px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px'
+                                        }}
+                                      >
+                                        <Edit2 size={12} />
+                                        แก้ไข
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSyncApiNow(sched.id)}
+                                        disabled={isSyncingApiNow}
+                                        style={{
+                                          background: '#0284c7',
+                                          color: '#ffffff',
+                                          border: 'none',
+                                          padding: '5px 10px',
+                                          borderRadius: '8px',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px'
+                                        }}
+                                      >
+                                        <Sparkles size={12} />
+                                        Sync Now
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          if (confirm('คุณต้องการลบรอบเวลานี้ใช่หรือไม่?')) {
+                                            if (editingScheduleId === sched.id) {
+                                              handleCancelEditApiSchedule();
+                                            }
+                                            await deleteApiScheduleFromApi(sched.id);
+                                            await loadPoolData();
+                                          }
+                                        }}
+                                        style={{
+                                          background: 'transparent',
+                                          border: 'none',
+                                          color: '#ef4444',
+                                          cursor: 'pointer'
+                                        }}
+                                        title="ลบรอบเวลานี้"
+                                      >
+                                        <Trash2 size={14} />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* INLINE POSTGRESQL TARGET TABLE VIEWER ZONE (NO POPUP DIALOG) */}
+                        <div ref={pgTablePreviewRef} style={{ marginTop: pgTablePreview.isOpen ? '18px' : '0px' }}>
+                          {pgTablePreview.isOpen && (
+                            <div
+                              style={{
+                                borderRadius: '16px',
+                                border: '2px solid #93c5fd',
+                                background: '#ffffff',
+                                boxShadow: '0 8px 24px rgba(37, 99, 235, 0.08)',
+                                overflow: 'hidden'
+                              }}
+                            >
+                              <div
+                                style={{
+                                  padding: '14px 18px',
+                                  borderBottom: '1px solid #e2e8f0',
+                                  background: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: '10px'
+                                }}
+                              >
+                                <div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px', flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#1d4ed8', background: '#dbeafe', padding: '2px 9px', borderRadius: '8px' }}>
+                                      🗄️ {pgTablePreview.engine}
+                                    </span>
+                                    <span style={{ fontSize: '11px', color: '#475569', fontFamily: 'monospace' }}>
+                                      {pgTablePreview.tableName} • {pgTablePreview.totalRows} แถว
+                                    </span>
+                                  </div>
+                                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                    ข้อมูลจริงในตาราง PostgreSQL: {pgTablePreview.datasetName}
+                                  </h4>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setPgTablePreview((prev) => ({ ...prev, isOpen: false }))}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    padding: '6px 12px',
+                                    borderRadius: '9px',
+                                    border: '1px solid #cbd5e1',
+                                    background: '#ffffff',
+                                    color: '#475569',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <X size={14} />
+                                  ปิดตาราง
+                                </button>
+                              </div>
+
+                              <div style={{ padding: '16px' }}>
+                                {pgTablePreview.loading ? (
+                                  <div style={{ textAlign: 'center', padding: '24px', color: '#64748b', fontSize: '13px' }}>
+                                    กำลังโหลดข้อมูลจากตาราง <code>{pgTablePreview.tableName}</code>...
+                                  </div>
+                                ) : pgTablePreview.rows.length === 0 ? (
+                                  <div style={{ textAlign: 'center', padding: '24px', color: '#64748b', fontSize: '13px' }}>
+                                    {pgTablePreview.note || 'ยังไม่มีข้อมูลในตารางนี้ (กดปุ่ม "Sync Now" เพื่อดึงข้อมูลรอบแรกเข้าตาราง)'}
+                                  </div>
+                                ) : (
+                                  <div style={{ overflowX: 'auto', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
+                                      <thead>
+                                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                          <th style={{ padding: '8px 12px', color: '#475569', fontWeight: 700 }}>#</th>
+                                          {pgTablePreview.columns.map((c) => (
+                                            <th key={c.name} style={{ padding: '8px 12px', color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                              <div>{c.name}</div>
+                                              <div style={{ fontSize: '9px', color: '#64748b', fontFamily: 'monospace' }}>{c.type}</div>
+                                            </th>
+                                          ))}
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {pgTablePreview.rows.slice(0, 50).map((r, rIdx) => (
+                                          <tr key={rIdx} style={{ borderBottom: '1px solid #f1f5f9', background: rIdx % 2 === 0 ? '#ffffff' : '#fcfcfd' }}>
+                                            <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{rIdx + 1}</td>
+                                            {pgTablePreview.columns.map((c) => (
+                                              <td key={c.name} style={{ padding: '8px 12px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                                {r[c.name] !== null && r[c.name] !== undefined ? String(r[c.name]) : '-'}
+                                              </td>
+                                            ))}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -4329,662 +4760,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   </div>
                   )}
                 </div>
-              )}
-
-              {/* TAB 2: MANUAL UPLOAD & 4-STEP CLEANSING */}
-              {poolTab === 'upload_cleanse' && (
-                <div>
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    style={{
-                      border: '2px dashed #38bdf8',
-                      borderRadius: '16px',
-                      background: '#f0f9ff',
-                      padding: '36px',
-                      textAlign: 'center',
-                      cursor: 'pointer',
-                      marginBottom: '24px',
-                      transition: 'all 0.2s ease'
-                    }}
-                  >
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      onChange={handleFileUpload}
-                      accept=".xlsx, .xls, .csv"
-                      style={{ display: 'none' }}
-                    />
-                    <UploadCloud size={44} color="#0284c7" style={{ margin: '0 auto 12px auto' }} />
-                    <div style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
-                      คลิกเพื่ออัปโหลดไฟล์ Excel (.xlsx, .xls) หรือ CSV
-                    </div>
-                    <div style={{ fontSize: '13px', color: '#64748b', marginTop: '6px' }}>
-                      ระบบจะทำการประมวลผล Cleansing 4 ขั้นตอน (ชื่อ 77 จังหวัด, ปี พ.ศ., เคลียร์ตัวเลข/Missing Values, แถวซ้ำ) ให้อัตโนมัติทันที
-                    </div>
-                  </div>
-
-                  {/* Cleansing Results Card */}
-                  {cleansingResult && (
-                    <div
-                      style={{
-                        borderRadius: '16px',
-                        border: '1.5px solid #e2e8f0',
-                        background: '#ffffff',
-                        padding: '24px',
-                        boxShadow: '0 4px 20px rgba(0,0,0,0.04)'
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
-                        <div>
-                          <span
-                            style={{
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              color: cleansingResult.healthMetrics.statusColor,
-                              background: `${cleansingResult.healthMetrics.statusColor}15`,
-                              padding: '4px 12px',
-                              borderRadius: '20px'
-                            }}
-                          >
-                            {cleansingResult.healthMetrics.statusBadge}
-                          </span>
-                          <h3 style={{ margin: '8px 0 2px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                            รายงานผลการ Cleansing ข้อมูล: {uploadedFileName}
-                          </h3>
-                        </div>
-
-                        <button
-                          onClick={handleSaveCleansedToPool}
-                          style={{
-                            background: 'linear-gradient(135deg, #10b981, #059669)',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '12px 24px',
-                            borderRadius: '12px',
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
-                          }}
-                        >
-                          <CheckCircle2 size={16} />
-                          บันทึกข้อมูลเข้าคลังกลาง (Ready for Synergy)
-                        </button>
-                      </div>
-
-                      {/* Health Metrics Grid */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '24px' }}>
-                        <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                          <div style={{ fontSize: '12px', color: '#64748b' }}>ความสมบูรณ์ข้อมูล</div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                            {cleansingResult.healthMetrics.completenessRate}%
-                          </div>
-                        </div>
-                        <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                          <div style={{ fontSize: '12px', color: '#64748b' }}>ครอบคลุมพื้นที่ 77 จังหวัด</div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: '#0284c7', marginTop: '4px' }}>
-                            {cleansingResult.healthMetrics.provinceMatchRate}% ({cleansingResult.healthMetrics.matchedProvincesCount}/77)
-                          </div>
-                        </div>
-                        <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                          <div style={{ fontSize: '12px', color: '#64748b' }}>ปรับชื่อจังหวัดให้ตรง</div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: '#10b981', marginTop: '4px' }}>
-                            {cleansingResult.healthMetrics.normalizedProvincesCount} รายการ
-                          </div>
-                        </div>
-                        <div style={{ padding: '14px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                          <div style={{ fontSize: '12px', color: '#64748b' }}>คลีนตัวเลข / ค่าว่าง</div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: '#f59e0b', marginTop: '4px' }}>
-                            {cleansingResult.healthMetrics.sanitizedNumbersCount} จุด
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Step-by-step Log List */}
-                      <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', marginBottom: '12px' }}>
-                        ขั้นตอนและรายละเอียดการทำความสะอาดข้อมูล (4-Step Pipeline)
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {cleansingResult.logItems.map((item) => (
-                          <div
-                            key={item.step}
-                            style={{
-                              padding: '12px 16px',
-                              background: '#f8fafc',
-                              borderRadius: '10px',
-                              border: '1px solid #e2e8f0',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '12px'
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <div
-                                style={{
-                                  width: '24px',
-                                  height: '24px',
-                                  borderRadius: '50%',
-                                  background: item.status === 'success' ? '#10b981' : '#f59e0b',
-                                  color: '#ffffff',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: '12px',
-                                  fontWeight: 800
-                                }}
-                              >
-                                {item.step}
-                              </div>
-                              <div>
-                                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{item.title}</div>
-                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{item.detail}</div>
-                              </div>
-                            </div>
-                            <span
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                color: '#10b981',
-                                background: '#d1fae5',
-                                padding: '3px 8px',
-                                borderRadius: '8px'
-                              }}
-                            >
-                              ผ่านการตรวจสอบ
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: API SERVICE & CRON SCHEDULER */}
-              {poolTab === 'api_scheduler' && (
-                <div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', alignItems: 'flex-start' }}>
-                    {/* Add Schedule Form */}
-                    <div
-                      style={{
-                        background: '#f8fafc',
-                        borderRadius: '16px',
-                        border: '1px solid #e2e8f0',
-                        padding: '20px'
-                      }}
-                    >
-                      <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                        🔌 เชื่อมต่อ API Service และตั้งเวลารอบดึงข้อมูล
-                      </h3>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                            ชื่อชุดข้อมูล (Dataset Name)
-                          </label>
-                          <input
-                            type="text"
-                            value={newSchedule.datasetName}
-                            onChange={(e) => setNewSchedule({ ...newSchedule, datasetName: e.target.value })}
-                            placeholder="เช่น สถิติอุบัติเหตุรายวัน (กรมควบคุมโรค)"
-                            style={{
-                              width: '100%',
-                              padding: '10px 14px',
-                              borderRadius: '10px',
-                              border: '1px solid #cbd5e1',
-                              fontSize: '13px',
-                              boxSizing: 'border-box'
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                            Endpoint URL
-                          </label>
-                          <input
-                            type="text"
-                            value={newSchedule.endpointUrl}
-                            onChange={(e) => setNewSchedule({ ...newSchedule, endpointUrl: e.target.value })}
-                            placeholder="https://api.example.go.th/v1/datasets/stats.json"
-                            style={{
-                              width: '100%',
-                              padding: '10px 14px',
-                              borderRadius: '10px',
-                              border: '1px solid #cbd5e1',
-                              fontSize: '13px',
-                              boxSizing: 'border-box'
-                            }}
-                          />
-                        </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                              รูปแบบรอบเวลา (Schedule Type)
-                            </label>
-                            <select
-                              value={newSchedule.scheduleType}
-                              onChange={(e) => setNewSchedule({ ...newSchedule, scheduleType: e.target.value })}
-                              style={{
-                                width: '100%',
-                                padding: '10px',
-                                borderRadius: '10px',
-                                border: '1px solid #cbd5e1',
-                                fontSize: '13px'
-                              }}
-                            >
-                              <option value="daily">รายวัน (Daily)</option>
-                              <option value="weekly">รายสัปดาห์ (Weekly)</option>
-                              <option value="custom_calendar">ปฏิทินกำหนดเอง (Calendar)</option>
-                            </select>
-                          </div>
-
-                          <div>
-                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
-                              {newSchedule.scheduleType === 'custom_calendar'
-                                ? 'เวลาเริ่มต้น (Default Time)'
-                                : 'เวลาดึงข้อมูล (Schedule Time)'}
-                            </label>
-                            <input
-                              type="time"
-                              value={newSchedule.scheduleTime}
-                              onChange={(e) => setNewSchedule({ ...newSchedule, scheduleTime: e.target.value })}
-                              style={{
-                                width: '100%',
-                                padding: '9px 12px',
-                                borderRadius: '10px',
-                                border: '1px solid #cbd5e1',
-                                fontSize: '13px',
-                                boxSizing: 'border-box'
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        <ApiSchedulePickerPanel
-                          scheduleType={newSchedule.scheduleType}
-                          scheduleDays={newSchedule.scheduleDays}
-                          customDates={newSchedule.customDates}
-                          scheduleTime={newSchedule.scheduleTime}
-                          onChangeDays={(days) => setNewSchedule({ ...newSchedule, scheduleDays: days })}
-                          onChangeDates={(dates) => setNewSchedule({ ...newSchedule, customDates: dates })}
-                        />
-
-                        {editingScheduleId && (
-                          <div
-                            style={{
-                              padding: '8px 12px',
-                              borderRadius: '10px',
-                              background: '#eff6ff',
-                              border: '1px solid #bfdbfe',
-                              fontSize: '12px',
-                              color: '#1d4ed8',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center'
-                            }}
-                          >
-                            <span>✏️ กำลังแก้ไขรอบเวลา: <strong>{newSchedule.datasetName || editingScheduleId}</strong></span>
-                            <button
-                              type="button"
-                              onClick={handleCancelEditApiSchedule}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: '#64748b',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              ยกเลิกการแก้ไข
-                            </button>
-                          </div>
-                        )}
-
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                          {editingScheduleId && (
-                            <button
-                              type="button"
-                              onClick={handleCancelEditApiSchedule}
-                              style={{
-                                padding: '12px 16px',
-                                borderRadius: '12px',
-                                border: '1px solid #cbd5e1',
-                                background: '#ffffff',
-                                color: '#475569',
-                                fontSize: '13px',
-                                fontWeight: 700,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              ยกเลิก
-                            </button>
-                          )}
-                          <button
-                            onClick={handleCreateApiSchedule}
-                            style={{
-                              flex: 1,
-                              background: editingScheduleId
-                                ? 'linear-gradient(135deg, #059669, #047857)'
-                                : 'linear-gradient(135deg, #0284c7, #0369a1)',
-                              color: '#ffffff',
-                              border: 'none',
-                              padding: '12px',
-                              borderRadius: '12px',
-                              fontSize: '14px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '8px'
-                            }}
-                          >
-                            {editingScheduleId ? <Check size={16} /> : <Plus size={16} />}
-                            {editingScheduleId ? 'บันทึกการแก้ไขรอบเวลา' : 'บันทึกการตั้งเวลารอบดึงข้อมูล'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Active Schedules List */}
-                    <div>
-                      <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                        📋 รายการรอบเวลาดึงข้อมูลที่ตั้งไว้ ({apiSchedules.length})
-                      </h3>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        {apiSchedules.map((sched) => {
-                          const summary = formatScheduleSummary(sched);
-                          const isBeingEdited = editingScheduleId === sched.id;
-                          return (
-                            <div
-                              key={sched.id}
-                              style={{
-                                padding: '16px',
-                                borderRadius: '14px',
-                                background: isBeingEdited ? '#eff6ff' : '#ffffff',
-                                border: isBeingEdited ? '2px solid #2563eb' : '1px solid #e2e8f0',
-                                boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                                <div>
-                                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                                    {sched.datasetName}
-                                  </h4>
-                                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', wordBreak: 'break-all' }}>
-                                    {sched.endpointUrl}
-                                  </div>
-                                </div>
-
-                                <span
-                                  style={{
-                                    fontSize: '11px',
-                                    fontWeight: 700,
-                                    padding: '2px 8px',
-                                    borderRadius: '10px',
-                                    background: sched.lastStatus === 'success' ? '#d1fae5' : '#fef3c7',
-                                    color: sched.lastStatus === 'success' ? '#059669' : '#b45309',
-                                    flexShrink: 0
-                                  }}
-                                >
-                                  {sched.lastStatus === 'success' ? 'ดึงสำเร็จ' : 'รอทำงาน'}
-                                </span>
-                              </div>
-
-                              <div
-                                style={{
-                                  marginTop: '12px',
-                                  paddingTop: '10px',
-                                  borderTop: '1px solid #f1f5f9',
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  flexWrap: 'wrap',
-                                  gap: '8px',
-                                  fontSize: '12px',
-                                  color: '#475569'
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                  <span
-                                    style={{
-                                      fontSize: '11px',
-                                      fontWeight: 800,
-                                      padding: '2px 9px',
-                                      borderRadius: '10px',
-                                      background: summary.badgeBg,
-                                      color: summary.badgeColor
-                                    }}
-                                  >
-                                    {summary.badge}
-                                  </span>
-                                  <span>{summary.detail}</span>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditApiSchedule(sched)}
-                                    style={{
-                                      background: '#f8fafc',
-                                      color: '#334155',
-                                      border: '1px solid #cbd5e1',
-                                      padding: '5px 10px',
-                                      borderRadius: '8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '4px'
-                                    }}
-                                  >
-                                    <Edit2 size={12} />
-                                    แก้ไข
-                                  </button>
-                                  <button
-                                    onClick={() => handleSyncApiNow(sched.id)}
-                                    disabled={isSyncingApiNow}
-                                    style={{
-                                      background: '#0284c7',
-                                      color: '#ffffff',
-                                      border: 'none',
-                                      padding: '5px 10px',
-                                      borderRadius: '8px',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '4px'
-                                    }}
-                                  >
-                                    <Sparkles size={12} />
-                                    Sync Now
-                                  </button>
-                                  <button
-                                    onClick={async () => {
-                                      if (confirm('คุณต้องการลบรอบเวลานี้ใช่หรือไม่?')) {
-                                        if (editingScheduleId === sched.id) {
-                                          handleCancelEditApiSchedule();
-                                        }
-                                        await deleteApiScheduleFromApi(sched.id);
-                                        await loadPoolData();
-                                      }
-                                    }}
-                                    style={{
-                                      background: 'transparent',
-                                      border: 'none',
-                                      color: '#ef4444',
-                                      cursor: 'pointer'
-                                    }}
-                                    title="ลบรอบเวลานี้"
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: TRANSFORMATION AUDIT TRAIL LOG */}
-              {poolTab === 'audit_log' && (
-                <div>
-                  <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                    📋 บันทึกประวัติการเตรียมและทำความสะอาดข้อมูล (Transformation Audit Trail)
-                  </h3>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {auditLogs.map((log) => (
-                      <div
-                        key={log.id}
-                        style={{
-                          padding: '16px 20px',
-                          borderRadius: '14px',
-                          background: '#ffffff',
-                          border: '1px solid #e2e8f0',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '10px'
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <div>
-                            <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
-                              {log.datasetName}
-                            </span>
-                            <span style={{ marginLeft: '10px', fontSize: '11px', color: '#64748b' }}>
-                              {new Date(log.timestamp).toLocaleString('th-TH')} • โดย {log.triggeredBy}
-                            </span>
-                          </div>
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              color: '#059669',
-                              background: '#d1fae5',
-                              padding: '2px 8px',
-                              borderRadius: '10px'
-                            }}
-                          >
-                            Cleansing สำเร็จ
-                          </span>
-                        </div>
-
-                        <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: '#475569', background: '#f8fafc', padding: '10px 14px', borderRadius: '8px' }}>
-                          <div>📍 ปรับชื่อจังหวัด: {log.provinceNormalizationCount} รายการ</div>
-                          <div>📅 ปีที่ปรับจูน: {log.yearAlignmentInfo}</div>
-                          <div>🔢 คลีนตัวเลข: {log.sanitizedValuesCount} จุด</div>
-                          <div>✂️ แถวซ้ำที่ตัด: {log.deduplicatedRowsCount} แถว</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 5: NOTIFICATION SETTINGS */}
-              {poolTab === 'notification_settings' && (
-                <div style={{ maxWidth: '640px' }}>
-                  <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                    🔔 ตั้งค่าการแจ้งเตือน Admin ผ่าน LINE และ Email
-                  </h3>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                        LINE Notify Token หรือ LINE Webhook URL
-                      </label>
-                      <input
-                        type="text"
-                        value={notificationSettings.lineNotifyToken}
-                        onChange={(e) => setNotificationSettings({ ...notificationSettings, lineNotifyToken: e.target.value })}
-                        placeholder="กรอก LINE Notify Token หรือ Webhook URL"
-                        style={{
-                          width: '100%',
-                          padding: '12px 14px',
-                          borderRadius: '10px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                        อีเมลผู้รับการแจ้งเตือน (คั่นด้วยจุลภาค)
-                      </label>
-                      <input
-                        type="text"
-                        value={notificationSettings.emailRecipients}
-                        onChange={(e) => setNotificationSettings({ ...notificationSettings, emailRecipients: e.target.value })}
-                        placeholder="admin@moralcenter.or.th, analyst@moralcenter.or.th"
-                        style={{
-                          width: '100%',
-                          padding: '12px 14px',
-                          borderRadius: '10px',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '13px',
-                          boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '12px', marginTop: '10px' }}>
-                      <button
-                        onClick={handleSaveNotificationSettings}
-                        style={{
-                          background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                          color: '#ffffff',
-                          border: 'none',
-                          padding: '12px 22px',
-                          borderRadius: '10px',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        บันทึกการตั้งค่า
-                      </button>
-
-                      <button
-                        onClick={handleSendTestAlert}
-                        style={{
-                          background: '#f1f5f9',
-                          color: '#334155',
-                          border: '1px solid #cbd5e1',
-                          padding: '12px 20px',
-                          borderRadius: '10px',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px'
-                        }}
-                      >
-                        <Send size={14} />
-                        ทดสอบส่งการแจ้งเตือน (Test Alert)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
