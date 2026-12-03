@@ -39,6 +39,7 @@ import {
   Info,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   Globe,
   Share2,
   Send,
@@ -349,6 +350,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Domain filter for External datasets by 4 Synergy Menus ('all' | DomainId) + Agency/Table Search
   const [externalTopicFilter, setExternalTopicFilter] = useState<'all' | DomainId>('all');
   const [externalAgencySearch, setExternalAgencySearch] = useState<string>('');
+
+  // Collapsible Accordion State (default: all collapsed for clean vertical list)
+  const [expandedMdcDomainCards, setExpandedMdcDomainCards] = useState<Record<string, boolean>>({});
+  const [expandedExternalAgencies, setExpandedExternalAgencies] = useState<Record<string, boolean>>({});
+
+  const toggleMdcDomainCard = (domainId: string) => {
+    setExpandedMdcDomainCards((prev) => ({ ...prev, [domainId]: !prev[domainId] }));
+  };
+
+  const toggleExternalAgencyCard = (agency: string) => {
+    setExpandedExternalAgencies((prev) => ({ ...prev, [agency]: !prev[agency] }));
+  };
 
   // Inline Table Preview Refs (no popup dialog)
   const mdcInlineTableZoneRef = useRef<HTMLDivElement | null>(null);
@@ -3644,13 +3657,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       </div>
 
-                      {/* STORY FILTER CHIPS: เลือกดูเป็นเรื่อง ๆ */}
+                      {/* STORY FILTER CHIPS + EXPAND/COLLAPSE ALL */}
                       <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '8px',
-                          marginBottom: '20px',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          marginBottom: '18px',
                           flexWrap: 'wrap',
                           background: '#f8fafc',
                           padding: '10px 14px',
@@ -3658,213 +3672,336 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           border: '1px solid #e2e8f0'
                         }}
                       >
-                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '6px' }}>
-                          🎯 เลือกดูเป็นเรื่อง:
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '6px' }}>
+                            🎯 เลือกดูเป็นเรื่อง:
+                          </span>
 
-                        <button
-                          onClick={() => setMdcTopicFilter('all')}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            border: mdcTopicFilter === 'all' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
-                            background: mdcTopicFilter === 'all' ? '#eff6ff' : '#ffffff',
-                            color: mdcTopicFilter === 'all' ? '#1d4ed8' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px'
-                          }}
-                        >
-                          📌 แสดงครบ 4 เรื่อง
-                        </button>
-
-                        <button
-                          onClick={() => setMdcTopicFilter('moral-index')}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            border: mdcTopicFilter === 'moral-index' ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
-                            background: mdcTopicFilter === 'moral-index' ? '#e0f2fe' : '#ffffff',
-                            color: mdcTopicFilter === 'moral-index' ? '#0369a1' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          <span>⚖️</span>
-                          <span>เรื่องที่ 1: ดัชนีคุณธรรม 5 มิติ</span>
-                        </button>
-
-                        <button
-                          onClick={() => setMdcTopicFilter('life-capital')}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            border: mdcTopicFilter === 'life-capital' ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
-                            background: mdcTopicFilter === 'life-capital' ? '#ede9fe' : '#ffffff',
-                            color: mdcTopicFilter === 'life-capital' ? '#6d28d9' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          <span>🌱</span>
-                          <span>เรื่องที่ 2: ทุนชีวิต 6 มิติ</span>
-                        </button>
-
-                        <button
-                          onClick={() => setMdcTopicFilter('moral-credit')}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            border: mdcTopicFilter === 'moral-credit' ? '1.5px solid #d97706' : '1px solid #cbd5e1',
-                            background: mdcTopicFilter === 'moral-credit' ? '#fef3c7' : '#ffffff',
-                            color: mdcTopicFilter === 'moral-credit' ? '#b45309' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          <span>💳</span>
-                          <span>เรื่องที่ 3: ระบบ Moral Credit</span>
-                        </button>
-
-                        <button
-                          onClick={() => setMdcTopicFilter('moral-lecturers')}
-                          style={{
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            border: mdcTopicFilter === 'moral-lecturers' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                            background: mdcTopicFilter === 'moral-lecturers' ? '#d1fae5' : '#ffffff',
-                            color: mdcTopicFilter === 'moral-lecturers' ? '#047857' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          <span>🎓</span>
-                          <span>เรื่องที่ 4: วิทยากรคุณธรรม</span>
-                        </button>
-                      </div>
-
-                      {/* 4 Domains Grid */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-                        {filteredMdcDomains.map((domain) => (
-                          <div
-                            key={domain.domainId}
+                          <button
+                            type="button"
+                            onClick={() => setMdcTopicFilter('all')}
                             style={{
-                              padding: '18px',
-                              borderRadius: '14px',
-                              background: '#f8fafc',
-                              border: '1px solid #e2e8f0',
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              border: mdcTopicFilter === 'all' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                              background: mdcTopicFilter === 'all' ? '#eff6ff' : '#ffffff',
+                              color: mdcTopicFilter === 'all' ? '#1d4ed8' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
                               display: 'flex',
-                              flexDirection: 'column',
-                              justifyContent: 'space-between',
-                              gap: '14px'
+                              alignItems: 'center',
+                              gap: '5px'
                             }}
                           >
-                            <div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
-                                <div
-                                  style={{
-                                    width: '36px',
-                                    height: '36px',
-                                    borderRadius: '10px',
-                                    background: domain.color,
-                                    color: '#ffffff',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center'
-                                  }}
-                                >
-                                  {renderDimensionIcon(domain.iconName, 18, '#ffffff')}
-                                </div>
-                                <div>
+                            📌 แสดงครบ 4 เรื่อง
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMdcTopicFilter('moral-index');
+                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-index': true }));
+                            }}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              border: mdcTopicFilter === 'moral-index' ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
+                              background: mdcTopicFilter === 'moral-index' ? '#e0f2fe' : '#ffffff',
+                              color: mdcTopicFilter === 'moral-index' ? '#0369a1' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <span>⚖️</span>
+                            <span>เรื่องที่ 1: ดัชนีคุณธรรม 5 มิติ</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMdcTopicFilter('life-capital');
+                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'life-capital': true }));
+                            }}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              border: mdcTopicFilter === 'life-capital' ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
+                              background: mdcTopicFilter === 'life-capital' ? '#ede9fe' : '#ffffff',
+                              color: mdcTopicFilter === 'life-capital' ? '#6d28d9' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <span>🌱</span>
+                            <span>เรื่องที่ 2: ทุนชีวิต 6 มิติ</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMdcTopicFilter('moral-credit');
+                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-credit': true }));
+                            }}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              border: mdcTopicFilter === 'moral-credit' ? '1.5px solid #d97706' : '1px solid #cbd5e1',
+                              background: mdcTopicFilter === 'moral-credit' ? '#fef3c7' : '#ffffff',
+                              color: mdcTopicFilter === 'moral-credit' ? '#b45309' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <span>💳</span>
+                            <span>เรื่องที่ 3: ระบบ Moral Credit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMdcTopicFilter('moral-lecturers');
+                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-lecturers': true }));
+                            }}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: '8px',
+                              border: mdcTopicFilter === 'moral-lecturers' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                              background: mdcTopicFilter === 'moral-lecturers' ? '#d1fae5' : '#ffffff',
+                              color: mdcTopicFilter === 'moral-lecturers' ? '#047857' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <span>🎓</span>
+                            <span>เรื่องที่ 4: วิทยากรคุณธรรม</span>
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: Record<string, boolean> = {};
+                              filteredMdcDomains.forEach((d) => {
+                                next[d.domainId] = true;
+                              });
+                              setExpandedMdcDomainCards(next);
+                            }}
+                            style={{
+                              padding: '5px 11px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#334155',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            <ChevronDown size={13} />
+                            ขยายทั้งหมด
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMdcDomainCards({})}
+                            style={{
+                              padding: '5px 11px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#64748b',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            <ChevronUp size={13} />
+                            ย่อทั้งหมด
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 4 Domains Collapsible Vertical List */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {filteredMdcDomains.map((domain) => {
+                          const isExpanded = Boolean(expandedMdcDomainCards[domain.domainId]);
+                          return (
+                            <div
+                              key={domain.domainId}
+                              style={{
+                                borderRadius: '14px',
+                                background: isExpanded ? '#f8fafc' : '#ffffff',
+                                border: isExpanded ? '1.5px solid #93c5fd' : '1.5px solid #e2e8f0',
+                                overflow: 'hidden',
+                                transition: 'all 0.18s ease',
+                                boxShadow: isExpanded ? '0 4px 14px rgba(37, 99, 235, 0.06)' : '0 1px 3px rgba(0,0,0,0.02)'
+                              }}
+                            >
+                              {/* Collapsible Domain Header */}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleMdcDomainCard(domain.domainId)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleMdcDomainCard(domain.domainId);
+                                  }
+                                }}
+                                style={{
+                                  padding: '13px 18px',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '12px',
+                                  cursor: 'pointer',
+                                  userSelect: 'none'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      width: '34px',
+                                      height: '34px',
+                                      borderRadius: '10px',
+                                      background: domain.color,
+                                      color: '#ffffff',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0
+                                    }}
+                                  >
+                                    {renderDimensionIcon(domain.iconName, 17, '#ffffff')}
+                                  </div>
                                   <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                     {domain.domainTitle}
                                   </h4>
-                                  <div style={{ fontSize: '11px', color: '#64748b' }}>
-                                    {domain.tables.length} ตารางข้อมูลหลัก
-                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                                  <span
+                                    style={{
+                                      fontSize: '12px',
+                                      fontWeight: 800,
+                                      color: isExpanded ? '#1d4ed8' : '#334155',
+                                      background: isExpanded ? '#dbeafe' : '#f1f5f9',
+                                      padding: '3px 10px',
+                                      borderRadius: '12px'
+                                    }}
+                                  >
+                                    {domain.tables.length} ตาราง
+                                  </span>
+                                  <span
+                                    style={{
+                                      width: '30px',
+                                      height: '30px',
+                                      borderRadius: '8px',
+                                      border: isExpanded ? '1px solid #93c5fd' : '1px solid #cbd5e1',
+                                      background: isExpanded ? '#eff6ff' : '#ffffff',
+                                      color: isExpanded ? '#1d4ed8' : '#475569',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center'
+                                    }}
+                                    title={isExpanded ? 'ย่อรายการ' : 'คลิกเพื่อดูข้อมูลในเรื่องนี้'}
+                                  >
+                                    {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                  </span>
                                 </div>
                               </div>
 
-                              <p style={{ margin: '0 0 12px 0', fontSize: '12px', color: '#64748b', lineHeight: '1.4' }}>
-                                {domain.description}
-                              </p>
+                              {/* Expanded Domain Body */}
+                              {isExpanded && (
+                                <div style={{ padding: '0 18px 18px 18px', borderTop: '1px solid #e2e8f0' }}>
+                                  <p style={{ margin: '12px 0 14px 0', fontSize: '12px', color: '#64748b', lineHeight: '1.5' }}>
+                                    {domain.description}
+                                  </p>
 
-                              {/* Tables List */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                {domain.tables.map((t) => {
-                                  const isSelectedTable =
-                                    previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
-                                  return (
-                                    <div
-                                      key={t.id}
-                                      style={{
-                                        padding: '8px 12px',
-                                        borderRadius: '8px',
-                                        background: isSelectedTable ? '#eff6ff' : '#ffffff',
-                                        border: isSelectedTable ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                                        boxShadow: isSelectedTable ? '0 2px 8px rgba(37,99,235,0.14)' : 'none',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        gap: '8px',
-                                        transition: 'all 0.15s ease'
-                                      }}
-                                    >
-                                      <div style={{ minWidth: 0, flex: 1 }}>
-                                        <div style={{ fontSize: '12px', fontWeight: 700, color: isSelectedTable ? '#1d4ed8' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                          {t.name}
-                                        </div>
-                                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                                          {t.rowCount} แถว • {t.engine}
-                                        </div>
-                                      </div>
+                                  {/* Tables Grid */}
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '10px' }}>
+                                    {domain.tables.map((t) => {
+                                      const isSelectedTable =
+                                        previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
+                                      return (
+                                        <div
+                                          key={t.id}
+                                          style={{
+                                            padding: '10px 14px',
+                                            borderRadius: '10px',
+                                            background: isSelectedTable ? '#eff6ff' : '#ffffff',
+                                            border: isSelectedTable ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
+                                            boxShadow: isSelectedTable ? '0 2px 8px rgba(37,99,235,0.14)' : 'none',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '10px',
+                                            transition: 'all 0.15s ease'
+                                          }}
+                                        >
+                                          <div style={{ minWidth: 0, flex: 1 }}>
+                                            <div style={{ fontSize: '12px', fontWeight: 700, color: isSelectedTable ? '#1d4ed8' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                              {t.name}
+                                            </div>
+                                            <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                                              {t.rowCount} แถว • {t.colCount} คอลัมน์ • {t.engine}
+                                            </div>
+                                          </div>
 
-                                      <button
-                                        onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle)}
-                                        style={{
-                                          background: isSelectedTable ? '#2563eb' : '#f0f9ff',
-                                          color: isSelectedTable ? '#ffffff' : '#0284c7',
-                                          border: isSelectedTable ? '1px solid #1d4ed8' : '1px solid #bae6fd',
-                                          padding: '4px 10px',
-                                          borderRadius: '6px',
-                                          fontSize: '11px',
-                                          fontWeight: 700,
-                                          cursor: 'pointer',
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: '4px',
-                                          flexShrink: 0
-                                        }}
-                                      >
-                                        <Eye size={12} />
-                                        {isSelectedTable ? 'กำลังดูตาราง' : 'ดูตาราง'}
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle)}
+                                            style={{
+                                              background: isSelectedTable ? '#2563eb' : '#f0f9ff',
+                                              color: isSelectedTable ? '#ffffff' : '#0284c7',
+                                              border: isSelectedTable ? '1px solid #1d4ed8' : '1px solid #bae6fd',
+                                              padding: '5px 11px',
+                                              borderRadius: '7px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              cursor: 'pointer',
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: '4px',
+                                              flexShrink: 0
+                                            }}
+                                          >
+                                            <Eye size={12} />
+                                            {isSelectedTable ? 'กำลังดูตาราง' : 'ดูตาราง'}
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {/* INLINE TABLE VIEWER ZONE (ด้านล่างของ ข้อมูลของศูนย์คุณธรรม — ไม่ใช้ Popup Dialog) */}
@@ -4117,145 +4254,271 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         })}
                       </div>
 
-                      {/* Search Box by Agency / Dataset / Subtopic */}
-                      <div style={{ position: 'relative', minWidth: '240px', flex: '0 1 300px' }}>
-                        <Search
-                          size={14}
-                          color="#94a3b8"
-                          style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
-                        />
-                        <input
-                          type="text"
-                          value={externalAgencySearch}
-                          onChange={(e) => setExternalAgencySearch(e.target.value)}
-                          placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
-                          style={{
-                            width: '100%',
-                            padding: '7px 28px 7px 32px',
-                            borderRadius: '9px',
-                            border: '1px solid #cbd5e1',
-                            background: '#ffffff',
-                            fontSize: '12px',
-                            color: '#0f172a',
-                            outline: 'none'
-                          }}
-                        />
-                        {externalAgencySearch && (
-                          <button
-                            onClick={() => setExternalAgencySearch('')}
+                      {/* Search Box + Expand/Collapse All Controls */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: '1 1 360px', justifyContent: 'flex-end' }}>
+                        <div style={{ position: 'relative', minWidth: '220px', flex: '1 1 240px', maxWidth: '340px' }}>
+                          <Search
+                            size={14}
+                            color="#94a3b8"
+                            style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                          />
+                          <input
+                            type="text"
+                            value={externalAgencySearch}
+                            onChange={(e) => setExternalAgencySearch(e.target.value)}
+                            placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
                             style={{
-                              position: 'absolute',
-                              right: '8px',
-                              top: '50%',
-                              transform: 'translateY(-50%)',
-                              border: 'none',
-                              background: 'transparent',
-                              cursor: 'pointer',
-                              color: '#94a3b8',
-                              padding: '2px',
-                              display: 'flex'
+                              width: '100%',
+                              padding: '7px 28px 7px 32px',
+                              borderRadius: '9px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              fontSize: '12px',
+                              color: '#0f172a',
+                              outline: 'none',
+                              boxSizing: 'border-box'
                             }}
-                            title="ล้างคำค้นหา"
+                          />
+                          {externalAgencySearch && (
+                            <button
+                              type="button"
+                              onClick={() => setExternalAgencySearch('')}
+                              style={{
+                                position: 'absolute',
+                                right: '8px',
+                                top: '50%',
+                                transform: 'translateY(-50%)',
+                                border: 'none',
+                                background: 'transparent',
+                                cursor: 'pointer',
+                                color: '#94a3b8',
+                                padding: '2px',
+                                display: 'flex'
+                              }}
+                              title="ล้างคำค้นหา"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: Record<string, boolean> = {};
+                              agencyGroupedDatasets.forEach((g) => {
+                                next[g.agency] = true;
+                              });
+                              setExpandedExternalAgencies(next);
+                            }}
+                            style={{
+                              padding: '6px 11px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#334155',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap'
+                            }}
                           >
-                            <X size={13} />
+                            <ChevronDown size={13} />
+                            ขยายทั้งหมด
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (externalAgencySearch.trim()) setExternalAgencySearch('');
+                              setExpandedExternalAgencies({});
+                            }}
+                            style={{
+                              padding: '6px 11px',
+                              borderRadius: '8px',
+                              border: '1px solid #cbd5e1',
+                              background: '#ffffff',
+                              color: '#64748b',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            <ChevronUp size={13} />
+                            ย่อทั้งหมด
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Agency Groups Cards */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                    {/* Agency Groups Collapsible Accordion List */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {agencyGroupedDatasets.length === 0 ? (
                         <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
                           ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างตัวกรอง หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
                         </div>
                       ) : (
-                        agencyGroupedDatasets.map((group) => (
-                          <div
-                            key={group.agency}
-                            style={{
-                              borderRadius: '16px',
-                              border: '1.5px solid #e2e8f0',
-                              background: '#f8fafc',
-                              padding: '20px'
-                            }}
-                          >
-                            {/* Agency Header */}
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                <div
-                                  style={{
-                                    width: '36px',
-                                    height: '36px',
-                                    borderRadius: '10px',
-                                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                                    color: '#ffffff',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    fontWeight: 800,
-                                    fontSize: '16px',
-                                    flexShrink: 0
-                                  }}
-                                >
-                                  🏢
-                                </div>
-                                <div>
+                        agencyGroupedDatasets.map((group) => {
+                          const isSearchingExt = externalAgencySearch.trim().length > 0;
+                          const isExpanded = isSearchingExt ? true : Boolean(expandedExternalAgencies[group.agency]);
+
+                          return (
+                            <div
+                              key={group.agency}
+                              style={{
+                                borderRadius: '14px',
+                                border: isExpanded ? '1.5px solid #6ee7b7' : '1.5px solid #e2e8f0',
+                                background: isExpanded ? '#f8fafc' : '#ffffff',
+                                overflow: 'hidden',
+                                transition: 'all 0.18s ease',
+                                boxShadow: isExpanded ? '0 4px 14px rgba(5, 150, 105, 0.06)' : '0 1px 3px rgba(0,0,0,0.02)'
+                              }}
+                            >
+                              {/* Compact Collapsible Agency Header */}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleExternalAgencyCard(group.agency)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleExternalAgencyCard(group.agency);
+                                  }
+                                }}
+                                style={{
+                                  padding: '13px 18px',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '12px',
+                                  cursor: 'pointer',
+                                  userSelect: 'none'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      width: '34px',
+                                      height: '34px',
+                                      borderRadius: '10px',
+                                      background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                                      color: '#ffffff',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontWeight: 800,
+                                      fontSize: '15px',
+                                      flexShrink: 0
+                                    }}
+                                  >
+                                    🏢
+                                  </div>
                                   <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                     {group.agency}
                                   </h4>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '3px' }}>
-                                    {group.website && (
-                                      <a
-                                        href={group.website}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{
-                                          fontSize: '11px',
-                                          color: '#0284c7',
-                                          textDecoration: 'none',
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: '4px'
-                                        }}
-                                      >
-                                        <Link2 size={11} />
-                                        {group.website}
-                                        <ExternalLink size={10} />
-                                      </a>
-                                    )}
-                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                                  <span
+                                    style={{
+                                      fontSize: '12px',
+                                      fontWeight: 800,
+                                      color: isExpanded ? '#065f46' : '#334155',
+                                      background: isExpanded ? '#d1fae5' : '#f1f5f9',
+                                      padding: '3px 10px',
+                                      borderRadius: '12px'
+                                    }}
+                                  >
+                                    {group.datasets.length} ตาราง
+                                  </span>
+                                  <span
+                                    style={{
+                                      width: '30px',
+                                      height: '30px',
+                                      borderRadius: '8px',
+                                      border: isExpanded ? '1px solid #6ee7b7' : '1px solid #cbd5e1',
+                                      background: isExpanded ? '#ecfdf5' : '#ffffff',
+                                      color: isExpanded ? '#047857' : '#475569',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center'
+                                    }}
+                                    title={isExpanded ? 'ย่อหน่วยงานนี้' : 'คลิกเพื่อดูข้อมูลในหน่วยงานนี้'}
+                                  >
+                                    {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                  </span>
                                 </div>
                               </div>
 
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                {group.domains.map((domId) => {
-                                  const dMeta = SYNERGY_DOMAIN_META[domId];
-                                  return (
-                                    <span
-                                      key={domId}
-                                      style={{
-                                        fontSize: '10px',
-                                        fontWeight: 700,
-                                        color: dMeta.color,
-                                        background: dMeta.bg,
-                                        border: `1px solid ${dMeta.border}`,
-                                        padding: '2px 8px',
-                                        borderRadius: '10px'
-                                      }}
-                                    >
-                                      {dMeta.icon} {dMeta.shortLabel}
-                                    </span>
-                                  );
-                                })}
-                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#334155', background: '#e2e8f0', padding: '3px 10px', borderRadius: '12px' }}>
-                                  {group.datasets.length} ตาราง
-                                </span>
-                              </div>
-                            </div>
+                              {/* Expanded Agency Body (Website + Synergy Domain Tags + Dataset Cards) */}
+                              {isExpanded && (
+                                <div style={{ padding: '14px 18px 18px 18px', borderTop: '1px solid #e2e8f0' }}>
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      marginBottom: '14px'
+                                    }}
+                                  >
+                                    <div>
+                                      {group.website && (
+                                        <a
+                                          href={group.website}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          style={{
+                                            fontSize: '12px',
+                                            color: '#0284c7',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            fontWeight: 600
+                                          }}
+                                        >
+                                          <Link2 size={12} />
+                                          {group.website}
+                                          <ExternalLink size={11} />
+                                        </a>
+                                      )}
+                                    </div>
 
-                            {/* Datasets in this Agency */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '14px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                      {group.domains.map((domId) => {
+                                        const dMeta = SYNERGY_DOMAIN_META[domId];
+                                        return (
+                                          <span
+                                            key={domId}
+                                            style={{
+                                              fontSize: '10px',
+                                              fontWeight: 700,
+                                              color: dMeta.color,
+                                              background: dMeta.bg,
+                                              border: `1px solid ${dMeta.border}`,
+                                              padding: '2px 8px',
+                                              borderRadius: '10px'
+                                            }}
+                                          >
+                                            {dMeta.icon} {dMeta.shortLabel}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+
+                                  {/* Datasets in this Agency */}
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '14px' }}>
                               {group.datasets.map((ds) => {
                                 const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
                                 const linkedTopics = synergyLinkageMap[ds.id] || [];
@@ -4510,9 +4773,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   </div>
                                 );
                               })}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
 
