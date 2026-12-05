@@ -111,7 +111,13 @@ import {
   saveSynergyInitiativeToApi,
   deleteSynergyInitiativeFromApi
 } from '../data/dataCleansingService';
-import { InteractiveDataTableViewer } from '../components/InteractiveDataTableViewer';
+import {
+  runSixStepDataPrepPipeline,
+  type SixStepPrepReport,
+  type PrepLogEntry
+} from '../data/sixStepDataPrepEngine';
+import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfterPanel';
+import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
 
@@ -319,10 +325,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Drill-down Import Action Bar Drawer: 'none' | 'file' | 'api' | 'mdc_file'
   const [importDrawer, setImportDrawer] = useState<'none' | 'file' | 'api' | 'mdc_file'>('none');
 
-  // Interactive Cleansing Progress Bar State
+  // Interactive 6-Step Data Preparation & Cleansing Progress Bar + Live Log State
   const [isCleansingAnimating, setIsCleansingAnimating] = useState<boolean>(false);
   const [cleansingProgress, setCleansingProgress] = useState<number>(0);
   const [cleansingStepText, setCleansingStepText] = useState<string>('');
+  const [sixStepPercents, setSixStepPercents] = useState<Record<number, number>>({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+  const [sixStepActiveStep, setSixStepActiveStep] = useState<number>(0);
+  const [sixStepLiveLogs, setSixStepLiveLogs] = useState<PrepLogEntry[]>([]);
+  const [sixStepReport, setSixStepReport] = useState<SixStepPrepReport | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
 
   // Dual-Table Comparison View States
@@ -385,6 +395,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     rawData?: any[];
     cleansedData?: any[];
     activeTab: 'cleansed' | 'raw';
+    activePrepTab?: 'before' | 'after' | 'summary';
     rowCount: number;
     colCount: number;
   }>({
@@ -402,8 +413,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   });
 
   const [isCleansingDatasetId, setIsCleansingDatasetId] = useState<string | null>(null);
-  const [previewSearch, setPreviewSearch] = useState<string>('');
-  const [previewPage, setPreviewPage] = useState<number>(1);
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -777,9 +786,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Open Inline Table Preview for Internal Table (DuckDB / Master / PostgreSQL) - renders directly inside selected card
   const handleOpenInternalTablePreview = (
     table: { id: string; name: string; rowCount: number; colCount: number; engine: string },
-    domainTitle: string
+    domainTitle: string,
+    targetPrepTab: 'before' | 'after' | 'summary' = 'after'
   ) => {
-    if (previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === table.id) {
+    if (
+      previewModal.isOpen &&
+      !previewModal.isCustom &&
+      previewModal.tableName === table.id &&
+      (previewModal.activePrepTab || 'after') === targetPrepTab
+    ) {
       setPreviewModal((prev) => ({ ...prev, isOpen: false }));
       return;
     }
@@ -792,17 +807,26 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       isCustom: false,
       rawData: [],
       cleansedData: [],
-      activeTab: 'cleansed',
+      activeTab: targetPrepTab === 'before' ? 'raw' : 'cleansed',
+      activePrepTab: targetPrepTab,
       rowCount: table.rowCount,
       colCount: table.colCount
     });
-    setPreviewSearch('');
-    setPreviewPage(1);
   };
 
   // Open Inline Table Preview for External Dataset - renders directly inside selected card
-  const handleOpenExternalDatasetPreview = (ds: any) => {
-    if (previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id) {
+  const handleOpenExternalDatasetPreview = (
+    ds: any,
+    targetPrepTab?: 'before' | 'after' | 'summary'
+  ) => {
+    const desiredTab: 'before' | 'after' | 'summary' =
+      targetPrepTab || (ds.isReadyForSynergy ? 'after' : 'before');
+    if (
+      previewModal.isOpen &&
+      previewModal.isCustom &&
+      previewModal.tableName === ds.id &&
+      (previewModal.activePrepTab || 'after') === desiredTab
+    ) {
       setPreviewModal((prev) => ({ ...prev, isOpen: false }));
       return;
     }
@@ -816,12 +840,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       isCustom: true,
       rawData: ds.rawDataSnippet || [],
       cleansedData: ds.cleansedDataSnippet || [],
-      activeTab: ds.isReadyForSynergy ? 'cleansed' : 'raw',
+      activeTab: desiredTab === 'before' ? 'raw' : 'cleansed',
+      activePrepTab: desiredTab,
       rowCount: ds.rowCount || 0,
       colCount: ds.columnCount || 0
     });
-    setPreviewSearch('');
-    setPreviewPage(1);
   };
 
   // On-demand Cleanse for Raw Dataset
@@ -901,6 +924,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
     // Reset cleansing results so user sees live Raw Data table first!
     setCleansingResult(null);
+    setSixStepReport(null);
+    setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+    setSixStepActiveStep(0);
+    setSixStepLiveLogs([]);
     setCleansingProgress(0);
     setIsCleansingAnimating(false);
     setCleansingStepText('');
@@ -942,42 +969,120 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Interactive 4-Step Cleansing with Realistic Progress Bar Animation
+  // Interactive 6-Step Data Preparation & Cleansing Pipeline with Per-Step Progress Bars & Live Log File
   const handleStartCleansingWithProgress = () => {
     if (!uploadedRawData || uploadedRawData.length === 0) {
       alert('กรุณาเลือกหรือวางไฟล์ข้อมูลก่อนทำ Cleansing');
       return;
     }
 
-    setIsCleansingAnimating(true);
-    setCleansingProgress(12);
-    setCleansingStepText('🔍 ขั้นตอนที่ 1/4: ตรวจสอบและ Mapping รายชื่อ 77 จังหวัดตามมาตรฐานสากล...');
-
     const dsName = importMeta.datasetName.trim() || uploadedFileName.replace(/\.[^/.]+$/, '') || 'ชุดข้อมูลนำเข้า';
+    const agencyLabel =
+      importDrawer === 'mdc_file'
+        ? 'ศูนย์คุณธรรม (องค์การมหาชน)'
+        : importMeta.sourceAgency.trim() || 'หน่วยงานภายนอก';
 
-    setTimeout(() => {
-      setCleansingProgress(38);
-      setCleansingStepText('📅 ขั้นตอนที่ 2/4: ปรับปรุงรูปแบบปี พ.ศ./ค.ศ. และช่วงเวลาทางสถิติ...');
-    }, 450);
+    // Run real 6-step engine immediately so every step's progress, metrics, and log lines are 100% real
+    const fullReport = runSixStepDataPrepPipeline(
+      `upload_${Date.now()}`,
+      dsName,
+      uploadedRawData,
+      {
+        sourceAgency: agencyLabel,
+        rawFileName: uploadedFileName || undefined,
+        isSyntheticRawBaseline: false
+      }
+    );
 
-    setTimeout(() => {
-      setCleansingProgress(68);
-      setCleansingStepText('🧹 ขั้นตอนที่ 3/4: ล้างค่าว่าง (Null/NaN), จัดการอักขระพิเศษ และแปลงชนิดข้อมูลตัวเลข...');
-    }, 950);
+    setIsCleansingAnimating(true);
+    setCleansingResult(null);
+    setSixStepReport(null);
+    setSixStepPercents({ 1: 35, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+    setSixStepActiveStep(1);
+    setCleansingProgress(8);
+    setCleansingStepText('📦 ขั้นตอนที่ 1/6: รวบรวม คัดกรอง และสำรองไฟล์ดิบต้นฉบับ (Read-only Raw Backup)...');
+    setSixStepLiveLogs(fullReport.logEntries.filter((l) => l.stepNumber === 1).slice(0, 1));
 
-    setTimeout(() => {
-      setCleansingProgress(88);
-      setCleansingStepText('✨ ขั้นตอนที่ 4/4: คำนวณดัชนีความสมบูรณ์ (Data Health Score) และจัดเตรียมความพร้อม...');
-    }, 1400);
+    const stepSchedule: Array<{ step: 1 | 2 | 3 | 4 | 5 | 6; startMs: number; midPct: number; endMs: number; endOverall: number; text: string }> = [
+      {
+        step: 1,
+        startMs: 120,
+        midPct: 65,
+        endMs: 360,
+        endOverall: 17,
+        text: '📦 ขั้นตอนที่ 1/6: รวบรวม คัดกรอง และสำรองข้อมูลดิบ (Collection & Staging)...'
+      },
+      {
+        step: 2,
+        startMs: 420,
+        midPct: 55,
+        endMs: 740,
+        endOverall: 34,
+        text: '🔒 ขั้นตอนที่ 2/6: สแกนข้อมูลส่วนบุคคล (PII) และทำ Privacy Masking / Pseudonymization...'
+      },
+      {
+        step: 3,
+        startMs: 800,
+        midPct: 55,
+        endMs: 1120,
+        endOverall: 50,
+        text: '🔎 ขั้นตอนที่ 3/6: สำรวจสุขภาพข้อมูล (Data Profiling) และสร้างพจนานุกรมข้อมูล (Data Dictionary)...'
+      },
+      {
+        step: 4,
+        startMs: 1180,
+        midPct: 60,
+        endMs: 1520,
+        endOverall: 68,
+        text: '🧹 ขั้นตอนที่ 4/6: ทำความสะอาดข้อมูล (ลบแถวซ้ำ, ค่าว่าง, Trim, มาตรฐาน 77 จังหวัด/ปี พ.ศ./วันที่)...'
+      },
+      {
+        step: 5,
+        startMs: 1580,
+        midPct: 60,
+        endMs: 1900,
+        endOverall: 85,
+        text: '🧱 ขั้นตอนที่ 5/6: จัดโครงสร้างตารางมาตรฐาน (Tidy Data) และตัดแถวผลรวม (Total)...'
+      },
+      {
+        step: 6,
+        startMs: 1960,
+        midPct: 65,
+        endMs: 2280,
+        endOverall: 100,
+        text: '✅ ขั้นตอนที่ 6/6: กระทบยอดกับต้นฉบับ (Reconciliation) และล็อกไฟล์เวอร์ชันพร้อมส่งมอบ...'
+      }
+    ];
 
-    setTimeout(() => {
-      const result = runFourStepCleansingPipeline(dsName, uploadedRawData);
-      setCleansingProgress(100);
-      setCleansingStepText('✅ การ Cleansing และตรวจสอบคุณภาพข้อมูลเสร็จสมบูรณ์ 100%!');
-      setCleansingResult(result);
-      setIsCleansingAnimating(false);
-      showToast(`✨ Cleansing สำเร็จ! Data Health Score อยู่ที่ ${result.healthMetrics.completenessRate}% พร้อมเปรียบเทียบตารางก่อน-หลัง`);
-    }, 1850);
+    stepSchedule.forEach((s) => {
+      setTimeout(() => {
+        setSixStepActiveStep(s.step);
+        setCleansingStepText(s.text);
+        setSixStepPercents((prev) => ({ ...prev, [s.step]: s.midPct }));
+        setCleansingProgress(Math.max(8, s.endOverall - 8));
+      }, s.startMs);
+
+      setTimeout(() => {
+        setSixStepPercents((prev) => ({ ...prev, [s.step]: 100 }));
+        setCleansingProgress(s.endOverall);
+        setSixStepLiveLogs(fullReport.logEntries.filter((l) => l.stepNumber <= s.step));
+
+        if (s.step === 6) {
+          setSixStepReport(fullReport);
+          setCleansingStepText('✅ เตรียมข้อมูลและตรวจสอบคุณภาพครบทั้ง 6 ขั้นตอนเสร็จสมบูรณ์ 100%!');
+          setCleansingResult({
+            cleansedData: fullReport.cleansedRows,
+            healthMetrics: fullReport.healthMetrics,
+            logItems: fullReport.legacyLogItems,
+            auditRecord: fullReport.auditRecord
+          });
+          setIsCleansingAnimating(false);
+          showToast(
+            `✨ เตรียมข้อมูลครบ 6 ขั้นตอนสำเร็จ! Health Score ${fullReport.healthMetrics.completenessRate}% • กระทบยอด ${fullReport.reconciliation.passed ? 'ผ่าน 100%' : 'ควรตรวจซ้ำ'}`
+          );
+        }
+      }, s.endMs);
+    });
   };
 
   // Handle Save Cleansed Dataset to Central Pool
@@ -1028,6 +1133,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       setImportDrawer('none');
       setUploadedRawData(null);
       setCleansingResult(null);
+      setSixStepReport(null);
+      setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+      setSixStepActiveStep(0);
+      setSixStepLiveLogs([]);
       setUploadedFileName('');
       setCleansingProgress(0);
       setIsCleansingAnimating(false);
@@ -2287,7 +2396,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               {importDrawer === 'mdc_file' ? '🏛️ นำเข้าชุดข้อมูลของศูนย์คุณธรรม (MDC Core Data Ingestion)' : '📂 นำเข้าชุด File ข้อมูลภายนอก (External File Ingestion)'}
                             </h4>
                             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                              รองรับไฟล์ Excel (.xlsx, .xls) และ CSV พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ, Cleansing 4 ขั้นตอน และเปรียบเทียบก่อน-หลัง
+                              รองรับไฟล์ Excel (.xlsx, .xls) และ CSV พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ, เตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน & Log File
                             </p>
                           </div>
                         </div>
@@ -2297,6 +2406,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             setImportDrawer('none');
                             setUploadedRawData(null);
                             setCleansingResult(null);
+                            setSixStepReport(null);
+                            setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+                            setSixStepActiveStep(0);
+                            setSixStepLiveLogs([]);
                             setUploadedFileName('');
                             setCleansingProgress(0);
                             setIsCleansingAnimating(false);
@@ -2535,7 +2648,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               }}
                             >
                               <Sparkles size={16} />
-                              <span>⚡ เริ่มทำ Cleansing ข้อมูล & ตรวจสอบคุณภาพ (4 ขั้นตอน)</span>
+                              <span>⚡ เริ่มเตรียมข้อมูล & ทำความสะอาด (6 ขั้นตอนเต็มรูปแบบ)</span>
                             </button>
                           </div>
 
@@ -2627,164 +2740,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       )}
 
-                      {/* STAGE 2: ANIMATED PROGRESS BAR */}
-                      {isCleansingAnimating && (
-                        <div
-                          style={{
-                            background: '#f0f9ff',
-                            borderRadius: '16px',
-                            border: '1.5px solid #38bdf8',
-                            padding: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '16px'
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                              <RefreshCw size={20} color="#0284c7" className="spin" />
-                              <span style={{ fontSize: '14px', fontWeight: 800, color: '#0369a1' }}>
-                                {cleansingStepText || 'กำลังประมวลผล Cleansing 4 ขั้นตอน...'}
-                              </span>
-                            </div>
-                            <span style={{ fontSize: '16px', fontWeight: 900, color: '#0284c7' }}>
-                              {cleansingProgress}%
-                            </span>
-                          </div>
-
-                          {/* Progress Bar Track */}
-                          <div style={{ width: '100%', height: '12px', background: '#e0f2fe', borderRadius: '10px', overflow: 'hidden' }}>
-                            <div
-                              style={{
-                                width: `${cleansingProgress}%`,
-                                height: '100%',
-                                background: 'linear-gradient(90deg, #0284c7 0%, #06b6d4 50%, #10b981 100%)',
-                                borderRadius: '10px',
-                                transition: 'width 0.35s ease'
-                              }}
-                            />
-                          </div>
-
-                          {/* 4 Milestones Badges */}
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
-                            {[
-                              { step: 1, title: '1. Mapping 77 จังหวัด', active: cleansingProgress >= 10, done: cleansingProgress >= 38 },
-                              { step: 2, title: '2. ปรับปี พ.ศ./ค.ศ.', active: cleansingProgress >= 38, done: cleansingProgress >= 68 },
-                              { step: 3, title: '3. เคลียร์ตัวเลข & ค่าว่าง', active: cleansingProgress >= 68, done: cleansingProgress >= 88 },
-                              { step: 4, title: '4. คำนวณ Health Score', active: cleansingProgress >= 88, done: cleansingProgress >= 100 }
-                            ].map((m) => (
-                              <div
-                                key={m.step}
-                                style={{
-                                  padding: '8px 12px',
-                                  borderRadius: '8px',
-                                  border: m.done ? '1px solid #86efac' : m.active ? '1.5px solid #38bdf8' : '1px solid #e2e8f0',
-                                  background: m.done ? '#dcfce7' : m.active ? '#ffffff' : '#f8fafc',
-                                  color: m.done ? '#15803d' : m.active ? '#0369a1' : '#94a3b8',
-                                  fontSize: '11px',
-                                  fontWeight: 700,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px'
-                                }}
-                              >
-                                {m.done ? <CheckCircle2 size={13} color="#16a34a" /> : m.active ? <RefreshCw size={12} color="#0284c7" className="spin" /> : <span>⏳</span>}
-                                <span>{m.title}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
+                      {/* STAGE 2: LIVE 6-STEP PER-STEP PROGRESS BARS & EXECUTION LOG FILE LIST */}
+                      {(isCleansingAnimating || sixStepReport) && (
+                        <SixStepUploadPipelineCard
+                          isRunning={isCleansingAnimating}
+                          overallProgress={cleansingProgress}
+                          stepPercents={sixStepPercents}
+                          activeStepNumber={sixStepActiveStep}
+                          liveStatusText={cleansingStepText}
+                          liveLogs={sixStepLiveLogs}
+                          report={sixStepReport}
+                        />
                       )}
 
-                      {/* STAGE 3: DUAL-TABLE COMPARISON & AUDIT SUMMARY (After Cleansing) */}
+                      {/* STAGE 3: DUAL-TABLE COMPARISON (After 6-Step Cleansing) */}
                       {cleansingResult && !isCleansingAnimating && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                          {/* Audit & Results Summary Card */}
-                          <div
-                            style={{
-                              background: '#ffffff',
-                              borderRadius: '16px',
-                              border: '1.5px solid #86efac',
-                              padding: '20px',
-                              boxShadow: '0 4px 18px rgba(16, 185, 129, 0.08)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontSize: '11px', fontWeight: 800, color: '#15803d', background: '#dcfce7', padding: '3px 10px', borderRadius: '12px' }}>
-                                  ✨ ผลลัพธ์การ CLEANSING & AUDIT TRAIL
-                                </span>
-                                <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                                  สรุปผลการทำความสะอาดและตรวจสอบคุณภาพข้อมูล
-                                </h4>
-                              </div>
-
-                              <span
-                                style={{
-                                  fontSize: '12px',
-                                  fontWeight: 800,
-                                  padding: '4px 12px',
-                                  borderRadius: '12px',
-                                  background: cleansingResult.healthMetrics.statusColor + '20',
-                                  color: cleansingResult.healthMetrics.statusColor
-                                }}
-                              >
-                                {cleansingResult.healthMetrics.statusBadge}
-                              </span>
-                            </div>
-
-                            {/* 4 Metric Cards */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px', marginBottom: '16px' }}>
-                              <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                <div style={{ fontSize: '11px', color: '#64748b' }}>Data Health Score</div>
-                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#0f172a', marginTop: '2px' }}>
-                                  {cleansingResult.healthMetrics.completenessRate}%
-                                </div>
-                                <div style={{ fontSize: '11px', color: '#16a34a', marginTop: '2px' }}>ความสมบูรณ์ของข้อมูล</div>
-                              </div>
-
-                              <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                <div style={{ fontSize: '11px', color: '#64748b' }}>ความครอบคลุม 77 จังหวัด</div>
-                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#0284c7', marginTop: '2px' }}>
-                                  {cleansingResult.healthMetrics.provinceMatchRate}%
-                                </div>
-                                <div style={{ fontSize: '11px', color: '#0369a1', marginTop: '2px' }}>
-                                  ปรับชื่อให้ตรง {cleansingResult.healthMetrics.normalizedProvincesCount} รายการ
-                                </div>
-                              </div>
-
-                              <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                <div style={{ fontSize: '11px', color: '#64748b' }}>คลีนตัวเลข / ค่าว่าง</div>
-                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#d97706', marginTop: '2px' }}>
-                                  {cleansingResult.healthMetrics.sanitizedNumbersCount}
-                                </div>
-                                <div style={{ fontSize: '11px', color: '#b45309', marginTop: '2px' }}>จัดการอักขระ & แทนค่า 0</div>
-                              </div>
-
-                              <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                <div style={{ fontSize: '11px', color: '#64748b' }}>แปลงปี พ.ศ. / ค.ศ.</div>
-                                <div style={{ fontSize: '20px', fontWeight: 900, color: '#7c3aed', marginTop: '2px' }}>
-                                  {cleansingResult.healthMetrics.yearConvertedCount}
-                                </div>
-                                <div style={{ fontSize: '11px', color: '#6d28d9', marginTop: '2px' }}>ปรับเป็น พ.ศ. 4 หลักมาตรฐาน</div>
-                              </div>
-                            </div>
-
-                            {/* Actions Performed List */}
-                            <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                              <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
-                                🛠️ การดำเนินการที่ระบบทำให้โดยอัตโนมัติ:
-                              </span>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' }}>
-                                {(cleansingResult.auditRecord.logSummary || []).map((act: string, i: number) => (
-                                  <div key={i} style={{ fontSize: '12px', color: '#475569', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                    <CheckCircle2 size={13} color="#16a34a" />
-                                    <span>{act}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
 
                           {/* Dual-Table Comparison View Toggle */}
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
@@ -4090,37 +4061,90 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               </div>
                                             </div>
 
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
                                               <button
                                                 type="button"
-                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle)}
+                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'before')}
                                                 style={{
-                                                  background: isSelectedTable ? '#2563eb' : '#f0f9ff',
-                                                  color: isSelectedTable ? '#ffffff' : '#0284c7',
-                                                  border: isSelectedTable ? '1px solid #1d4ed8' : '1px solid #bae6fd',
-                                                  padding: '5px 11px',
+                                                  background: isSelectedTable && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
+                                                  color: isSelectedTable && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
+                                                  border: '1px solid #fecaca',
+                                                  padding: '4px 9px',
                                                   borderRadius: '7px',
                                                   fontSize: '11px',
                                                   fontWeight: 700,
-                                                  cursor: 'pointer',
-                                                  display: 'flex',
-                                                  alignItems: 'center',
-                                                  gap: '4px'
+                                                  cursor: 'pointer'
                                                 }}
                                               >
-                                                {isSelectedTable ? <X size={12} /> : <Eye size={12} />}
-                                                {isSelectedTable ? 'ปิดตาราง' : 'ดูตาราง'}
+                                                ก่อนเตรียมข้อมูล
                                               </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'after')}
+                                                style={{
+                                                  background: isSelectedTable && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
+                                                  color: isSelectedTable && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
+                                                  border: '1px solid #a7f3d0',
+                                                  padding: '4px 9px',
+                                                  borderRadius: '7px',
+                                                  fontSize: '11px',
+                                                  fontWeight: 700,
+                                                  cursor: 'pointer'
+                                                }}
+                                              >
+                                                หลังเตรียมข้อมูล
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'summary')}
+                                                style={{
+                                                  background: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
+                                                  color: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
+                                                  border: '1px solid #bfdbfe',
+                                                  padding: '4px 9px',
+                                                  borderRadius: '7px',
+                                                  fontSize: '11px',
+                                                  fontWeight: 700,
+                                                  cursor: 'pointer'
+                                                }}
+                                              >
+                                                สรุป 6 ขั้นตอน
+                                              </button>
+                                              {isSelectedTable && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                                  style={{
+                                                    background: '#ffffff',
+                                                    color: '#475569',
+                                                    border: '1px solid #cbd5e1',
+                                                    padding: '4px 8px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '3px'
+                                                  }}
+                                                >
+                                                  <X size={12} />
+                                                  ปิด
+                                                </button>
+                                              )}
                                             </div>
                                           </div>
 
-                                          {/* INLINE TABLE INSIDE THIS EXACT DATASET CARD */}
+                                          {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT DATASET CARD */}
                                           {isSelectedTable && (
                                             <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
-                                              <InteractiveDataTableViewer
-                                                tableName={t.id}
+                                              <DatasetPrepBeforeAfterPanel
+                                                sourceMode="mdc_table"
+                                                datasetId={t.id}
                                                 displayName={t.name}
                                                 sourceAgency={`ศูนย์คุณธรรม (องค์การมหาชน) • ${domain.domainTitle}`}
+                                                accentTheme="blue"
+                                                initialTab={previewModal.activePrepTab || 'after'}
                                               />
                                             </div>
                                           )}
@@ -4783,27 +4807,77 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         {ds.rowCount} แถว • {ds.columnCount} คอลัมน์
                                       </div>
 
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                         <button
                                           type="button"
-                                          onClick={() => handleOpenExternalDatasetPreview(ds)}
+                                          onClick={() => handleOpenExternalDatasetPreview(ds, 'before')}
                                           style={{
-                                            background: isSelectedExtTable ? '#059669' : '#f0f9ff',
-                                            color: isSelectedExtTable ? '#ffffff' : '#0284c7',
-                                            border: isSelectedExtTable ? '1px solid #047857' : '1px solid #bae6fd',
-                                            padding: '4px 10px',
+                                            background: isSelectedExtTable && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
+                                            color: isSelectedExtTable && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
+                                            border: '1px solid #fecaca',
+                                            padding: '4px 8px',
                                             borderRadius: '6px',
                                             fontSize: '11px',
                                             fontWeight: 700,
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '4px'
+                                            cursor: 'pointer'
                                           }}
                                         >
-                                          {isSelectedExtTable ? <X size={12} /> : <Eye size={12} />}
-                                          {isSelectedExtTable ? 'ปิดตาราง' : 'ดูตาราง'}
+                                          ก่อนเตรียมข้อมูล
                                         </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalDatasetPreview(ds, 'after')}
+                                          style={{
+                                            background: isSelectedExtTable && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
+                                            color: isSelectedExtTable && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
+                                            border: '1px solid #a7f3d0',
+                                            padding: '4px 8px',
+                                            borderRadius: '6px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          หลังเตรียมข้อมูล
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalDatasetPreview(ds, 'summary')}
+                                          style={{
+                                            background: isSelectedExtTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
+                                            color: isSelectedExtTable && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
+                                            border: '1px solid #bfdbfe',
+                                            padding: '4px 8px',
+                                            borderRadius: '6px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          6 ขั้นตอน
+                                        </button>
+                                        {isSelectedExtTable && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                            style={{
+                                              background: '#ffffff',
+                                              color: '#475569',
+                                              border: '1px solid #cbd5e1',
+                                              padding: '4px 7px',
+                                              borderRadius: '6px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              cursor: 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '3px'
+                                            }}
+                                          >
+                                            <X size={11} />
+                                            ปิด
+                                          </button>
+                                        )}
 
                                         {!isReady && (
                                           <button
@@ -4850,7 +4924,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       </div>
                                     </div>
 
-                                    {/* INLINE TABLE VIEWER INSIDE THIS EXACT EXTERNAL DATASET CARD */}
+                                    {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT EXTERNAL DATASET CARD */}
                                     {isSelectedExtTable && (
                                       <div
                                         style={{
@@ -4859,226 +4933,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           borderTop: '1.5px solid #a7f3d0'
                                         }}
                                       >
-                                        <div
-                                          style={{
-                                            background: '#ffffff',
-                                            borderRadius: '12px',
-                                            border: '1px solid #d1fae5',
-                                            overflow: 'hidden'
-                                          }}
-                                        >
-                                          {/* Embedded Table Toolbar */}
-                                          <div
-                                            style={{
-                                              padding: '12px 16px',
-                                              borderBottom: '1px solid #e2e8f0',
-                                              background: 'linear-gradient(135deg, #ecfdf5 0%, #f8fafc 100%)',
-                                              display: 'flex',
-                                              justifyContent: 'space-between',
-                                              alignItems: 'center',
-                                              flexWrap: 'wrap',
-                                              gap: '10px'
-                                            }}
-                                          >
-                                            <div style={{ display: 'flex', background: '#e2e8f0', padding: '3px', borderRadius: '9px', gap: '4px' }}>
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setPreviewModal({ ...previewModal, activeTab: 'cleansed' });
-                                                  setPreviewPage(1);
-                                                }}
-                                                style={{
-                                                  padding: '5px 11px',
-                                                  borderRadius: '6px',
-                                                  border: 'none',
-                                                  background: previewModal.activeTab === 'cleansed' ? '#ffffff' : 'transparent',
-                                                  color: previewModal.activeTab === 'cleansed' ? '#059669' : '#64748b',
-                                                  fontSize: '12px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer',
-                                                  display: 'flex',
-                                                  alignItems: 'center',
-                                                  gap: '4px'
-                                                }}
-                                              >
-                                                <CheckCircle2 size={12} color="#059669" />
-                                                ข้อมูลคลีนแล้ว (Cleansed)
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  setPreviewModal({ ...previewModal, activeTab: 'raw' });
-                                                  setPreviewPage(1);
-                                                }}
-                                                style={{
-                                                  padding: '5px 11px',
-                                                  borderRadius: '6px',
-                                                  border: 'none',
-                                                  background: previewModal.activeTab === 'raw' ? '#ffffff' : 'transparent',
-                                                  color: previewModal.activeTab === 'raw' ? '#d97706' : '#64748b',
-                                                  fontSize: '12px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer',
-                                                  display: 'flex',
-                                                  alignItems: 'center',
-                                                  gap: '4px'
-                                                }}
-                                              >
-                                                <AlertTriangle size={12} color="#d97706" />
-                                                ข้อมูลดิบตั้งต้น (Raw Data)
-                                              </button>
-                                            </div>
-
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                              <input
-                                                type="text"
-                                                value={previewSearch}
-                                                onChange={(e) => {
-                                                  setPreviewSearch(e.target.value);
-                                                  setPreviewPage(1);
-                                                }}
-                                                placeholder="ค้นหาจังหวัดหรือข้อมูลในตาราง..."
-                                                style={{
-                                                  padding: '6px 12px',
-                                                  borderRadius: '8px',
-                                                  border: '1px solid #cbd5e1',
-                                                  fontSize: '12px',
-                                                  width: '220px',
-                                                  background: '#ffffff'
-                                                }}
-                                              />
-                                              <button
-                                                type="button"
-                                                onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
-                                                style={{
-                                                  display: 'flex',
-                                                  alignItems: 'center',
-                                                  gap: '4px',
-                                                  padding: '6px 12px',
-                                                  borderRadius: '8px',
-                                                  border: '1px solid #cbd5e1',
-                                                  background: '#ffffff',
-                                                  color: '#475569',
-                                                  fontSize: '12px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                <X size={14} />
-                                                ปิดตาราง
-                                              </button>
-                                            </div>
-                                          </div>
-
-                                          {/* Embedded External Table Body */}
-                                          <div style={{ padding: '14px' }}>
-                                            {(() => {
-                                              const rows: Record<string, any>[] =
-                                                (previewModal.activeTab === 'cleansed' ? previewModal.cleansedData : previewModal.rawData) || [];
-                                              const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
-
-                                              const filtered = rows.filter((r) => {
-                                                if (!previewSearch.trim()) return true;
-                                                return Object.values(r).some((v) =>
-                                                  String(v).toLowerCase().includes(previewSearch.toLowerCase())
-                                                );
-                                              });
-
-                                              const pageSize = 12;
-                                              const totalPages = Math.ceil(filtered.length / pageSize) || 1;
-                                              const paged = filtered.slice((previewPage - 1) * pageSize, previewPage * pageSize);
-
-                                              return (
-                                                <div>
-                                                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '10px' }}>
-                                                    แสดง <strong>{filtered.length}</strong> แถว (จากทั้งหมด {rows.length} แถว • {columns.length} คอลัมน์)
-                                                  </div>
-
-                                                  {rows.length === 0 ? (
-                                                    <div style={{ textAlign: 'center', padding: '28px', color: '#94a3b8', fontSize: '13px' }}>
-                                                      ไม่มีแถวข้อมูลในสถานะนี้ ({previewModal.activeTab === 'cleansed' ? 'Cleansed' : 'Raw Data'})
-                                                    </div>
-                                                  ) : (
-                                                    <div style={{ overflowX: 'auto', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                                                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
-                                                        <thead>
-                                                          <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                                            <th style={{ padding: '9px 12px', color: '#475569', fontWeight: 700, width: '46px' }}>#</th>
-                                                            {columns.map((c) => (
-                                                              <th key={c} style={{ padding: '9px 12px', color: '#0f172a', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                                                                {c}
-                                                              </th>
-                                                            ))}
-                                                          </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                          {paged.map((row, idx) => (
-                                                            <tr
-                                                              key={idx}
-                                                              style={{
-                                                                borderBottom: '1px solid #f1f5f9',
-                                                                background: idx % 2 === 0 ? '#ffffff' : '#fcfcfd'
-                                                              }}
-                                                            >
-                                                              <td style={{ padding: '8px 12px', color: '#94a3b8', fontSize: '11px' }}>
-                                                                {(previewPage - 1) * pageSize + idx + 1}
-                                                              </td>
-                                                              {columns.map((c) => (
-                                                                <td key={c} style={{ padding: '8px 12px', color: '#334155', whiteSpace: 'nowrap' }}>
-                                                                  {row[c] !== null && row[c] !== undefined ? String(row[c]) : '-'}
-                                                                </td>
-                                                              ))}
-                                                            </tr>
-                                                          ))}
-                                                        </tbody>
-                                                      </table>
-                                                    </div>
-                                                  )}
-
-                                                  {totalPages > 1 && (
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px' }}>
-                                                      <span style={{ fontSize: '12px', color: '#64748b' }}>
-                                                        หน้า {previewPage} จาก {totalPages}
-                                                      </span>
-                                                      <div style={{ display: 'flex', gap: '6px' }}>
-                                                        <button
-                                                          type="button"
-                                                          onClick={() => setPreviewPage(Math.max(1, previewPage - 1))}
-                                                          disabled={previewPage <= 1}
-                                                          style={{
-                                                            padding: '5px 12px',
-                                                            borderRadius: '6px',
-                                                            border: '1px solid #cbd5e1',
-                                                            background: previewPage <= 1 ? '#f1f5f9' : '#ffffff',
-                                                            cursor: previewPage <= 1 ? 'not-allowed' : 'pointer',
-                                                            fontSize: '12px'
-                                                          }}
-                                                        >
-                                                          ก่อนหน้า
-                                                        </button>
-                                                        <button
-                                                          type="button"
-                                                          onClick={() => setPreviewPage(Math.min(totalPages, previewPage + 1))}
-                                                          disabled={previewPage >= totalPages}
-                                                          style={{
-                                                            padding: '5px 12px',
-                                                            borderRadius: '6px',
-                                                            border: '1px solid #cbd5e1',
-                                                            background: previewPage >= totalPages ? '#f1f5f9' : '#ffffff',
-                                                            cursor: previewPage >= totalPages ? 'not-allowed' : 'pointer',
-                                                            fontSize: '12px'
-                                                          }}
-                                                        >
-                                                          ถัดไป
-                                                        </button>
-                                                      </div>
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              );
-                                            })()}
-                                          </div>
-                                        </div>
+                                        <DatasetPrepBeforeAfterPanel
+                                          sourceMode="external_rows"
+                                          datasetId={ds.id}
+                                          displayName={ds.name}
+                                          sourceAgency={ds.sourceAgency || catalogMeta.primaryAgency}
+                                          externalRawRows={ds.rawDataSnippet || []}
+                                          externalCleansedRows={ds.cleansedDataSnippet || []}
+                                          accentTheme="emerald"
+                                          initialTab={previewModal.activePrepTab || (ds.isReadyForSynergy ? 'after' : 'before')}
+                                        />
                                       </div>
                                     )}
                                   </div>
