@@ -329,8 +329,13 @@ export const InteractiveDataTableViewer: React.FC<InteractiveDataTableViewerProp
             <span style={{ fontSize: '14px', fontWeight: 600 }}>กำลังดึงข้อมูลตาราง {tableName}...</span>
           </div>
         ) : !tableData || tableData.columns.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: '#94a3b8' }}>
-            ไม่พบโครงสร้างข้อมูลในตารางนี้
+          <div style={{ padding: '40px 24px', textAlign: 'center', color: '#b45309', background: '#fffbeb' }}>
+            <div style={{ fontSize: '14px', fontWeight: 700, marginBottom: '4px' }}>
+              ⚠️ {tableData?.error || `ไม่พบโครงสร้างข้อมูลในตาราง "${tableName}"`}
+            </div>
+            <div style={{ fontSize: '12px', color: '#92400e' }}>
+              ระบบไม่สร้างข้อมูลจำลองปลอม กรุณาตรวจสอบชื่อตารางหรือนำเข้าข้อมูลเข้าฐานข้อมูลจริง
+            </div>
           </div>
         ) : (
           <table
@@ -385,9 +390,11 @@ export const InteractiveDataTableViewer: React.FC<InteractiveDataTableViewerProp
                 <tr>
                   <td
                     colSpan={tableData.columns.length + 1}
-                    style={{ padding: '40px 20px', textAlign: 'center', color: '#94a3b8' }}
+                    style={{ padding: '40px 20px', textAlign: 'center', color: '#64748b' }}
                   >
-                    ไม่พบข้อมูลที่ตรงกับคำค้นหา "{searchQuery}"
+                    {searchQuery.trim()
+                      ? `ไม่พบข้อมูลที่ตรงกับคำค้นหา "${searchQuery}"`
+                      : `ยังไม่มีข้อมูลในตาราง "${tableName}" (0 แถว)`}
                   </td>
                 </tr>
               ) : (

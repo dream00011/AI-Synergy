@@ -435,15 +435,15 @@ export function resolveExternalDatasetCatalogInfo(ds: {
   // Fallback for user-uploaded or API-synced custom external datasets
   const rawAgency = (ds.sourceAgency || 'หน่วยงานภายนอก (นำเข้าใหม่)').trim();
   const validDomains: DomainId[] = ['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'];
-  const fallbackDomain: DomainId = validDomains.includes(ds.domainId as DomainId)
-    ? (ds.domainId as DomainId)
-    : 'moral-index';
+  const matchedDomains: DomainId[] = validDomains.includes(ds.domainId as DomainId)
+    ? [ds.domainId as DomainId]
+    : [];
 
   return {
     primaryAgency: rawAgency,
     agencyShort: rawAgency,
     agencyWebsite: ds.sourceWebsite || '',
-    synergyDomains: [fallbackDomain],
+    synergyDomains: matchedDomains,
     synergySubtopics: []
   };
 }

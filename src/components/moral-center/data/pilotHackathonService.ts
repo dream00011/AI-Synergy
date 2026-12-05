@@ -2569,17 +2569,27 @@ export async function fetchSqliteTableData(tableName: string): Promise<SqliteTab
     }
   }
 
-  // D. SQLite Database Tables (pilot_*, pms_*, task_project)
+  // D. PostgreSQL (DB-MDC) / SQLite Database Tables (pilot_*, pms_*, task_project, api_*)
   try {
-    const res = await fetch(`/api/activity/table-data?table=${encodeURIComponent(tableName)}`);
+    const res = await fetch(`/api/pilot-sqlite/table-data?table=${encodeURIComponent(tableName)}`);
     if (res.ok) {
       const data = await res.json();
       if (data && data.ok) {
         return data as SqliteTableDataResponse;
       }
+    } else {
+      const errBody = await res.json().catch(() => null);
+      return {
+        ok: false,
+        tableName,
+        rowCount: 0,
+        columns: [],
+        rows: [],
+        error: errBody?.error || `ไม่พบตาราง '${tableName}' ในฐานข้อมูล (HTTP ${res.status})`
+      };
     }
   } catch (err) {
-    console.warn(`fetchSqliteTableData for ${tableName} fallback:`, err);
+    console.warn(`fetchSqliteTableData for ${tableName} failed:`, err);
   }
 
   return {
@@ -2588,7 +2598,7 @@ export async function fetchSqliteTableData(tableName: string): Promise<SqliteTab
     rowCount: 0,
     columns: [],
     rows: [],
-    error: 'ไม่สามารถดึงข้อมูลตารางได้ หรือยังไม่ได้เริ่มระบบ API'
+    error: `ไม่สามารถดึงข้อมูลตาราง '${tableName}' ได้ หรือยังไม่ได้เชื่อมต่อ API ฐานข้อมูล`
   };
 }
 

@@ -631,23 +631,30 @@ export interface UnifiedTableDataResult {
   columns: DatasetColumn[];
   rows: Record<string, any>[];
   totalRows: number;
+  error?: string;
 }
 
 export async function fetchUnifiedTableData(tableName: string): Promise<UnifiedTableDataResult> {
   const engine = getTableDatabaseEngine(tableName);
 
-  // 1. Check if DuckDB table
+  // 1. Check if DuckDB table (mdc_moral_*, mdc_lifecapital_*, ext_*)
   if (engine === 'DuckDB') {
     const duckMeta = ALL_DUCKDB_TABLES_META.find((m) => m.tableName === tableName);
     if (duckMeta) {
       try {
         const data = await fetchDuckDbTable(tableName);
-        if (data && data.rows) {
+        if (data && Array.isArray(data.rows)) {
+          const cols =
+            data.columns && data.columns.length > 0
+              ? data.columns
+              : data.rows.length > 0
+                ? Object.keys(data.rows[0]).map((k) => ({ name: k, type: 'VARCHAR' }))
+                : [];
           return {
             tableName,
             sourceType: 'DuckDB',
             engine: 'DuckDB',
-            columns: data.columns || (data.rows.length > 0 ? Object.keys(data.rows[0]).map((k) => ({ name: k, type: 'VARCHAR' })) : []),
+            columns: cols,
             rows: data.rows,
             totalRows: data.rows.length
           };
@@ -658,57 +665,48 @@ export async function fetchUnifiedTableData(tableName: string): Promise<UnifiedT
     }
   }
 
-  // 2. Try PostgreSQL / SQLite API
+  // 2. Fetch from Master Datasets (moral_credit_*, moral_lecturers_*) or PostgreSQL / SQLite API
   try {
     const sqliteRes = await fetchSqliteTableData(tableName);
-    if (sqliteRes && sqliteRes.rows) {
-      const isPg = sqliteRes.engine === 'PostgreSQL 16' || sqliteRes.dbType === 'postgres' || engine === 'PostgreSQL';
+    if (sqliteRes && sqliteRes.ok && Array.isArray(sqliteRes.columns) && sqliteRes.columns.length > 0) {
+      const isMasterDataset =
+        tableName.startsWith('moral_credit_') || tableName.startsWith('moral_lecturers_');
+      const isPg =
+        !isMasterDataset &&
+        (sqliteRes.engine === 'PostgreSQL 16' || sqliteRes.dbType === 'postgres' || engine === 'PostgreSQL');
       return {
         tableName,
-        sourceType: isPg ? 'PostgreSQL 16 (DB-MDC)' : 'SQLite',
-        engine: isPg ? 'PostgreSQL' : 'SQLite',
+        sourceType: isMasterDataset
+          ? 'Master Dataset (MDC)'
+          : isPg
+            ? 'PostgreSQL 16 (DB-MDC)'
+            : 'SQLite',
+        engine: isMasterDataset ? 'DuckDB' : isPg ? 'PostgreSQL' : 'SQLite',
         columns: sqliteRes.columns.map((c) => ({ name: c.name, type: c.type })),
-        rows: sqliteRes.rows,
-        totalRows: sqliteRes.rows.length
+        rows: Array.isArray(sqliteRes.rows) ? sqliteRes.rows : [],
+        totalRows: Array.isArray(sqliteRes.rows) ? sqliteRes.rows.length : 0
       };
     }
-  } catch (err) {
+
+    return {
+      tableName,
+      sourceType: engine === 'PostgreSQL' ? 'PostgreSQL 16 (DB-MDC)' : engine,
+      engine,
+      columns: [],
+      rows: [],
+      totalRows: 0,
+      error: sqliteRes?.error || `ไม่พบตารางข้อมูล '${tableName}' ในระบบฐานข้อมูล`
+    };
+  } catch (err: any) {
     console.warn(`Error fetching DB table ${tableName}:`, err);
+    return {
+      tableName,
+      sourceType: engine === 'PostgreSQL' ? 'PostgreSQL 16 (DB-MDC)' : engine,
+      engine,
+      columns: [],
+      rows: [],
+      totalRows: 0,
+      error: err?.message || `เกิดข้อผิดพลาดในการโหลดตาราง '${tableName}'`
+    };
   }
-
-  // Fallback: Mock rows based on table name
-  return generateFallbackTableData(tableName, engine);
-}
-
-function generateFallbackTableData(tableName: string, defaultEngine?: DatabaseEngineType): UnifiedTableDataResult {
-  const engine = defaultEngine || getTableDatabaseEngine(tableName);
-  const sampleRows: Record<string, any>[] = [];
-  const provinces = ['พระนครศรีอยุธยา', 'กาฬสินธุ์', 'น่าน', 'สุราษฎร์ธานี', 'เชียงใหม่', 'ขอนแก่น', 'สงขลา'];
-
-  for (let i = 1; i <= 15; i++) {
-    sampleRows.push({
-      id: `${tableName.substring(0, 4)}_${1000 + i}`,
-      province_name: provinces[i % provinces.length],
-      metric_name: `ตัวชี้วัดที่ ${i}`,
-      score_value: +(75 + (i * 1.5) % 25).toFixed(2),
-      status: i % 3 === 0 ? 'สมบูรณ์' : 'รอดำเนินการ',
-      recorded_date: `2568-0${(i % 9) + 1}-15`
-    });
-  }
-
-  return {
-    tableName,
-    sourceType: engine === 'PostgreSQL' ? 'PostgreSQL 16 (DB-MDC)' : engine === 'DuckDB' ? 'DuckDB' : 'SQLite',
-    engine,
-    columns: [
-      { name: 'id', type: 'VARCHAR' },
-      { name: 'province_name', type: 'VARCHAR' },
-      { name: 'metric_name', type: 'VARCHAR' },
-      { name: 'score_value', type: 'DOUBLE' },
-      { name: 'status', type: 'VARCHAR' },
-      { name: 'recorded_date', type: 'DATE' }
-    ],
-    rows: sampleRows,
-    totalRows: sampleRows.length
-  };
 }
