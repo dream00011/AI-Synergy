@@ -5116,20 +5116,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', flexWrap: 'wrap', gap: '14px' }}>
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', background: '#d1fae5', padding: '3px 10px', borderRadius: '12px' }}>
-                            🌐 ข้อมูลภายนอก (External Datasets)
-                          </span>
-                          <span style={{ fontSize: '12px', color: '#64748b' }}>
-                            External Partner Datasets by Agency & Story
-                          </span>
-                        </div>
-                        <h3 style={{ margin: '6px 0 2px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                        <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
                           ชุดข้อมูลภายนอกทั้งหมดที่ใช้ในการ Synergy (จัดหมวดหมู่ตามหน่วยงานเจ้าของข้อมูล)
                         </h3>
-                        <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                          รวบรวมครบทุกตารางจากหน้า Synergy ทุกหัวข้อย่อยของเมนู ดัชนีคุณธรรม, ทุนชีวิต, Moral Credit และวิทยากรคุณธรรม ({externalPoolDatasets.length} ตาราง • {totalPrimaryAgenciesCount} หน่วยงานหลัก)
-                        </p>
                       </div>
 
                       {/* Filter Subtabs: All vs Ready vs Raw */}
@@ -5245,21 +5234,68 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     )}
 
-                    {/* 4 SYNERGY MENUS FILTER + AGENCY/TABLE SEARCH BAR */}
+                    {/* AGENCY/TABLE SEARCH BAR (TOP-LEFT) + 4 SYNERGY MENUS FILTER */}
                     <div
                       style={{
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        gap: '10px',
                         marginBottom: '20px',
-                        flexWrap: 'wrap',
                         background: '#f8fafc',
                         padding: '12px 16px',
                         borderRadius: '14px',
                         border: '1px solid #e2e8f0'
                       }}
                     >
+                      {/* Top-Left Search Box */}
+                      <div style={{ position: 'relative', width: '100%', maxWidth: '420px' }}>
+                        <Search
+                          size={14}
+                          color="#94a3b8"
+                          style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                        />
+                        <input
+                          type="text"
+                          value={externalAgencySearch}
+                          onChange={(e) => setExternalAgencySearch(e.target.value)}
+                          placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
+                          style={{
+                            width: '100%',
+                            padding: '8px 28px 8px 32px',
+                            borderRadius: '9px',
+                            border: '1px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '12px',
+                            color: '#0f172a',
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        {externalAgencySearch && (
+                          <button
+                            type="button"
+                            onClick={() => setExternalAgencySearch('')}
+                            style={{
+                              position: 'absolute',
+                              right: '8px',
+                              top: '50%',
+                              transform: 'translateY(-50%)',
+                              border: 'none',
+                              background: 'transparent',
+                              cursor: 'pointer',
+                              color: '#94a3b8',
+                              padding: '2px',
+                              display: 'flex'
+                            }}
+                            title="ล้างคำค้นหา"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 4 Synergy Menus Filter Row */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '4px' }}>
                           🎯 กรองตามเมนู Synergy:
@@ -5319,109 +5355,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             </button>
                           );
                         })}
-                      </div>
-
-                      {/* Search Box + Expand/Collapse All Controls */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: '1 1 360px', justifyContent: 'flex-end' }}>
-                        <div style={{ position: 'relative', minWidth: '220px', flex: '1 1 240px', maxWidth: '340px' }}>
-                          <Search
-                            size={14}
-                            color="#94a3b8"
-                            style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
-                          />
-                          <input
-                            type="text"
-                            value={externalAgencySearch}
-                            onChange={(e) => setExternalAgencySearch(e.target.value)}
-                            placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
-                            style={{
-                              width: '100%',
-                              padding: '7px 28px 7px 32px',
-                              borderRadius: '9px',
-                              border: '1px solid #cbd5e1',
-                              background: '#ffffff',
-                              fontSize: '12px',
-                              color: '#0f172a',
-                              outline: 'none',
-                              boxSizing: 'border-box'
-                            }}
-                          />
-                          {externalAgencySearch && (
-                            <button
-                              type="button"
-                              onClick={() => setExternalAgencySearch('')}
-                              style={{
-                                position: 'absolute',
-                                right: '8px',
-                                top: '50%',
-                                transform: 'translateY(-50%)',
-                                border: 'none',
-                                background: 'transparent',
-                                cursor: 'pointer',
-                                color: '#94a3b8',
-                                padding: '2px',
-                                display: 'flex'
-                              }}
-                              title="ล้างคำค้นหา"
-                            >
-                              <X size={13} />
-                            </button>
-                          )}
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next: Record<string, boolean> = {};
-                              agencyGroupedDatasets.forEach((g) => {
-                                next[g.agency] = true;
-                              });
-                              setExpandedExternalAgencies(next);
-                            }}
-                            style={{
-                              padding: '6px 11px',
-                              borderRadius: '8px',
-                              border: '1px solid #cbd5e1',
-                              background: '#ffffff',
-                              color: '#334155',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            <ChevronDown size={13} />
-                            ขยายทั้งหมด
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (externalAgencySearch.trim()) setExternalAgencySearch('');
-                              setExpandedExternalAgencies({});
-                            }}
-                            style={{
-                              padding: '6px 11px',
-                              borderRadius: '8px',
-                              border: '1px solid #cbd5e1',
-                              background: '#ffffff',
-                              color: '#64748b',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            <ChevronUp size={13} />
-                            ย่อทั้งหมด
-                          </button>
-                        </div>
                       </div>
                     </div>
 
