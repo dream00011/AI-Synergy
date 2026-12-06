@@ -5115,13 +5115,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     )}
 
-                    {/* AGENCY/TABLE SEARCH BAR (TOP-LEFT) + 4 SYNERGY MENUS FILTER */}
+                    {/* AGENCY/TABLE SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
                     <div
                       style={{
                         display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-start',
+                        alignItems: 'center',
                         gap: '10px',
+                        flexWrap: 'wrap',
                         marginBottom: '20px',
                         background: '#f8fafc',
                         padding: '12px 16px',
@@ -5129,8 +5129,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         border: '1px solid #e2e8f0'
                       }}
                     >
-                      {/* Top-Left Search Box */}
-                      <div style={{ position: 'relative', width: '100%', maxWidth: '420px' }}>
+                      {/* Left: Search Box */}
+                      <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
                         <Search
                           size={14}
                           color="#94a3b8"
@@ -5143,7 +5143,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           placeholder="ค้นหาชื่อหน่วยงาน, ตาราง หรือหัวข้อ Synergy..."
                           style={{
                             width: '100%',
-                            padding: '8px 28px 8px 32px',
+                            height: '36px',
+                            padding: '0 28px 0 32px',
                             borderRadius: '9px',
                             border: '1px solid #cbd5e1',
                             background: '#ffffff',
@@ -5176,67 +5177,45 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         )}
                       </div>
 
-                      {/* 4 Synergy Menus Filter Row */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '4px' }}>
-                          🎯 กรองตามเมนู Synergy:
-                        </span>
-
-                        <button
-                          onClick={() => setExternalTopicFilter('all')}
-                          style={{
-                            padding: '6px 13px',
-                            borderRadius: '8px',
-                            border: externalTopicFilter === 'all' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                            background: externalTopicFilter === 'all' ? '#d1fae5' : '#ffffff',
-                            color: externalTopicFilter === 'all' ? '#065f46' : '#64748b',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          📌 ทั้งหมด ({externalPoolDatasets.length})
-                        </button>
-
+                      {/* Right after Search Box: Synergy Menu Filter Drop Down List */}
+                      <select
+                        id="external-synergy-menu-filter"
+                        aria-label="กรองตามเมนู Synergy"
+                        value={externalTopicFilter}
+                        onChange={(e) => setExternalTopicFilter(e.target.value as 'all' | DomainId)}
+                        style={{
+                          height: '36px',
+                          minWidth: '240px',
+                          padding: '0 12px',
+                          borderRadius: '9px',
+                          border:
+                            externalTopicFilter === 'all'
+                              ? '1px solid #cbd5e1'
+                              : `1.5px solid ${SYNERGY_DOMAIN_META[externalTopicFilter].color}`,
+                          background: '#ffffff',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color:
+                            externalTopicFilter === 'all'
+                              ? '#0f172a'
+                              : SYNERGY_DOMAIN_META[externalTopicFilter].color,
+                          cursor: 'pointer',
+                          outline: 'none',
+                          boxSizing: 'border-box'
+                        }}
+                      >
+                        <option value="all">
+                          📌 เมนู Synergy: ทั้งหมด ({externalPoolDatasets.length} ตาราง)
+                        </option>
                         {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
                           const meta = SYNERGY_DOMAIN_META[domId];
-                          const isActive = externalTopicFilter === domId;
                           return (
-                            <button
-                              key={domId}
-                              onClick={() => setExternalTopicFilter(domId)}
-                              style={{
-                                padding: '6px 13px',
-                                borderRadius: '8px',
-                                border: isActive ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
-                                background: isActive ? meta.bg : '#ffffff',
-                                color: isActive ? meta.color : '#64748b',
-                                fontSize: '12px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '5px'
-                              }}
-                            >
-                              <span>{meta.icon}</span>
-                              <span>{meta.label}</span>
-                              <span
-                                style={{
-                                  fontSize: '10px',
-                                  fontWeight: 800,
-                                  padding: '1px 6px',
-                                  borderRadius: '10px',
-                                  background: isActive ? meta.color : '#f1f5f9',
-                                  color: isActive ? '#ffffff' : '#64748b'
-                                }}
-                              >
-                                {externalDomainCounts[domId] || 0}
-                              </span>
-                            </button>
+                            <option key={domId} value={domId}>
+                              {meta.icon} {meta.label} ({externalDomainCounts[domId] || 0} ตาราง)
+                            </option>
                           );
                         })}
-                      </div>
+                      </select>
                     </div>
 
                     {/* Agency Groups Collapsible Accordion List */}
