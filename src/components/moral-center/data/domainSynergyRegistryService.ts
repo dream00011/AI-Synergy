@@ -1242,7 +1242,34 @@ export function linkTableToSubmenu(domainId: string, submenuId: string, tableId:
 // ----------------------------------------------------------------------------
 // 4. Central Pool Grouped Resolver (Internal vs External)
 // ----------------------------------------------------------------------------
+const dynamicApiPoolDatasetMap = new Map<string, ResolvedDatasetMeta>();
+
+export function syncDynamicCentralPoolDatasetsToRegistry(datasets: Array<any>) {
+  dynamicApiPoolDatasetMap.clear();
+  if (!Array.isArray(datasets)) return;
+  for (const ds of datasets) {
+    if (!ds || !ds.id) continue;
+    const isMdc = ds.category === 'mdc_core' || String(ds.id).startsWith('mdc_custom_');
+    dynamicApiPoolDatasetMap.set(ds.id, {
+      id: ds.id,
+      name: ds.name || ds.id,
+      category: isMdc ? 'ข้อมูลศูนย์คุณธรรม (นำเข้า)' : (ds.category || 'ข้อมูลภายนอก'),
+      sourceType: ds.sourceType || 'CSV/Excel',
+      sourceAgency: ds.sourceAgency || (isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานพันธมิตร'),
+      rowCount: Number(ds.rowCount || 0),
+      columnCount: Number(ds.columnCount || 0),
+      description: `ชุดข้อมูล${isMdc ? 'ภายในศูนย์คุณธรรม' : 'จากหน่วยงานพันธมิตร'} (${ds.sourceType || 'CSV/Excel'})`,
+      isExternal: !isMdc
+    });
+  }
+}
+
 export function resolveDatasetMeta(tableId: string): ResolvedDatasetMeta {
+  const dynamicMeta = dynamicApiPoolDatasetMap.get(tableId);
+  if (dynamicMeta) {
+    return dynamicMeta;
+  }
+
   const pool = getCentralPoolDatasets();
   const foundInPool = pool.find((p) => p.id === tableId);
   if (foundInPool) {

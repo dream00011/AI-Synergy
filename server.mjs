@@ -339,6 +339,47 @@ async function initMdcTables(pool) {
       notify_on_api_error INTEGER DEFAULT 1,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS mdc_core_topics (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      icon_name TEXT DEFAULT 'FolderKanban',
+      color TEXT DEFAULT '#0284c7',
+      order_index INTEGER DEFAULT 100,
+      is_system INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS task_project (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      project_name TEXT NOT NULL,
+      province TEXT NOT NULL DEFAULT 'ส่วนกลาง',
+      organization TEXT,
+      phase_no INTEGER DEFAULT 1,
+      phase_name TEXT NOT NULL,
+      task_code TEXT NOT NULL,
+      task_name TEXT NOT NULL,
+      task_description TEXT,
+      deliverable TEXT,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      duration_days INTEGER DEFAULT 1,
+      status TEXT DEFAULT 'รอเริ่ม',
+      progress_percent INTEGER DEFAULT 0,
+      responsible_person TEXT,
+      dependencies TEXT,
+      notes TEXT,
+      last_meeting_id TEXT,
+      last_meeting_notes TEXT,
+      updated_by_meeting_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_task_project_proj ON task_project (project_id);
+    CREATE INDEX IF NOT EXISTS idx_task_project_status ON task_project (status);
   `);
   console.log('[PostgreSQL] Tables in "DB-MDC" are ready!');
 
@@ -461,10 +502,77 @@ async function initMdcTables(pool) {
     }
   }
 
-  // Sync initial registrations & projects from SQLite to DB-MDC if DB-MDC is empty
+  // Seed initial task_project rows into PostgreSQL DB-MDC from JSON seed (only when table is empty)
   try {
+    const taskCountRes = await pool.query('SELECT COUNT(*) as cnt FROM task_project');
+    if (Number(taskCountRes.rows[0]?.cnt || 0) === 0) {
+      const taskSeedCandidates = [
+        path.resolve(process.cwd(), 'data_seed/task_project_seed.json'),
+        path.resolve(process.cwd(), 'data/task_project_seed.json')
+      ];
+      const taskSeedFile = taskSeedCandidates.find((p) => fs.existsSync(p));
+      if (taskSeedFile) {
+        const seedTasks = JSON.parse(fs.readFileSync(taskSeedFile, 'utf8'));
+        if (Array.isArray(seedTasks) && seedTasks.length > 0) {
+          const nowTaskSeed = new Date().toISOString().replace('T', ' ').slice(0, 16);
+          for (const t of seedTasks) {
+            await pool.query(
+              `INSERT INTO task_project (
+                id, project_id, project_name, province, organization,
+                phase_no, phase_name, task_code, task_name, task_description, deliverable,
+                start_date, end_date, duration_days, status, progress_percent,
+                responsible_person, dependencies, notes, last_meeting_id, last_meeting_notes,
+                updated_by_meeting_at, created_at, updated_at
+              ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+              ON CONFLICT (id) DO NOTHING`,
+              [
+                t.id,
+                t.project_id,
+                t.project_name || 'โครงการ',
+                t.province || 'ส่วนกลาง',
+                t.organization || '',
+                Number(t.phase_no) || 1,
+                t.phase_name || 'ระยะที่ 1',
+                t.task_code || 'T-1',
+                t.task_name || 'กิจกรรม',
+                t.task_description || '',
+                t.deliverable || '',
+                t.start_date || nowTaskSeed.slice(0, 10),
+                t.end_date || nowTaskSeed.slice(0, 10),
+                Number(t.duration_days) || 1,
+                t.status || 'รอเริ่ม',
+                Number(t.progress_percent) || 0,
+                t.responsible_person || '',
+                t.dependencies || '',
+                t.notes || '',
+                t.last_meeting_id || null,
+                t.last_meeting_notes || null,
+                t.updated_by_meeting_at || null,
+                t.created_at || nowTaskSeed,
+                t.updated_at || nowTaskSeed
+              ]
+            );
+          }
+          console.log(`[PostgreSQL] Seeded ${seedTasks.length} initial task_project rows into DB-MDC.`);
+        }
+      }
+    }
+  } catch (taskSeedErr) {
+    console.warn('[PostgreSQL] Bootstrap task_project seed warning:', taskSeedErr.message);
+  }
+
+  // Sync initial registrations & projects from legacy SQLite to DB-MDC if DB-MDC is empty
+  try {
+    const hasSqliteTable = (tbl) => {
+      try {
+        return Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(tbl));
+      } catch {
+        return false;
+      }
+    };
+
     const regCountRes = await pool.query('SELECT COUNT(*) as cnt FROM pilot_agency_registrations');
-    if (Number(regCountRes.rows[0]?.cnt || 0) === 0) {
+    if (Number(regCountRes.rows[0]?.cnt || 0) === 0 && hasSqliteTable('pilot_agency_registrations')) {
       const sqliteRegs = db.prepare('SELECT * FROM pilot_agency_registrations').all();
       if (sqliteRegs.length > 0) {
         console.log(`[PostgreSQL] Migrating ${sqliteRegs.length} agency registrations from SQLite to DB-MDC...`);
@@ -492,7 +600,7 @@ async function initMdcTables(pool) {
     }
 
     const projCountRes = await pool.query('SELECT COUNT(*) as cnt FROM pilot_hackathon_projects');
-    if (Number(projCountRes.rows[0]?.cnt || 0) === 0) {
+    if (Number(projCountRes.rows[0]?.cnt || 0) === 0 && hasSqliteTable('pilot_hackathon_projects')) {
       const sqliteProjs = db.prepare('SELECT * FROM pilot_hackathon_projects').all();
       if (sqliteProjs.length > 0) {
         console.log(`[PostgreSQL] Migrating ${sqliteProjs.length} hackathon projects from SQLite to DB-MDC...`);
@@ -518,7 +626,7 @@ async function initMdcTables(pool) {
     }
 
     const critCountRes = await pool.query('SELECT COUNT(*) as cnt FROM pilot_hackathon_criteria');
-    if (Number(critCountRes.rows[0]?.cnt || 0) === 0) {
+    if (Number(critCountRes.rows[0]?.cnt || 0) === 0 && hasSqliteTable('pilot_hackathon_criteria')) {
       const sqliteCrits = db.prepare('SELECT * FROM pilot_hackathon_criteria').all();
       for (const c of sqliteCrits) {
         await pool.query(`
@@ -639,131 +747,9 @@ try {
   // ignore pragma error
 }
 
+// SQLite is retained EXCLUSIVELY for the PMS subsystem (pms_strategic_plans, pms_projects, pms_kpi_registry, pms_decision_actions, pms_meeting_reports).
+// All other modules (Activities, Central Dataset Pool, MDC Core Topics, API Sync, Logs, Synergy, AI Config, Notifications, Task Project) run strictly on PostgreSQL (DB-MDC).
 db.exec(`
-  CREATE TABLE IF NOT EXISTS pilot_agency_registrations (
-    id TEXT PRIMARY KEY,
-    province TEXT NOT NULL,
-    region TEXT NOT NULL,
-    agency_name TEXT NOT NULL,
-    agency_type TEXT NOT NULL,
-    first_name TEXT,
-    last_name TEXT,
-    position TEXT,
-    participant_level TEXT,
-    coordinator_name TEXT,
-    participant_role TEXT,
-    district TEXT,
-    subdistrict TEXT,
-    phone TEXT,
-    email TEXT,
-    contact_info TEXT,
-    coffee_group TEXT,
-    trial_project_name TEXT,
-    trial_project_summary TEXT,
-    activity_date TEXT NOT NULL,
-    synergy_topic TEXT,
-    uploaded_files_json TEXT,
-    extracted_data_preview TEXT,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS pilot_lessons_and_policies (
-    id TEXT PRIMARY KEY,
-    province TEXT NOT NULL,
-    region TEXT NOT NULL,
-    activity_date TEXT NOT NULL,
-    selected_project_ids_json TEXT,
-    selected_project_names_json TEXT,
-    summary_file_name TEXT,
-    raw_activity_summary TEXT,
-    lesson_learned_text TEXT NOT NULL,
-    lesson_structured_json TEXT,
-    policy_prompt TEXT,
-    generated_policy_text TEXT,
-    policy_structured_json TEXT,
-    saved_file_path TEXT,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS pilot_hackathon_criteria (
-    id TEXT PRIMARY KEY,
-    province TEXT NOT NULL DEFAULT 'ส่วนกลาง',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    source_files_json TEXT,
-    ai_agent_skill_text TEXT,
-    rubric_json TEXT,
-    prompt_skill TEXT,
-    prompt_rubric TEXT,
-    is_active INTEGER DEFAULT 1
-  );
-  CREATE INDEX IF NOT EXISTS idx_hackathon_criteria_prov ON pilot_hackathon_criteria (province);
-  CREATE INDEX IF NOT EXISTS idx_hackathon_criteria_active ON pilot_hackathon_criteria (is_active);
-
-  CREATE TABLE IF NOT EXISTS pilot_criteria_selected_virtues (
-    province TEXT PRIMARY KEY,
-    selected_virtues_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS pilot_hackathon_projects (
-    id TEXT PRIMARY KEY,
-    province TEXT NOT NULL,
-    group_key TEXT NOT NULL,
-    group_name TEXT NOT NULL,
-    project_name TEXT NOT NULL,
-    target_moral_virtue TEXT,
-    target_audience TEXT,
-    target_area TEXT,
-    proposal_details TEXT,
-    activity_plan TEXT,
-    behavioral_kpi TEXT,
-    proposer_name TEXT,
-    proposer_agency TEXT,
-    proposer_position TEXT,
-    proposer_level TEXT,
-    challenge_topic TEXT,
-    evaluated_criteria_virtues_json TEXT,
-    ai_score REAL NOT NULL,
-    ai_score_breakdown_json TEXT,
-    ai_recommendations TEXT,
-    community_votes INTEGER DEFAULT 0,
-    is_precheck INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_hackathon_proj_prov ON pilot_hackathon_projects (province);
-  CREATE INDEX IF NOT EXISTS idx_hackathon_proj_score ON pilot_hackathon_projects (ai_score);
-
-  CREATE TABLE IF NOT EXISTS task_project (
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    project_name TEXT NOT NULL,
-    province TEXT NOT NULL DEFAULT 'ส่วนกลาง',
-    organization TEXT,
-    phase_no INTEGER DEFAULT 1,
-    phase_name TEXT NOT NULL,
-    task_code TEXT NOT NULL,
-    task_name TEXT NOT NULL,
-    task_description TEXT,
-    deliverable TEXT,
-    start_date TEXT NOT NULL,
-    end_date TEXT NOT NULL,
-    duration_days INTEGER DEFAULT 1,
-    status TEXT DEFAULT 'รอเริ่ม',
-    progress_percent INTEGER DEFAULT 0,
-    responsible_person TEXT,
-    dependencies TEXT,
-    notes TEXT,
-    last_meeting_id TEXT,
-    last_meeting_notes TEXT,
-    updated_by_meeting_at TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_task_project_proj ON task_project (project_id);
-  CREATE INDEX IF NOT EXISTS idx_task_project_status ON task_project (status);
-
   CREATE TABLE IF NOT EXISTS pms_strategic_plans (
     id TEXT PRIMARY KEY,
     fiscal_year INTEGER NOT NULL,
@@ -855,256 +841,7 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
-
-  CREATE TABLE IF NOT EXISTS pilot_ai_config (
-    id TEXT PRIMARY KEY,
-    api_key TEXT NOT NULL,
-    model TEXT NOT NULL,
-    system_prompt TEXT,
-    generator_prompt TEXT,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS pilot_coffee_groups (
-    key TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    bg_image TEXT,
-    theme_color TEXT,
-    accent_bg TEXT,
-    is_custom INTEGER DEFAULT 0,
-    order_index INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS central_dataset_pool (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    category TEXT DEFAULT 'external_agency',
-    domain_id TEXT DEFAULT 'moral-index',
-    source_type TEXT DEFAULT 'CSV/Excel',
-    source_agency TEXT DEFAULT 'หน่วยงานภายนอก',
-    source_website TEXT DEFAULT '',
-    row_count INTEGER DEFAULT 0,
-    column_count INTEGER DEFAULT 0,
-    columns_json TEXT,
-    raw_data_json TEXT,
-    cleansed_data_json TEXT,
-    is_cleansed INTEGER DEFAULT 0,
-    is_ready_for_synergy INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS api_sync_schedules (
-    id TEXT PRIMARY KEY,
-    dataset_id TEXT NOT NULL,
-    dataset_name TEXT NOT NULL,
-    endpoint_url TEXT NOT NULL,
-    http_method TEXT DEFAULT 'GET',
-    headers_json TEXT,
-    schedule_type TEXT DEFAULT 'daily',
-    schedule_time TEXT DEFAULT '02:00',
-    schedule_days_json TEXT DEFAULT '["monday","thursday"]',
-    custom_dates_json TEXT DEFAULT '[]',
-    is_active INTEGER DEFAULT 1,
-    last_run_at TEXT,
-    last_status TEXT DEFAULT 'pending',
-    last_message TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS dataset_transformation_logs (
-    id TEXT PRIMARY KEY,
-    dataset_id TEXT NOT NULL,
-    dataset_name TEXT,
-    timestamp TEXT NOT NULL,
-    triggered_by TEXT DEFAULT 'manual_action',
-    province_normalization_count INTEGER DEFAULT 0,
-    year_alignment_info TEXT,
-    sanitized_values_count INTEGER DEFAULT 0,
-    deduplicated_rows_count INTEGER DEFAULT 0,
-    log_summary_json TEXT,
-    status TEXT DEFAULT 'completed'
-  );
-
-  CREATE TABLE IF NOT EXISTS synergy_initiatives_registry (
-    id TEXT PRIMARY KEY,
-    domain_id TEXT NOT NULL,
-    dimension_id TEXT NOT NULL,
-    title TEXT NOT NULL,
-    internal_table_id TEXT,
-    external_table_id TEXT,
-    compatibility_score REAL DEFAULT 0,
-    compatibility_dimensions_json TEXT,
-    is_published_to_main INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS admin_notification_settings (
-    id TEXT PRIMARY KEY,
-    line_notify_token TEXT,
-    email_recipients TEXT,
-    notify_on_api_success INTEGER DEFAULT 1,
-    notify_on_api_error INTEGER DEFAULT 1,
-    updated_at TEXT NOT NULL
-  );
 `);
-
-try {
-  db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN source_website TEXT DEFAULT '';").run();
-} catch (e) {}
-for (const alterSql of [
-  "ALTER TABLE api_sync_schedules ADD COLUMN target_table_name TEXT DEFAULT '';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN schema_fields_json TEXT DEFAULT '[]';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN sync_mode TEXT DEFAULT 'replacement';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN sequence_key_field TEXT DEFAULT '';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN last_cursor_value TEXT DEFAULT '';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN sql_query_template TEXT DEFAULT '';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN source_table_name TEXT DEFAULT '';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN sql_delivery_mode TEXT DEFAULT 'post_body';",
-  "ALTER TABLE api_sync_schedules ADD COLUMN total_synced_rows INTEGER DEFAULT 0;"
-]) {
-  try {
-    db.prepare(alterSql).run();
-  } catch {}
-}
-
-// Seed default external datasets from seed file (checks data_seed in Docker or data locally)
-try {
-  const seedCandidates = [
-    path.resolve(process.cwd(), 'data_seed/central_datasets_seed.json'),
-    path.resolve(process.cwd(), 'data/central_datasets_seed.json')
-  ];
-  const centralSeedFile = seedCandidates.find((p) => fs.existsSync(p));
-  if (centralSeedFile) {
-    const rawSeeds = JSON.parse(fs.readFileSync(centralSeedFile, 'utf8'));
-    const now = new Date().toISOString();
-    const insertStmt = db.prepare(`
-      INSERT OR REPLACE INTO central_dataset_pool
-      (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const s of rawSeeds) {
-      insertStmt.run(
-        s.id,
-        s.name,
-        s.category,
-        s.domain_id || 'moral-index',
-        s.source_type,
-        s.source_agency,
-        s.source_website || '',
-        s.row_count,
-        s.column_count,
-        s.columns_json,
-        s.raw_data_json,
-        s.cleansed_data_json,
-        s.is_cleansed,
-        s.is_ready_for_synergy,
-        s.created_at || now,
-        s.updated_at || now
-      );
-    }
-  }
-} catch (err) {
-  console.warn('Bootstrap central_dataset_pool from seed error:', err);
-}
-
-// Bootstrap AI config from disk file data/ai_config.json if table is empty
-try {
-  const existingAiRow = db.prepare('SELECT * FROM pilot_ai_config WHERE id = ?').get('default');
-  if (!existingAiRow && fs.existsSync(aiConfigFile)) {
-    const rawCfg = fs.readFileSync(aiConfigFile, 'utf8');
-    const parsedCfg = JSON.parse(rawCfg);
-    if (parsedCfg && parsedCfg.apiKey) {
-      const nowStr = new Date().toISOString();
-      db.prepare(`
-        INSERT OR REPLACE INTO pilot_ai_config (id, api_key, model, system_prompt, generator_prompt, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run('default', parsedCfg.apiKey, parsedCfg.model || 'openai/gpt-4o-mini', parsedCfg.systemPrompt || '', parsedCfg.generatorPrompt || '', nowStr);
-    }
-  } else if (existingAiRow && existingAiRow.api_key && !fs.existsSync(aiConfigFile)) {
-    fs.writeFileSync(aiConfigFile, JSON.stringify({
-      apiKey: existingAiRow.api_key,
-      model: existingAiRow.model || 'openai/gpt-4o-mini',
-      systemPrompt: existingAiRow.system_prompt || '',
-      generatorPrompt: existingAiRow.generator_prompt || '',
-      updatedAt: existingAiRow.updated_at
-    }, null, 2), 'utf8');
-  }
-} catch (err) {
-  console.warn('Bootstrap AI config check error:', err);
-}
-
-// Bootstrap Coffee Groups in SQLite if table is empty
-try {
-  const existingGroupCount = db.prepare('SELECT COUNT(*) as cnt FROM pilot_coffee_groups').get()?.cnt || 0;
-  if (existingGroupCount === 0) {
-    let seedGroups = [
-      { key: 'mocha', name: 'กลุ่มมอคค่า', bg_image: '/theme/coffee_mocha_bg.jpg', theme_color: '#78350f', accent_bg: '#fef3c7', is_custom: 0, order_index: 1 },
-      { key: 'cappuccino', name: 'กลุ่มคาปูชิโน', bg_image: '/theme/coffee_cappuccino_bg.jpg', theme_color: '#92400e', accent_bg: '#ffedd5', is_custom: 0, order_index: 2 },
-      { key: 'americano', name: 'กลุ่มอเมริกาโน', bg_image: '/theme/coffee_americano_bg.jpg', theme_color: '#1c1917', accent_bg: '#f5f5f4', is_custom: 0, order_index: 3 },
-      { key: 'espresso', name: 'กลุ่มเอสเพรสโซ', bg_image: '/theme/coffee_preset_05_espresso.jpg', theme_color: '#451a03', accent_bg: '#fef2f2', is_custom: 0, order_index: 4 },
-      { key: 'latte', name: 'กลุ่มลาเต้', bg_image: '/theme/coffee_preset_06_latte.jpg', theme_color: '#b45309', accent_bg: '#fffbeb', is_custom: 0, order_index: 5 }
-    ];
-
-    if (fs.existsSync(coffeeGroupsFile)) {
-      try {
-        const fileContent = JSON.parse(fs.readFileSync(coffeeGroupsFile, 'utf8'));
-        if (Array.isArray(fileContent) && fileContent.length > 0) {
-          seedGroups = fileContent.map((g, idx) => ({
-            key: g.key,
-            name: g.name,
-            bg_image: g.bgImage || g.bg_image || '/theme/coffee_preset_01_beans.jpg',
-            theme_color: g.themeColor || g.theme_color || '#78350f',
-            accent_bg: g.accentBg || g.accent_bg || '#fef3c7',
-            is_custom: g.isCustom ? 1 : 0,
-            order_index: typeof g.orderIndex === 'number' ? g.orderIndex : idx + 1
-          }));
-        }
-      } catch (e) {
-        console.warn('Failed parsing coffeeGroupsFile:', e);
-      }
-    }
-
-    const now = new Date().toISOString();
-    const insertStmt = db.prepare(`
-      INSERT OR REPLACE INTO pilot_coffee_groups 
-      (key, name, bg_image, theme_color, accent_bg, is_custom, order_index, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const g of seedGroups) {
-      insertStmt.run(g.key, g.name, g.bg_image, g.theme_color, g.accent_bg, g.is_custom, g.order_index, now, now);
-    }
-  } else if (!fs.existsSync(coffeeGroupsFile)) {
-    const rows = db.prepare('SELECT * FROM pilot_coffee_groups ORDER BY order_index ASC, created_at ASC').all();
-    const groups = rows.map(r => ({
-      key: r.key,
-      name: r.name,
-      bgImage: r.bg_image,
-      themeColor: r.theme_color,
-      accentBg: r.accent_bg,
-      isCustom: Boolean(r.is_custom)
-    }));
-    fs.writeFileSync(coffeeGroupsFile, JSON.stringify(groups, null, 2), 'utf8');
-  }
-} catch (err) {
-  console.warn('Bootstrap coffee groups error:', err);
-}
-
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN first_name TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN last_name TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN position TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN participant_level TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN phone TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN email TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN coffee_group TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN participant_role TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN district TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_agency_registrations ADD COLUMN subdistrict TEXT;'); } catch {}
-try { db.exec('ALTER TABLE pilot_hackathon_projects ADD COLUMN proposer_position TEXT;'); } catch {}
 
 const readJsonBody = (req) =>
   new Promise((resolve, reject) => {
@@ -1130,8 +867,6 @@ async function sendAdminAlertNotification(subject, message) {
   try {
     if (pgMdcPool) {
       settings = (await pgMdcPool.query("SELECT * FROM admin_notification_settings WHERE id = 'default'")).rows[0];
-    } else {
-      settings = db.prepare("SELECT * FROM admin_notification_settings WHERE id = 'default'").get();
     }
   } catch {}
 
@@ -1321,34 +1056,19 @@ async function ensureDynamicTargetTable(tableName, fields, sequenceKeyField) {
 
   const safeSeqKey = sequenceKeyField ? sanitizePgColumnName(sequenceKeyField) : '';
 
-  if (pgMdcPool) {
-    const colDefs = cleanFields.map((f) => `"${f.name}" ${f.pgType}`).join(', ');
-    await pgMdcPool.query(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TIMESTAMPTZ DEFAULT NOW())`);
-    for (const f of cleanFields) {
-      await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "${f.name}" ${f.pgType}`);
-    }
-    await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "_synced_at" TIMESTAMPTZ DEFAULT NOW()`);
-    if (safeSeqKey && cleanFields.some((f) => f.name === safeSeqKey)) {
-      const idxName = `uidx_${safeTable}_${safeSeqKey}`.slice(0, 60);
-      await pgMdcPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON "${safeTable}" ("${safeSeqKey}")`);
-    }
-  } else {
-    const colDefs = cleanFields.map((f) => `"${f.name}" ${pgTypeToSqliteType(f.pgType)}`).join(', ');
-    db.exec(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TEXT)`);
-    for (const f of cleanFields) {
-      try {
-        db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "${f.name}" ${pgTypeToSqliteType(f.pgType)}`).run();
-      } catch {}
-    }
-    try {
-      db.prepare(`ALTER TABLE "${safeTable}" ADD COLUMN "_synced_at" TEXT`).run();
-    } catch {}
-    if (safeSeqKey && cleanFields.some((f) => f.name === safeSeqKey)) {
-      const idxName = `uidx_${safeTable}_${safeSeqKey}`.slice(0, 60);
-      try {
-        db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON "${safeTable}" ("${safeSeqKey}")`);
-      } catch {}
-    }
+  if (!pgMdcPool) {
+    throw new Error('PostgreSQL (DB-MDC) is not connected — dynamic API target tables require PostgreSQL');
+  }
+
+  const colDefs = cleanFields.map((f) => `"${f.name}" ${f.pgType}`).join(', ');
+  await pgMdcPool.query(`CREATE TABLE IF NOT EXISTS "${safeTable}" (${colDefs}, "_synced_at" TIMESTAMPTZ DEFAULT NOW())`);
+  for (const f of cleanFields) {
+    await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "${f.name}" ${f.pgType}`);
+  }
+  await pgMdcPool.query(`ALTER TABLE "${safeTable}" ADD COLUMN IF NOT EXISTS "_synced_at" TIMESTAMPTZ DEFAULT NOW()`);
+  if (safeSeqKey && cleanFields.some((f) => f.name === safeSeqKey)) {
+    const idxName = `uidx_${safeTable}_${safeSeqKey}`.slice(0, 60);
+    await pgMdcPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON "${safeTable}" ("${safeSeqKey}")`);
   }
   return { safeTable, cleanFields };
 }
@@ -1364,10 +1084,13 @@ function extractRowsFromApiJson(json) {
 }
 
 // --------------------------------------------------------------------------
-// API SCHEDULER SYNC JOB EXECUTOR (POSTGRESQL DB-MDC + SQLITE FALLBACK)
+// API SCHEDULER SYNC JOB EXECUTOR (POSTGRESQL DB-MDC ONLY)
 // --------------------------------------------------------------------------
 async function executeApiSyncJob(sched) {
   const now = new Date().toISOString();
+  if (!pgMdcPool) {
+    throw new Error('PostgreSQL (DB-MDC) is not connected — API sync requires PostgreSQL');
+  }
   try {
     const syncMode = sched.sync_mode === 'incremental' ? 'incremental' : 'replacement';
     const safeTable = sanitizePgTableName(sched.target_table_name || sched.dataset_id || sched.dataset_name);
@@ -1382,20 +1105,13 @@ async function executeApiSyncJob(sched) {
     const seqFieldMeta = schemaFields.find((f) => sanitizePgColumnName(f.name) === seqField);
     const seqPgType = seqFieldMeta ? normalizePgType(seqFieldMeta.pgType || seqFieldMeta.type) : 'BIGINT';
 
-    // Determine effective last cursor for Incremental mode (also cross-check MAX in DB!)
+    // Determine effective last cursor for Incremental mode (also cross-check MAX in PostgreSQL DB-MDC!)
     let effectiveLastKey = sched.last_cursor_value ? String(sched.last_cursor_value).trim() : '';
     if (syncMode === 'incremental' && seqField && !effectiveLastKey) {
       try {
-        if (pgMdcPool) {
-          const maxRes = await pgMdcPool.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
-          if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
-            effectiveLastKey = String(maxRes.rows[0].max_val);
-          }
-        } else {
-          const maxRow = db.prepare(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`).get();
-          if (maxRow?.max_val !== null && maxRow?.max_val !== undefined) {
-            effectiveLastKey = String(maxRow.max_val);
-          }
+        const maxRes = await pgMdcPool.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
+        if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
+          effectiveLastKey = String(maxRes.rows[0].max_val);
         }
       } catch {}
     }
@@ -1504,87 +1220,46 @@ async function executeApiSyncJob(sched) {
     let nextCursorValue = effectiveLastKey;
 
     if (colNames.length > 0) {
-      if (pgMdcPool) {
-        const client = await pgMdcPool.connect();
-        try {
-          await client.query('BEGIN');
-          if (syncMode === 'replacement') {
-            await client.query(`DELETE FROM "${safeTable}"`);
-          }
-          const quotedCols = colNames.map((c) => `"${c}"`).join(', ');
-          const placeholders = colNames.map((_, i) => `$${i + 1}`).join(', ');
-          const conflictClause =
-            syncMode === 'incremental' && seqField && colNames.includes(seqField)
-              ? ` ON CONFLICT ("${seqField}") DO NOTHING`
-              : '';
-          const insertSql = `INSERT INTO "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, $${colNames.length + 1})${conflictClause}`;
-
-          for (const row of rowsToInsert) {
-            const params = cleanFields.map((f) => coerceValueForPgType(row[f.name], f.pgType));
-            params.push(now);
-            const rIns = await client.query(insertSql, params);
-            insertedCount += rIns.rowCount || 0;
-            if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
-              if (!nextCursorValue || compareCursorValues(row[seqField], nextCursorValue, seqPgType)) {
-                nextCursorValue = String(row[seqField]);
-              }
-            }
-          }
-
-          const cntRes = await client.query(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`);
-          totalRowsInTable = Number(cntRes.rows[0]?.cnt || 0);
-          if (syncMode === 'incremental' && seqField && colNames.includes(seqField)) {
-            const maxRes = await client.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
-            if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
-              nextCursorValue = String(maxRes.rows[0].max_val);
-            }
-          }
-          await client.query('COMMIT');
-        } catch (txErr) {
-          await client.query('ROLLBACK');
-          throw txErr;
-        } finally {
-          client.release();
+      const client = await pgMdcPool.connect();
+      try {
+        await client.query('BEGIN');
+        if (syncMode === 'replacement') {
+          await client.query(`DELETE FROM "${safeTable}"`);
         }
-      } else {
-        db.exec('BEGIN');
-        try {
-          if (syncMode === 'replacement') {
-            db.prepare(`DELETE FROM "${safeTable}"`).run();
-          }
-          const quotedCols = colNames.map((c) => `"${c}"`).join(', ');
-          const placeholders = colNames.map(() => '?').join(', ');
-          const insertPrefix =
-            syncMode === 'incremental' && seqField && colNames.includes(seqField)
-              ? 'INSERT OR IGNORE INTO'
-              : 'INSERT INTO';
-          const stmt = db.prepare(`${insertPrefix} "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, ?)`);
+        const quotedCols = colNames.map((c) => `"${c}"`).join(', ');
+        const placeholders = colNames.map((_, i) => `$${i + 1}`).join(', ');
+        const conflictClause =
+          syncMode === 'incremental' && seqField && colNames.includes(seqField)
+            ? ` ON CONFLICT ("${seqField}") DO NOTHING`
+            : '';
+        const insertSql = `INSERT INTO "${safeTable}" (${quotedCols}, "_synced_at") VALUES (${placeholders}, $${colNames.length + 1})${conflictClause}`;
 
-          for (const row of rowsToInsert) {
-            const params = cleanFields.map((f) => coerceValueForSqlite(row[f.name], f.pgType));
-            params.push(now);
-            const rIns = stmt.run(...params);
-            insertedCount += Number(rIns.changes || 0);
-            if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
-              if (!nextCursorValue || compareCursorValues(row[seqField], nextCursorValue, seqPgType)) {
-                nextCursorValue = String(row[seqField]);
-              }
+        for (const row of rowsToInsert) {
+          const params = cleanFields.map((f) => coerceValueForPgType(row[f.name], f.pgType));
+          params.push(now);
+          const rIns = await client.query(insertSql, params);
+          insertedCount += rIns.rowCount || 0;
+          if (syncMode === 'incremental' && seqField && row[seqField] !== null && row[seqField] !== undefined) {
+            if (!nextCursorValue || compareCursorValues(row[seqField], nextCursorValue, seqPgType)) {
+              nextCursorValue = String(row[seqField]);
             }
           }
-
-          const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`).get();
-          totalRowsInTable = Number(cntRow?.cnt || 0);
-          if (syncMode === 'incremental' && seqField && colNames.includes(seqField)) {
-            const maxRow = db.prepare(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`).get();
-            if (maxRow?.max_val !== null && maxRow?.max_val !== undefined) {
-              nextCursorValue = String(maxRow.max_val);
-            }
-          }
-          db.exec('COMMIT');
-        } catch (txErr) {
-          db.exec('ROLLBACK');
-          throw txErr;
         }
+
+        const cntRes = await client.query(`SELECT COUNT(*) AS cnt FROM "${safeTable}"`);
+        totalRowsInTable = Number(cntRes.rows[0]?.cnt || 0);
+        if (syncMode === 'incremental' && seqField && colNames.includes(seqField)) {
+          const maxRes = await client.query(`SELECT MAX("${seqField}") AS max_val FROM "${safeTable}"`);
+          if (maxRes.rows[0]?.max_val !== null && maxRes.rows[0]?.max_val !== undefined) {
+            nextCursorValue = String(maxRes.rows[0].max_val);
+          }
+        }
+        await client.query('COMMIT');
+      } catch (txErr) {
+        await client.query('ROLLBACK');
+        throw txErr;
+      } finally {
+        client.release();
       }
     }
 
@@ -1594,10 +1269,8 @@ async function executeApiSyncJob(sched) {
     const columnsJson = JSON.stringify(cleanFields.map((f) => ({ name: f.name, type: f.pgType })));
     let previewRows = rowsToInsert.slice(0, 300);
     try {
-      if (pgMdcPool && colNames.length > 0) {
+      if (colNames.length > 0) {
         previewRows = (await pgMdcPool.query(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`)).rows;
-      } else if (colNames.length > 0) {
-        previewRows = db.prepare(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`).all();
       }
     } catch {}
     const rawDataJson = JSON.stringify(previewRows);
@@ -1606,38 +1279,24 @@ async function executeApiSyncJob(sched) {
         ? `Incremental: เพิ่มใหม่ +${insertedCount} แถว (รวม ${totalRowsInTable} แถว) • Last Key: ${nextCursorValue || '-'}`
         : `Replacement: ลบของเดิมและนำเข้าใหม่ทั้งหมด ${insertedCount} แถว`;
 
-    if (pgMdcPool) {
-      await pgMdcPool.query(`
-        INSERT INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES ($1, $2, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', $3, $4, $5, $6, $7, 0, 0, $8, $9)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          row_count = EXCLUDED.row_count,
-          column_count = EXCLUDED.column_count,
-          columns_json = EXCLUDED.columns_json,
-          raw_data_json = EXCLUDED.raw_data_json,
-          updated_at = EXCLUDED.updated_at
-      `, [datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, now, now]);
+    await pgMdcPool.query(`
+      INSERT INTO central_dataset_pool 
+      (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+      VALUES ($1, $2, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', $3, $4, $5, $6, $7, 0, 0, $8, $9)
+      ON CONFLICT (id) DO UPDATE SET
+        name = EXCLUDED.name,
+        row_count = EXCLUDED.row_count,
+        column_count = EXCLUDED.column_count,
+        columns_json = EXCLUDED.columns_json,
+        raw_data_json = EXCLUDED.raw_data_json,
+        updated_at = EXCLUDED.updated_at
+    `, [datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, now, now]);
 
-      await pgMdcPool.query(`
-        UPDATE api_sync_schedules 
-        SET target_table_name = $1, schema_fields_json = $2, last_cursor_value = $3, total_synced_rows = $4, last_run_at = $5, last_status = 'success', last_message = $6, updated_at = $7
-        WHERE id = $8
-      `, [safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, sched.id]);
-    } else {
-      db.prepare(`
-        INSERT OR REPLACE INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES (?, ?, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', ?, ?, ?, ?, ?, 0, 0, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
-      `).run(datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, datasetId, now, now);
-
-      db.prepare(`
-        UPDATE api_sync_schedules 
-        SET target_table_name = ?, schema_fields_json = ?, last_cursor_value = ?, total_synced_rows = ?, last_run_at = ?, last_status = 'success', last_message = ?, updated_at = ?
-        WHERE id = ?
-      `).run(safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, sched.id);
-    }
+    await pgMdcPool.query(`
+      UPDATE api_sync_schedules 
+      SET target_table_name = $1, schema_fields_json = $2, last_cursor_value = $3, total_synced_rows = $4, last_run_at = $5, last_status = 'success', last_message = $6, updated_at = $7
+      WHERE id = $8
+    `, [safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, sched.id]);
 
     const logId = `log_${Date.now()}`;
     const logSummary = [
@@ -1646,19 +1305,11 @@ async function executeApiSyncJob(sched) {
       statusMsg,
       ...(renderedSql ? [`SQL Query ที่ใช้: ${renderedSql}`] : [])
     ];
-    if (pgMdcPool) {
-      await pgMdcPool.query(`
-        INSERT INTO dataset_transformation_logs 
-        (id, dataset_id, dataset_name, timestamp, triggered_by, log_summary_json, status)
-        VALUES ($1, $2, $3, $4, 'api_sync', $5, 'completed')
-      `, [logId, datasetId, datasetName, now, JSON.stringify(logSummary)]);
-    } else {
-      db.prepare(`
-        INSERT INTO dataset_transformation_logs 
-        (id, dataset_id, dataset_name, timestamp, triggered_by, log_summary_json, status)
-        VALUES (?, ?, ?, ?, 'api_sync', ?, 'completed')
-      `).run(logId, datasetId, datasetName, now, JSON.stringify(logSummary));
-    }
+    await pgMdcPool.query(`
+      INSERT INTO dataset_transformation_logs 
+      (id, dataset_id, dataset_name, timestamp, triggered_by, log_summary_json, status)
+      VALUES ($1, $2, $3, $4, 'api_sync', $5, 'completed')
+    `, [logId, datasetId, datasetName, now, JSON.stringify(logSummary)]);
 
     await sendAdminAlertNotification(
       `🔔 [MDC Dataset Alert] ดึงข้อมูล API (${syncMode}) สำเร็จ: "${datasetName}"`,
@@ -1685,12 +1336,6 @@ async function executeApiSyncJob(sched) {
         SET last_run_at = $1, last_status = 'failed', last_message = $2, updated_at = $3
         WHERE id = $4
       `, [now, failMsg, now, sched.id]);
-    } else {
-      db.prepare(`
-        UPDATE api_sync_schedules 
-        SET last_run_at = ?, last_status = 'failed', last_message = ?, updated_at = ?
-        WHERE id = ?
-      `).run(now, failMsg, now, sched.id);
     }
 
     await sendAdminAlertNotification(
@@ -1703,16 +1348,12 @@ async function executeApiSyncJob(sched) {
 }
 
 // --------------------------------------------------------------------------
-// BACKGROUND CRON RUNNER (CHECK SCHEDULES EVERY 60 SECONDS)
+// BACKGROUND CRON RUNNER (CHECK SCHEDULES EVERY 60 SECONDS — POSTGRESQL DB-MDC ONLY)
 // --------------------------------------------------------------------------
 setInterval(async () => {
   try {
-    let schedules = [];
-    if (pgMdcPool) {
-      schedules = (await pgMdcPool.query('SELECT * FROM api_sync_schedules WHERE is_active = 1')).rows;
-    } else {
-      schedules = db.prepare('SELECT * FROM api_sync_schedules WHERE is_active = 1').all();
-    }
+    if (!pgMdcPool) return;
+    const schedules = (await pgMdcPool.query('SELECT * FROM api_sync_schedules WHERE is_active = 1')).rows;
 
     if (!schedules || schedules.length === 0) return;
 
@@ -2022,11 +1663,13 @@ async function handleApiRequest(req, res, urlObj) {
   }
 
   // ==========================================
-  // TASK PROJECT SQLITE ENDPOINTS (/api/task-project)
+  // TASK PROJECT POSTGRESQL ENDPOINTS (/api/task-project — DB-MDC ONLY)
   // ==========================================
   if (pathname.startsWith('/api/task-project')) {
+    if (!requirePostgres(res)) return;
+
     if (req.method === 'GET' && pathname === '/api/task-project/list') {
-      const allRows = db.prepare('SELECT * FROM task_project ORDER BY project_id, phase_no, start_date').all();
+      const allRows = (await pgMdcPool.query('SELECT * FROM task_project ORDER BY project_id, phase_no, start_date')).rows;
 
       const projectMap = {};
       for (const row of allRows) {
@@ -2073,7 +1716,7 @@ async function handleApiRequest(req, res, urlObj) {
       });
 
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, projects, totalTasksCount: allRows.length }));
+      res.end(JSON.stringify({ ok: true, projects, totalTasksCount: allRows.length, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
 
@@ -2084,9 +1727,11 @@ async function handleApiRequest(req, res, urlObj) {
         res.end(JSON.stringify({ ok: false, error: 'Missing projectId' }));
         return;
       }
-      const tasks = db.prepare('SELECT * FROM task_project WHERE project_id = ? ORDER BY phase_no, start_date').all(projectId);
+      const tasks = (
+        await pgMdcPool.query('SELECT * FROM task_project WHERE project_id = $1 ORDER BY phase_no, start_date', [projectId])
+      ).rows;
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, tasks }));
+      res.end(JSON.stringify({ ok: true, tasks, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
 
@@ -2100,55 +1745,85 @@ async function handleApiRequest(req, res, urlObj) {
       }
 
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      db.prepare('DELETE FROM task_project WHERE project_id = ?').run(projectId);
+      const client = await pgMdcPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM task_project WHERE project_id = $1', [projectId]);
 
-      const insertStmt = db.prepare(`
-        INSERT INTO task_project (
-          id, project_id, project_name, province, organization,
-          phase_no, phase_name, task_code, task_name, task_description, deliverable,
-          start_date, end_date, duration_days, status, progress_percent,
-          responsible_person, dependencies, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      for (let i = 0; i < tasks.length; i++) {
-        const t = tasks[i];
-        const taskId = t.id || `tsk-${projectId}-${i + 1}`;
-        insertStmt.run(
-          taskId,
-          projectId,
-          projectName || t.project_name || 'โครงการใหม่',
-          province || t.province || 'ส่วนกลาง',
-          organization || t.organization || '',
-          Number(t.phase_no) || 1,
-          t.phase_name || 'ระยะที่ 1',
-          t.task_code || `T-${i + 1}`,
-          t.task_name || 'กิจกรรม',
-          t.task_description || '',
-          t.deliverable || '',
-          t.start_date || nowStr.slice(0, 10),
-          t.end_date || nowStr.slice(0, 10),
-          Number(t.duration_days) || 1,
-          t.status || 'รอเริ่ม',
-          Number(t.progress_percent) || 0,
-          t.responsible_person || '',
-          t.dependencies || '',
-          t.notes || '',
-          t.created_at || nowStr,
-          nowStr
-        );
+        for (let i = 0; i < tasks.length; i++) {
+          const t = tasks[i];
+          const taskId = t.id || `tsk-${projectId}-${i + 1}`;
+          await client.query(
+            `INSERT INTO task_project (
+              id, project_id, project_name, province, organization,
+              phase_no, phase_name, task_code, task_name, task_description, deliverable,
+              start_date, end_date, duration_days, status, progress_percent,
+              responsible_person, dependencies, notes, created_at, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+            ON CONFLICT (id) DO UPDATE SET
+              project_name = EXCLUDED.project_name,
+              province = EXCLUDED.province,
+              organization = EXCLUDED.organization,
+              phase_no = EXCLUDED.phase_no,
+              phase_name = EXCLUDED.phase_name,
+              task_code = EXCLUDED.task_code,
+              task_name = EXCLUDED.task_name,
+              task_description = EXCLUDED.task_description,
+              deliverable = EXCLUDED.deliverable,
+              start_date = EXCLUDED.start_date,
+              end_date = EXCLUDED.end_date,
+              duration_days = EXCLUDED.duration_days,
+              status = EXCLUDED.status,
+              progress_percent = EXCLUDED.progress_percent,
+              responsible_person = EXCLUDED.responsible_person,
+              dependencies = EXCLUDED.dependencies,
+              notes = EXCLUDED.notes,
+              updated_at = EXCLUDED.updated_at`,
+            [
+              taskId,
+              projectId,
+              projectName || t.project_name || 'โครงการใหม่',
+              province || t.province || 'ส่วนกลาง',
+              organization || t.organization || '',
+              Number(t.phase_no) || 1,
+              t.phase_name || 'ระยะที่ 1',
+              t.task_code || `T-${i + 1}`,
+              t.task_name || 'กิจกรรม',
+              t.task_description || '',
+              t.deliverable || '',
+              t.start_date || nowStr.slice(0, 10),
+              t.end_date || nowStr.slice(0, 10),
+              Number(t.duration_days) || 1,
+              t.status || 'รอเริ่ม',
+              Number(t.progress_percent) || 0,
+              t.responsible_person || '',
+              t.dependencies || '',
+              t.notes || '',
+              t.created_at || nowStr,
+              nowStr
+            ]
+          );
+        }
+        await client.query('COMMIT');
+      } catch (txErr) {
+        await client.query('ROLLBACK');
+        throw txErr;
+      } finally {
+        client.release();
       }
 
-      const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const taskFile = path.resolve(taskRecordsDir, `task_project_${safeId}.json`);
-      fs.writeFileSync(
-        taskFile,
-        JSON.stringify({ projectId, projectName, province, tasks, savedAt: nowStr }, null, 2),
-        'utf8'
-      );
+      try {
+        const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const taskFile = path.resolve(taskRecordsDir, `task_project_${safeId}.json`);
+        fs.writeFileSync(
+          taskFile,
+          JSON.stringify({ projectId, projectName, province, tasks, savedAt: nowStr }, null, 2),
+          'utf8'
+        );
+      } catch {}
 
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, projectId, count: tasks.length }));
+      res.end(JSON.stringify({ ok: true, projectId, count: tasks.length, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
 
@@ -2162,30 +1837,29 @@ async function handleApiRequest(req, res, urlObj) {
       }
 
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      const updateStmt = db.prepare(`
-        UPDATE task_project 
-        SET status = ?, progress_percent = ?, last_meeting_id = ?, last_meeting_notes = ?, updated_by_meeting_at = ?, updated_at = ?
-        WHERE id = ?
-      `);
-
       let count = 0;
       for (const u of updates) {
         if (u.id) {
-          updateStmt.run(
-            u.status || 'กำลังดำเนินงาน',
-            Number(u.progress_percent) || 0,
-            meetingId || u.last_meeting_id || null,
-            meetingNotes || u.last_meeting_notes || null,
-            nowStr,
-            nowStr,
-            u.id
+          await pgMdcPool.query(
+            `UPDATE task_project 
+             SET status = $1, progress_percent = $2, last_meeting_id = $3, last_meeting_notes = $4, updated_by_meeting_at = $5, updated_at = $6
+             WHERE id = $7`,
+            [
+              u.status || 'กำลังดำเนินงาน',
+              Number(u.progress_percent) || 0,
+              meetingId || u.last_meeting_id || null,
+              meetingNotes || u.last_meeting_notes || null,
+              nowStr,
+              nowStr,
+              u.id
+            ]
           );
           count++;
         }
       }
 
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, updatedCount: count }));
+      res.end(JSON.stringify({ ok: true, updatedCount: count, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
 
@@ -2199,60 +1873,60 @@ async function handleApiRequest(req, res, urlObj) {
       }
 
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      const insertStmt = db.prepare(`
-        INSERT INTO task_project (
-          id, project_id, project_name, province, organization,
-          phase_no, phase_name, task_code, task_name, task_description, deliverable,
-          start_date, end_date, duration_days, status, progress_percent,
-          responsible_person, dependencies, notes, last_meeting_id, last_meeting_notes,
-          updated_by_meeting_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
       let addedCount = 0;
       for (const t of newTasks) {
-        const taskId = t.id || `tsk-${projectId}-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
-        insertStmt.run(
-          taskId,
-          projectId,
-          t.project_name || 'โครงการ',
-          t.province || 'ส่วนกลาง',
-          t.organization || '',
-          Number(t.phase_no) || 2,
-          t.phase_name || `ระยะที่ ${t.phase_no || 2}`,
-          t.task_code || `T-${t.phase_no || 2}.x`,
-          t.task_name,
-          t.task_description || '',
-          t.deliverable || 'ผลผลิตตามมติที่ประชุม',
-          t.start_date || nowStr.slice(0, 10),
-          t.end_date || nowStr.slice(0, 10),
-          Number(t.duration_days) || 14,
-          t.status || 'รอเริ่ม',
-          Number(t.progress_percent) || 0,
-          t.responsible_person || 'คณะทำงาน',
-          t.dependencies || '-',
-          t.notes || (t.reason_added ? `✨ เพิ่มจากมติที่ประชุม: ${t.reason_added}` : '✨ เพิ่มจากมติที่ประชุม'),
-          meetingId || null,
-          meetingNotes || null,
-          nowStr,
-          nowStr,
-          nowStr
+        const taskId = t.id || `tsk-${projectId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        await pgMdcPool.query(
+          `INSERT INTO task_project (
+            id, project_id, project_name, province, organization,
+            phase_no, phase_name, task_code, task_name, task_description, deliverable,
+            start_date, end_date, duration_days, status, progress_percent,
+            responsible_person, dependencies, notes, last_meeting_id, last_meeting_notes,
+            updated_by_meeting_at, created_at, updated_at
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+          ON CONFLICT (id) DO NOTHING`,
+          [
+            taskId,
+            projectId,
+            t.project_name || 'โครงการ',
+            t.province || 'ส่วนกลาง',
+            t.organization || '',
+            Number(t.phase_no) || 2,
+            t.phase_name || `ระยะที่ ${t.phase_no || 2}`,
+            t.task_code || `T-${t.phase_no || 2}.x`,
+            t.task_name,
+            t.task_description || '',
+            t.deliverable || 'ผลผลิตตามมติที่ประชุม',
+            t.start_date || nowStr.slice(0, 10),
+            t.end_date || nowStr.slice(0, 10),
+            Number(t.duration_days) || 14,
+            t.status || 'รอเริ่ม',
+            Number(t.progress_percent) || 0,
+            t.responsible_person || 'คณะทำงาน',
+            t.dependencies || '-',
+            t.notes || (t.reason_added ? `✨ เพิ่มจากมติที่ประชุม: ${t.reason_added}` : '✨ เพิ่มจากมติที่ประชุม'),
+            meetingId || null,
+            meetingNotes || null,
+            nowStr,
+            nowStr,
+            nowStr
+          ]
         );
         addedCount++;
       }
 
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, addedCount }));
+      res.end(JSON.stringify({ ok: true, addedCount, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
 
     if (req.method === 'DELETE' && pathname === '/api/task-project/delete') {
       const projectId = urlObj.searchParams.get('projectId');
       if (projectId) {
-        db.prepare('DELETE FROM task_project WHERE project_id = ?').run(projectId);
+        await pgMdcPool.query('DELETE FROM task_project WHERE project_id = $1', [projectId]);
       }
       res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true }));
+      res.end(JSON.stringify({ ok: true, dbType: 'postgres', dbName: 'DB-MDC' }));
       return;
     }
   }
@@ -3052,11 +2726,11 @@ async function handleApiRequest(req, res, urlObj) {
     return;
   }
 
-  // 5.2.3 GET /api/pilot-sqlite/ai-config
+  // 5.2.3 GET /api/pilot-sqlite/ai-config (PostgreSQL DB-MDC ONLY)
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/ai-config' || pathname === '/api/pilot-postgres/ai-config')) {
+    if (!requirePostgres(res)) return;
     try {
-      if (pgMdcPool) {
-        let row = (await pgMdcPool.query('SELECT * FROM pilot_ai_config WHERE id = $1', ['default'])).rows[0];
+      let row = (await pgMdcPool.query('SELECT * FROM pilot_ai_config WHERE id = $1', ['default'])).rows[0];
         if (!row && fs.existsSync(aiConfigFile)) {
           try {
             const fileData = JSON.parse(fs.readFileSync(aiConfigFile, 'utf8'));
@@ -3115,59 +2789,6 @@ async function handleApiRequest(req, res, urlObj) {
           dbName: 'DB-MDC'
         }));
         return;
-      }
-
-      let row = db.prepare('SELECT * FROM pilot_ai_config WHERE id = ?').get('default');
-      if (!row && fs.existsSync(aiConfigFile)) {
-        try {
-          const fileData = JSON.parse(fs.readFileSync(aiConfigFile, 'utf8'));
-          if (fileData && fileData.apiKey) {
-            const now = new Date().toISOString();
-            db.prepare(`
-              INSERT OR REPLACE INTO pilot_ai_config (id, api_key, model, system_prompt, generator_prompt, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?)
-            `).run('default', fileData.apiKey, fileData.model || 'openai/gpt-4o-mini', fileData.systemPrompt || '', fileData.generatorPrompt || '', now);
-            row = {
-              id: 'default',
-              api_key: fileData.apiKey,
-              model: fileData.model || 'openai/gpt-4o-mini',
-              system_prompt: fileData.system_prompt || '',
-              generator_prompt: fileData.generator_prompt || '',
-              updated_at: now
-            };
-          }
-        } catch (e) {
-          console.warn('Failed parsing aiConfigFile:', e);
-        }
-      }
-
-      if (row && row.api_key) {
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({
-          ok: true,
-          isConfigured: true,
-          apiKey: row.api_key,
-          model: row.model || 'openai/gpt-4o-mini',
-          systemPrompt: row.system_prompt || '',
-          generatorPrompt: row.generator_prompt || '',
-          updatedAt: row.updated_at
-        }));
-        return;
-      }
-
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({
-        ok: true,
-        isConfigured: false,
-        apiKey: '',
-        model: 'openai/gpt-4o-mini',
-        systemPrompt: '',
-        generatorPrompt: '',
-        updatedAt: null
-      }));
-      return;
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3176,8 +2797,9 @@ async function handleApiRequest(req, res, urlObj) {
     }
   }
 
-  // 5.2.4 POST /api/pilot-sqlite/ai-config
+  // 5.2.4 POST /api/pilot-sqlite/ai-config (PostgreSQL DB-MDC ONLY)
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/ai-config' || pathname === '/api/pilot-postgres/ai-config')) {
+    if (!requirePostgres(res)) return;
     try {
       const body = await readJsonBody(req);
       const apiKey = (body.apiKey || '').trim().replace(/^["']|["']$/g, '');
@@ -3186,55 +2808,20 @@ async function handleApiRequest(req, res, urlObj) {
       const generatorPrompt = (body.generatorPrompt || '').trim();
       const now = new Date().toISOString();
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO pilot_ai_config (id, api_key, model, system_prompt, generator_prompt, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6)
-          ON CONFLICT (id) DO UPDATE SET
-            api_key = EXCLUDED.api_key,
-            model = EXCLUDED.model,
-            system_prompt = EXCLUDED.system_prompt,
-            generator_prompt = EXCLUDED.generator_prompt,
-            updated_at = EXCLUDED.updated_at
-        `, ['default', apiKey, model, systemPrompt, generatorPrompt, now]);
-
-        try {
-          fs.writeFileSync(aiConfigFile, JSON.stringify({
-            apiKey, model, systemPrompt, generatorPrompt, updatedAt: now
-          }, null, 2), 'utf8');
-        } catch (err) {
-          console.warn('Failed writing ai_config.json:', err);
-        }
-
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({
-          ok: true,
-          message: 'บันทึกการตั้งค่า AI ลง PostgreSQL (DB-MDC) เรียบร้อยแล้ว (ทุกเครื่องเชื่อมต่อได้ทันที)',
-          isConfigured: Boolean(apiKey),
-          apiKey,
-          model,
-          systemPrompt,
-          generatorPrompt,
-          updatedAt: now,
-          dbType: 'postgres',
-          dbName: 'DB-MDC'
-        }));
-        return;
-      }
-
-      db.prepare(`
-        INSERT OR REPLACE INTO pilot_ai_config (id, api_key, model, system_prompt, generator_prompt, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run('default', apiKey, model, systemPrompt, generatorPrompt, now);
+      await pgMdcPool.query(`
+        INSERT INTO pilot_ai_config (id, api_key, model, system_prompt, generator_prompt, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (id) DO UPDATE SET
+          api_key = EXCLUDED.api_key,
+          model = EXCLUDED.model,
+          system_prompt = EXCLUDED.system_prompt,
+          generator_prompt = EXCLUDED.generator_prompt,
+          updated_at = EXCLUDED.updated_at
+      `, ['default', apiKey, model, systemPrompt, generatorPrompt, now]);
 
       try {
         fs.writeFileSync(aiConfigFile, JSON.stringify({
-          apiKey,
-          model,
-          systemPrompt,
-          generatorPrompt,
-          updatedAt: now
+          apiKey, model, systemPrompt, generatorPrompt, updatedAt: now
         }, null, 2), 'utf8');
       } catch (err) {
         console.warn('Failed writing ai_config.json:', err);
@@ -3244,13 +2831,15 @@ async function handleApiRequest(req, res, urlObj) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({
         ok: true,
-        message: 'บันทึกการตั้งค่า AI ลง SQLite และ Server File เรียบร้อยแล้ว (ทุกเครื่องเชื่อมต่อได้ทันที)',
+        message: 'บันทึกการตั้งค่า AI ลง PostgreSQL (DB-MDC) เรียบร้อยแล้ว (ทุกเครื่องเชื่อมต่อได้ทันที)',
         isConfigured: Boolean(apiKey),
         apiKey,
         model,
         systemPrompt,
         generatorPrompt,
-        updatedAt: now
+        updatedAt: now,
+        dbType: 'postgres',
+        dbName: 'DB-MDC'
       }));
       return;
     } catch (err) {
@@ -3864,57 +3453,35 @@ async function handleApiRequest(req, res, urlObj) {
   }
 
   // --------------------------------------------------------------------------
-  // CENTRAL DATASET POOL, API SCHEDULER & SYNERGY REGISTRY ENDPOINTS
+  // CENTRAL DATASET POOL, API SCHEDULER & SYNERGY REGISTRY ENDPOINTS (POSTGRESQL DB-MDC ONLY)
   // --------------------------------------------------------------------------
 
   // 8. GET /api/pilot-sqlite/central-datasets
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/central-datasets' || pathname === '/api/pilot-postgres/central-datasets')) {
+    if (!requirePostgres(res)) return;
     try {
-      let rows = [];
-      if (pgMdcPool) {
-        const resDb = await pgMdcPool.query('SELECT * FROM central_dataset_pool ORDER BY updated_at DESC');
-        rows = resDb.rows.map(r => ({
-          id: r.id,
-          name: r.name,
-          category: r.category,
-          domainId: r.domain_id,
-          sourceType: r.source_type,
-          sourceAgency: r.source_agency,
-          sourceWebsite: r.source_website || '',
-          rowCount: r.row_count,
-          columnCount: r.column_count,
-          columns: r.columns_json ? JSON.parse(r.columns_json) : [],
-          rawDataSnippet: r.raw_data_json ? JSON.parse(r.raw_data_json).slice(0, 100) : [],
-          cleansedDataSnippet: r.cleansed_data_json ? JSON.parse(r.cleansed_data_json).slice(0, 100) : [],
-          isCleansed: Boolean(r.is_cleansed),
-          isReadyForSynergy: Boolean(r.is_ready_for_synergy),
-          createdAt: r.created_at,
-          updatedAt: r.updated_at
-        }));
-      } else {
-        const dbRows = db.prepare('SELECT * FROM central_dataset_pool ORDER BY updated_at DESC').all();
-        rows = dbRows.map(r => ({
-          id: r.id,
-          name: r.name,
-          category: r.category,
-          domainId: r.domain_id,
-          sourceType: r.source_type,
-          sourceAgency: r.source_agency,
-          sourceWebsite: r.source_website || '',
-          rowCount: r.row_count,
-          columnCount: r.column_count,
-          columns: r.columns_json ? JSON.parse(r.columns_json) : [],
-          rawDataSnippet: r.raw_data_json ? JSON.parse(r.raw_data_json).slice(0, 100) : [],
-          cleansedDataSnippet: r.cleansed_data_json ? JSON.parse(r.cleansed_data_json).slice(0, 100) : [],
-          isCleansed: Boolean(r.is_cleansed),
-          isReadyForSynergy: Boolean(r.is_ready_for_synergy),
-          createdAt: r.created_at,
-          updatedAt: r.updated_at
-        }));
-      }
+      const resDb = await pgMdcPool.query('SELECT * FROM central_dataset_pool ORDER BY updated_at DESC');
+      const rows = resDb.rows.map(r => ({
+        id: r.id,
+        name: r.name,
+        category: r.category,
+        domainId: r.domain_id,
+        sourceType: r.source_type,
+        sourceAgency: r.source_agency,
+        sourceWebsite: r.source_website || '',
+        rowCount: r.row_count,
+        columnCount: r.column_count,
+        columns: r.columns_json ? JSON.parse(r.columns_json) : [],
+        rawDataSnippet: r.raw_data_json ? JSON.parse(r.raw_data_json).slice(0, 100) : [],
+        cleansedDataSnippet: r.cleansed_data_json ? JSON.parse(r.cleansed_data_json).slice(0, 100) : [],
+        isCleansed: Boolean(r.is_cleansed),
+        isReadyForSynergy: Boolean(r.is_ready_for_synergy),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, datasets: rows }));
+      res.end(JSON.stringify({ ok: true, datasets: rows, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3925,6 +3492,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 9. POST /api/pilot-sqlite/central-datasets
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/central-datasets' || pathname === '/api/pilot-postgres/central-datasets')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const now = new Date().toISOString();
@@ -3943,38 +3511,30 @@ async function handleApiRequest(req, res, urlObj) {
       const isCleansed = b.isCleansed ? 1 : 0;
       const isReadyForSynergy = b.isReadyForSynergy ? 1 : 0;
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO central_dataset_pool 
-          (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-          ON CONFLICT (id) DO UPDATE SET
-            name = EXCLUDED.name,
-            category = EXCLUDED.category,
-            domain_id = EXCLUDED.domain_id,
-            source_type = EXCLUDED.source_type,
-            source_agency = EXCLUDED.source_agency,
-            source_website = EXCLUDED.source_website,
-            row_count = EXCLUDED.row_count,
-            column_count = EXCLUDED.column_count,
-            columns_json = EXCLUDED.columns_json,
-            raw_data_json = EXCLUDED.raw_data_json,
-            cleansed_data_json = EXCLUDED.cleansed_data_json,
-            is_cleansed = EXCLUDED.is_cleansed,
-            is_ready_for_synergy = EXCLUDED.is_ready_for_synergy,
-            updated_at = EXCLUDED.updated_at
-        `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, isCleansed, isReadyForSynergy, now, now]);
-      } else {
-        db.prepare(`
-          INSERT OR REPLACE INTO central_dataset_pool 
-          (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
-        `).run(id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, isCleansed, isReadyForSynergy, id, now, now);
-      }
+      await pgMdcPool.query(`
+        INSERT INTO central_dataset_pool 
+        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          category = EXCLUDED.category,
+          domain_id = EXCLUDED.domain_id,
+          source_type = EXCLUDED.source_type,
+          source_agency = EXCLUDED.source_agency,
+          source_website = EXCLUDED.source_website,
+          row_count = EXCLUDED.row_count,
+          column_count = EXCLUDED.column_count,
+          columns_json = EXCLUDED.columns_json,
+          raw_data_json = EXCLUDED.raw_data_json,
+          cleansed_data_json = EXCLUDED.cleansed_data_json,
+          is_cleansed = EXCLUDED.is_cleansed,
+          is_ready_for_synergy = EXCLUDED.is_ready_for_synergy,
+          updated_at = EXCLUDED.updated_at
+      `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, isCleansed, isReadyForSynergy, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'บันทึกข้อมูลเข้าคลังข้อมูลกลางเรียบร้อยแล้ว' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกข้อมูลเข้าคลังข้อมูลกลาง (PostgreSQL DB-MDC) เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3985,18 +3545,15 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 10. DELETE /api/pilot-sqlite/central-datasets
   if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/central-datasets' || pathname === '/api/pilot-postgres/central-datasets')) {
+    if (!requirePostgres(res)) return;
     try {
       const id = urlObj.searchParams.get('id');
       if (id) {
-        if (pgMdcPool) {
-          await pgMdcPool.query('DELETE FROM central_dataset_pool WHERE id = $1', [id]);
-        } else {
-          db.prepare('DELETE FROM central_dataset_pool WHERE id = ?').run(id);
-        }
+        await pgMdcPool.query('DELETE FROM central_dataset_pool WHERE id = $1', [id]);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'ลบชุดข้อมูลออกจากคลังกลางแล้ว' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบชุดข้อมูลออกจากคลังกลางแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4007,6 +3564,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 11. GET /api/pilot-sqlite/api-schedules
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/api-schedules' || pathname === '/api/pilot-postgres/api-schedules')) {
+    if (!requirePostgres(res)) return;
     try {
       const mapSchedRow = (r) => ({
         id: r.id,
@@ -4036,17 +3594,11 @@ async function handleApiRequest(req, res, urlObj) {
         updatedAt: r.updated_at
       });
 
-      let rows = [];
-      if (pgMdcPool) {
-        const resDb = await pgMdcPool.query('SELECT * FROM api_sync_schedules ORDER BY created_at DESC');
-        rows = resDb.rows.map(mapSchedRow);
-      } else {
-        const dbRows = db.prepare('SELECT * FROM api_sync_schedules ORDER BY created_at DESC').all();
-        rows = dbRows.map(mapSchedRow);
-      }
+      const resDb = await pgMdcPool.query('SELECT * FROM api_sync_schedules ORDER BY created_at DESC');
+      const rows = resDb.rows.map(mapSchedRow);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, schedules: rows }));
+      res.end(JSON.stringify({ ok: true, schedules: rows, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4057,6 +3609,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 12. POST /api/pilot-sqlite/api-schedules
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/api-schedules' || pathname === '/api/pilot-postgres/api-schedules')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const now = new Date().toISOString();
@@ -4088,46 +3641,38 @@ async function handleApiRequest(req, res, urlObj) {
       const lastStatus = b.lastStatus || 'pending';
       const lastMessage = b.lastMessage || 'รอรอบการทำงาน';
 
-      // Create/update target PostgreSQL/SQLite table immediately if schemaFields are provided
+      // Create/update target PostgreSQL table immediately if schemaFields are provided
       if (schemaFields.length > 0) {
         await ensureDynamicTargetTable(targetTableName, schemaFields, sequenceKeyField);
       }
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO api_sync_schedules 
-          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
-          ON CONFLICT (id) DO UPDATE SET
-            dataset_name = EXCLUDED.dataset_name,
-            endpoint_url = EXCLUDED.endpoint_url,
-            http_method = EXCLUDED.http_method,
-            headers_json = EXCLUDED.headers_json,
-            schedule_type = EXCLUDED.schedule_type,
-            schedule_time = EXCLUDED.schedule_time,
-            schedule_days_json = EXCLUDED.schedule_days_json,
-            custom_dates_json = EXCLUDED.custom_dates_json,
-            target_table_name = EXCLUDED.target_table_name,
-            schema_fields_json = EXCLUDED.schema_fields_json,
-            sync_mode = EXCLUDED.sync_mode,
-            sequence_key_field = EXCLUDED.sequence_key_field,
-            sql_query_template = EXCLUDED.sql_query_template,
-            source_table_name = EXCLUDED.source_table_name,
-            sql_delivery_mode = EXCLUDED.sql_delivery_mode,
-            is_active = EXCLUDED.is_active,
-            updated_at = EXCLUDED.updated_at
-        `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
-      } else {
-        db.prepare(`
-          INSERT OR REPLACE INTO api_sync_schedules 
-          (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT last_cursor_value FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, COALESCE((SELECT total_synced_rows FROM api_sync_schedules WHERE id = ?), ?), ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
-        `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, id, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, id, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
-      }
+      await pgMdcPool.query(`
+        INSERT INTO api_sync_schedules 
+        (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+        ON CONFLICT (id) DO UPDATE SET
+          dataset_name = EXCLUDED.dataset_name,
+          endpoint_url = EXCLUDED.endpoint_url,
+          http_method = EXCLUDED.http_method,
+          headers_json = EXCLUDED.headers_json,
+          schedule_type = EXCLUDED.schedule_type,
+          schedule_time = EXCLUDED.schedule_time,
+          schedule_days_json = EXCLUDED.schedule_days_json,
+          custom_dates_json = EXCLUDED.custom_dates_json,
+          target_table_name = EXCLUDED.target_table_name,
+          schema_fields_json = EXCLUDED.schema_fields_json,
+          sync_mode = EXCLUDED.sync_mode,
+          sequence_key_field = EXCLUDED.sequence_key_field,
+          sql_query_template = EXCLUDED.sql_query_template,
+          source_table_name = EXCLUDED.source_table_name,
+          sql_delivery_mode = EXCLUDED.sql_delivery_mode,
+          is_active = EXCLUDED.is_active,
+          updated_at = EXCLUDED.updated_at
+      `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, targetTableName, message: 'บันทึกการตั้งค่ารอบเวลา API และสร้างตาราง PostgreSQL สำเร็จ' }));
+      res.end(JSON.stringify({ ok: true, id, targetTableName, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกการตั้งค่ารอบเวลา API และสร้างตาราง PostgreSQL สำเร็จ' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4207,6 +3752,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 12c. POST /api/pilot-sqlite/api-schedules/reset-cursor
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/api-schedules/reset-cursor' || pathname === '/api/pilot-postgres/api-schedules/reset-cursor')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const scheduleId = b.scheduleId || b.id;
@@ -4217,19 +3763,13 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
       const now = new Date().toISOString();
-      if (pgMdcPool) {
-        await pgMdcPool.query(
-          `UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = $1 WHERE id = $2`,
-          [now, scheduleId]
-        );
-      } else {
-        db.prepare(
-          `UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = ? WHERE id = ?`
-        ).run(now, scheduleId);
-      }
+      await pgMdcPool.query(
+        `UPDATE api_sync_schedules SET last_cursor_value = '', last_message = 'รีเซ็ต Cursor แล้ว (พร้อมดึงตั้งแต่ต้น)', updated_at = $1 WHERE id = $2`,
+        [now, scheduleId]
+      );
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id: scheduleId, message: 'รีเซ็ตค่า Last Key / Cursor เรียบร้อยแล้ว' }));
+      res.end(JSON.stringify({ ok: true, id: scheduleId, dbType: 'postgres', dbName: 'DB-MDC', message: 'รีเซ็ตค่า Last Key / Cursor เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4240,6 +3780,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 12d. GET /api/pilot-sqlite/api-table-preview?table=api_...
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/api-table-preview' || pathname === '/api/pilot-postgres/api-table-preview')) {
+    if (!requirePostgres(res)) return;
     try {
       const rawTable = urlObj.searchParams.get('table') || '';
       if (!/^api_[a-z0-9_]+$/.test(rawTable)) {
@@ -4249,42 +3790,23 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      let rows = [];
-      let totalRows = 0;
-      let columns = [];
-      const engine = pgMdcPool ? 'PostgreSQL 16 (DB-MDC)' : 'SQLite (Local Fallback)';
-
-      if (pgMdcPool) {
-        const existsRes = await pgMdcPool.query(`SELECT to_regclass($1) AS reg`, [`public."${rawTable}"`]);
-        if (!existsRes.rows[0]?.reg) {
-          res.statusCode = 200;
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
-          return;
-        }
-        const colRes = await pgMdcPool.query(
-          `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
-          [rawTable]
-        );
-        columns = colRes.rows.map((c) => ({ name: c.column_name, type: c.data_type.toUpperCase() }));
-        const cntRes = await pgMdcPool.query(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`);
-        totalRows = Number(cntRes.rows[0]?.cnt || 0);
-        const dataRes = await pgMdcPool.query(`SELECT * FROM "${rawTable}" ORDER BY "_synced_at" DESC LIMIT 200`);
-        rows = dataRes.rows;
-      } else {
-        const existsRow = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`).get(rawTable);
-        if (!existsRow) {
-          res.statusCode = 200;
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
-          return;
-        }
-        const pragmaCols = db.prepare(`PRAGMA table_info("${rawTable}")`).all();
-        columns = pragmaCols.map((c) => ({ name: c.name, type: c.type || 'TEXT' }));
-        const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`).get();
-        totalRows = Number(cntRow?.cnt || 0);
-        rows = db.prepare(`SELECT * FROM "${rawTable}" ORDER BY rowid DESC LIMIT 200`).all();
+      const engine = 'PostgreSQL 16 (DB-MDC)';
+      const existsRes = await pgMdcPool.query(`SELECT to_regclass($1) AS reg`, [`public."${rawTable}"`]);
+      if (!existsRes.rows[0]?.reg) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: true, tableName: rawTable, engine, columns: [], rows: [], totalRows: 0, note: 'ยังไม่มีข้อมูลในตาราง (รอรอบ Sync แรก)' }));
+        return;
       }
+      const colRes = await pgMdcPool.query(
+        `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
+        [rawTable]
+      );
+      const columns = colRes.rows.map((c) => ({ name: c.column_name, type: c.data_type.toUpperCase() }));
+      const cntRes = await pgMdcPool.query(`SELECT COUNT(*) AS cnt FROM "${rawTable}"`);
+      const totalRows = Number(cntRes.rows[0]?.cnt || 0);
+      const dataRes = await pgMdcPool.query(`SELECT * FROM "${rawTable}" ORDER BY "_synced_at" DESC LIMIT 200`);
+      const rows = dataRes.rows;
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4299,18 +3821,15 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 13. DELETE /api/pilot-sqlite/api-schedules
   if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/api-schedules' || pathname === '/api/pilot-postgres/api-schedules')) {
+    if (!requirePostgres(res)) return;
     try {
       const id = urlObj.searchParams.get('id');
       if (id) {
-        if (pgMdcPool) {
-          await pgMdcPool.query('DELETE FROM api_sync_schedules WHERE id = $1', [id]);
-        } else {
-          db.prepare('DELETE FROM api_sync_schedules WHERE id = ?').run(id);
-        }
+        await pgMdcPool.query('DELETE FROM api_sync_schedules WHERE id = $1', [id]);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'ลบรอบเวลา API เรียบร้อยแล้ว' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบรอบเวลา API เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4321,6 +3840,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 14. POST /api/pilot-sqlite/api-schedules/trigger-sync (Immediate Sync Now)
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/api-schedules/trigger-sync' || pathname === '/api/pilot-postgres/api-schedules/trigger-sync')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const scheduleId = b.scheduleId || b.id || urlObj.searchParams.get('id');
@@ -4331,14 +3851,7 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      // Fetch schedule row
-      let sched;
-      if (pgMdcPool) {
-        sched = (await pgMdcPool.query('SELECT * FROM api_sync_schedules WHERE id = $1', [scheduleId])).rows[0];
-      } else {
-        sched = db.prepare('SELECT * FROM api_sync_schedules WHERE id = ?').get(scheduleId);
-      }
-
+      const sched = (await pgMdcPool.query('SELECT * FROM api_sync_schedules WHERE id = $1', [scheduleId])).rows[0];
       if (!sched) {
         res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4346,12 +3859,11 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      // Execute Sync
       const syncResult = await executeApiSyncJob(sched);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, syncResult }));
+      res.end(JSON.stringify({ ok: true, syncResult, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4362,22 +3874,12 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 15. GET /api/pilot-sqlite/transformation-logs
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/transformation-logs' || pathname === '/api/pilot-postgres/transformation-logs')) {
+    if (!requirePostgres(res)) return;
     try {
       const datasetId = urlObj.searchParams.get('datasetId');
-      let rows = [];
-      if (pgMdcPool) {
-        if (datasetId) {
-          rows = (await pgMdcPool.query('SELECT * FROM dataset_transformation_logs WHERE dataset_id = $1 ORDER BY timestamp DESC', [datasetId])).rows;
-        } else {
-          rows = (await pgMdcPool.query('SELECT * FROM dataset_transformation_logs ORDER BY timestamp DESC LIMIT 200')).rows;
-        }
-      } else {
-        if (datasetId) {
-          rows = db.prepare('SELECT * FROM dataset_transformation_logs WHERE dataset_id = ? ORDER BY timestamp DESC').all(datasetId);
-        } else {
-          rows = db.prepare('SELECT * FROM dataset_transformation_logs ORDER BY timestamp DESC LIMIT 200').all();
-        }
-      }
+      const rows = datasetId
+        ? (await pgMdcPool.query('SELECT * FROM dataset_transformation_logs WHERE dataset_id = $1 ORDER BY timestamp DESC', [datasetId])).rows
+        : (await pgMdcPool.query('SELECT * FROM dataset_transformation_logs ORDER BY timestamp DESC LIMIT 200')).rows;
 
       const formatted = rows.map(r => ({
         id: r.id,
@@ -4395,7 +3897,7 @@ async function handleApiRequest(req, res, urlObj) {
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, logs: formatted }));
+      res.end(JSON.stringify({ ok: true, logs: formatted, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4406,6 +3908,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 16. POST /api/pilot-sqlite/transformation-logs
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/transformation-logs' || pathname === '/api/pilot-postgres/transformation-logs')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const id = b.id || `log_${Date.now()}`;
@@ -4420,24 +3923,16 @@ async function handleApiRequest(req, res, urlObj) {
       const logSummaryJson = b.logSummary ? JSON.stringify(b.logSummary) : '[]';
       const status = b.status || 'completed';
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO dataset_transformation_logs 
-          (id, dataset_id, dataset_name, timestamp, triggered_by, province_normalization_count, year_alignment_info, sanitized_values_count, deduplicated_rows_count, log_summary_json, status)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          ON CONFLICT (id) DO NOTHING
-        `, [id, datasetId, datasetName, timestamp, triggeredBy, provinceNormCount, yearAlignInfo, sanitizedCount, dedupCount, logSummaryJson, status]);
-      } else {
-        db.prepare(`
-          INSERT OR REPLACE INTO dataset_transformation_logs 
-          (id, dataset_id, dataset_name, timestamp, triggered_by, province_normalization_count, year_alignment_info, sanitized_values_count, deduplicated_rows_count, log_summary_json, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, datasetId, datasetName, timestamp, triggeredBy, provinceNormCount, yearAlignInfo, sanitizedCount, dedupCount, logSummaryJson, status);
-      }
+      await pgMdcPool.query(`
+        INSERT INTO dataset_transformation_logs 
+        (id, dataset_id, dataset_name, timestamp, triggered_by, province_normalization_count, year_alignment_info, sanitized_values_count, deduplicated_rows_count, log_summary_json, status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (id) DO NOTHING
+      `, [id, datasetId, datasetName, timestamp, triggeredBy, provinceNormCount, yearAlignInfo, sanitizedCount, dedupCount, logSummaryJson, status]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'บันทึก Transformation Log เรียบร้อย' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึก Transformation Log เรียบร้อย' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4448,17 +3943,15 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 17. GET & POST /api/pilot-sqlite/notification-settings
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/notification-settings' || pathname === '/api/pilot-postgres/notification-settings')) {
+    if (!requirePostgres(res)) return;
     try {
-      let row;
-      if (pgMdcPool) {
-        row = (await pgMdcPool.query("SELECT * FROM admin_notification_settings WHERE id = 'default'")).rows[0];
-      } else {
-        row = db.prepare("SELECT * FROM admin_notification_settings WHERE id = 'default'").get();
-      }
+      const row = (await pgMdcPool.query("SELECT * FROM admin_notification_settings WHERE id = 'default'")).rows[0];
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({
         ok: true,
+        dbType: 'postgres',
+        dbName: 'DB-MDC',
         settings: {
           lineNotifyToken: row?.line_notify_token || '',
           emailRecipients: row?.email_recipients || '',
@@ -4475,6 +3968,7 @@ async function handleApiRequest(req, res, urlObj) {
   }
 
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/notification-settings' || pathname === '/api/pilot-postgres/notification-settings')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const now = new Date().toISOString();
@@ -4483,27 +3977,20 @@ async function handleApiRequest(req, res, urlObj) {
       const notifySuccess = b.notifyOnApiSuccess !== undefined ? (b.notifyOnApiSuccess ? 1 : 0) : 1;
       const notifyError = b.notifyOnApiError !== undefined ? (b.notifyOnApiError ? 1 : 0) : 1;
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO admin_notification_settings (id, line_notify_token, email_recipients, notify_on_api_success, notify_on_api_error, updated_at)
-          VALUES ('default', $1, $2, $3, $4, $5)
-          ON CONFLICT (id) DO UPDATE SET
-            line_notify_token = EXCLUDED.line_notify_token,
-            email_recipients = EXCLUDED.email_recipients,
-            notify_on_api_success = EXCLUDED.notify_on_api_success,
-            notify_on_api_error = EXCLUDED.notify_on_api_error,
-            updated_at = EXCLUDED.updated_at
-        `, [lineToken, emailRecipients, notifySuccess, notifyError, now]);
-      } else {
-        db.prepare(`
-          INSERT OR REPLACE INTO admin_notification_settings (id, line_notify_token, email_recipients, notify_on_api_success, notify_on_api_error, updated_at)
-          VALUES ('default', ?, ?, ?, ?, ?)
-        `).run(lineToken, emailRecipients, notifySuccess, notifyError, now);
-      }
+      await pgMdcPool.query(`
+        INSERT INTO admin_notification_settings (id, line_notify_token, email_recipients, notify_on_api_success, notify_on_api_error, updated_at)
+        VALUES ('default', $1, $2, $3, $4, $5)
+        ON CONFLICT (id) DO UPDATE SET
+          line_notify_token = EXCLUDED.line_notify_token,
+          email_recipients = EXCLUDED.email_recipients,
+          notify_on_api_success = EXCLUDED.notify_on_api_success,
+          notify_on_api_error = EXCLUDED.notify_on_api_error,
+          updated_at = EXCLUDED.updated_at
+      `, [lineToken, emailRecipients, notifySuccess, notifyError, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, message: 'บันทึกการตั้งค่าแจ้งเตือนสำเร็จ' }));
+      res.end(JSON.stringify({ ok: true, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกการตั้งค่าแจ้งเตือนสำเร็จ' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4514,6 +4001,7 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 18. POST /api/pilot-sqlite/send-alert
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/send-alert' || pathname === '/api/pilot-postgres/send-alert')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const subject = b.subject || '🔔 แจ้งเตือนระบบ MDC Dataset';
@@ -4532,13 +4020,9 @@ async function handleApiRequest(req, res, urlObj) {
 
   // 19. GET & POST & DELETE /api/pilot-sqlite/synergy-initiatives
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/synergy-initiatives' || pathname === '/api/pilot-postgres/synergy-initiatives')) {
+    if (!requirePostgres(res)) return;
     try {
-      let rows = [];
-      if (pgMdcPool) {
-        rows = (await pgMdcPool.query('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC')).rows;
-      } else {
-        rows = db.prepare('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC').all();
-      }
+      const rows = (await pgMdcPool.query('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC')).rows;
       const formatted = rows.map(r => ({
         id: r.id,
         domainId: r.domain_id,
@@ -4554,7 +4038,7 @@ async function handleApiRequest(req, res, urlObj) {
       }));
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, initiatives: formatted }));
+      res.end(JSON.stringify({ ok: true, initiatives: formatted, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4564,6 +4048,7 @@ async function handleApiRequest(req, res, urlObj) {
   }
 
   if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/synergy-initiatives' || pathname === '/api/pilot-postgres/synergy-initiatives')) {
+    if (!requirePostgres(res)) return;
     try {
       const b = await readJsonBody(req);
       const now = new Date().toISOString();
@@ -4577,31 +4062,23 @@ async function handleApiRequest(req, res, urlObj) {
       const compatJson = b.compatibilityDimensions ? JSON.stringify(b.compatibilityDimensions) : null;
       const isPublished = b.isPublishedToMain ? 1 : 0;
 
-      if (pgMdcPool) {
-        await pgMdcPool.query(`
-          INSERT INTO synergy_initiatives_registry 
-          (id, domain_id, dimension_id, title, internal_table_id, external_table_id, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          ON CONFLICT (id) DO UPDATE SET
-            title = EXCLUDED.title,
-            internal_table_id = EXCLUDED.internal_table_id,
-            external_table_id = EXCLUDED.external_table_id,
-            compatibility_score = EXCLUDED.compatibility_score,
-            compatibility_dimensions_json = EXCLUDED.compatibility_dimensions_json,
-            is_published_to_main = EXCLUDED.is_published_to_main,
-            updated_at = EXCLUDED.updated_at
-        `, [id, domainId, dimensionId, title, internalTableId, externalTableId, score, compatJson, isPublished, now, now]);
-      } else {
-        db.prepare(`
-          INSERT OR REPLACE INTO synergy_initiatives_registry 
-          (id, domain_id, dimension_id, title, internal_table_id, external_table_id, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, domainId, dimensionId, title, internalTableId, externalTableId, score, compatJson, isPublished, now, now);
-      }
+      await pgMdcPool.query(`
+        INSERT INTO synergy_initiatives_registry 
+        (id, domain_id, dimension_id, title, internal_table_id, external_table_id, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          internal_table_id = EXCLUDED.internal_table_id,
+          external_table_id = EXCLUDED.external_table_id,
+          compatibility_score = EXCLUDED.compatibility_score,
+          compatibility_dimensions_json = EXCLUDED.compatibility_dimensions_json,
+          is_published_to_main = EXCLUDED.is_published_to_main,
+          updated_at = EXCLUDED.updated_at
+      `, [id, domainId, dimensionId, title, internalTableId, externalTableId, score, compatJson, isPublished, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'บันทึก Synergy Initiative สำเร็จ' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึก Synergy Initiative สำเร็จ' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4611,18 +4088,137 @@ async function handleApiRequest(req, res, urlObj) {
   }
 
   if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/synergy-initiatives' || pathname === '/api/pilot-postgres/synergy-initiatives')) {
+    if (!requirePostgres(res)) return;
     try {
       const id = urlObj.searchParams.get('id');
       if (id) {
-        if (pgMdcPool) {
-          await pgMdcPool.query('DELETE FROM synergy_initiatives_registry WHERE id = $1', [id]);
-        } else {
-          db.prepare('DELETE FROM synergy_initiatives_registry WHERE id = ?').run(id);
-        }
+        await pgMdcPool.query('DELETE FROM synergy_initiatives_registry WHERE id = $1', [id]);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, id, message: 'ลบ Synergy Initiative สำเร็จ' }));
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Synergy Initiative สำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 20. GET & POST & DELETE /api/pilot-sqlite/mdc-topics (Custom MDC Core Topics stored strictly in PostgreSQL DB-MDC)
+  const SYSTEM_MDC_TOPIC_IDS = new Set(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers']);
+
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/mdc-topics' || pathname === '/api/pilot-postgres/mdc-topics')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const rows = (await pgMdcPool.query('SELECT * FROM mdc_core_topics ORDER BY order_index ASC, created_at ASC')).rows;
+      const topics = rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        description: r.description || '',
+        iconName: r.icon_name || 'FolderKanban',
+        color: r.color || '#0284c7',
+        orderIndex: Number(r.order_index ?? 100),
+        isSystem: Boolean(r.is_system) || SYSTEM_MDC_TOPIC_IDS.has(r.id),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, topics, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/mdc-topics' || pathname === '/api/pilot-postgres/mdc-topics')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const title = String(b.title || b.domainTitle || '').trim();
+      if (!title) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'กรุณาระบุชื่อหัวข้อข้อมูลศูนย์คุณธรรม' }));
+        return;
+      }
+      const rawId = String(b.id || b.domainId || '').trim();
+      const id = rawId
+        ? rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+        : `mdc_topic_${Date.now()}`;
+      if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถแก้ไขหรือทับหัวข้อหลักของระบบได้' }));
+        return;
+      }
+      const description = String(b.description || '').trim();
+      const iconName = String(b.iconName || b.icon_name || 'FolderKanban').trim().slice(0, 40);
+      const color = /^#[0-9a-fA-F]{3,8}$/.test(String(b.color || '').trim()) ? String(b.color).trim() : '#0284c7';
+      const orderIndex = Number.isFinite(Number(b.orderIndex ?? b.order_index)) ? Number(b.orderIndex ?? b.order_index) : 100;
+      const now = new Date().toISOString();
+
+      await pgMdcPool.query(`
+        INSERT INTO mdc_core_topics (id, title, description, icon_name, color, order_index, is_system, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          description = EXCLUDED.description,
+          icon_name = EXCLUDED.icon_name,
+          color = EXCLUDED.color,
+          order_index = EXCLUDED.order_index,
+          updated_at = EXCLUDED.updated_at
+      `, [id, title, description, iconName, color, orderIndex, now, now]);
+
+      const topic = {
+        id,
+        title,
+        description,
+        iconName,
+        color,
+        orderIndex,
+        isSystem: false,
+        createdAt: now,
+        updatedAt: now
+      };
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, topic, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/mdc-topics' || pathname === '/api/pilot-postgres/mdc-topics')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const id = String(urlObj.searchParams.get('id') || '').trim();
+      const deleteDatasets = urlObj.searchParams.get('deleteDatasets') === '1' || urlObj.searchParams.get('deleteDatasets') === 'true';
+      if (!id) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing topic id' }));
+        return;
+      }
+      if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถลบ 4 หัวข้อหลักของศูนย์คุณธรรมได้' }));
+        return;
+      }
+      await pgMdcPool.query('DELETE FROM mdc_core_topics WHERE id = $1', [id]);
+      if (deleteDatasets) {
+        await pgMdcPool.query("DELETE FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = $1", [id]);
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, deleteDatasets, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4647,7 +4243,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         status: 'healthy',
         timestamp: new Date().toISOString(),
-        sqlite: 'connected',
+        sqlite: 'pms-only',
         postgres: pgMdcStatus,
         database: 'DB-MDC'
       }));

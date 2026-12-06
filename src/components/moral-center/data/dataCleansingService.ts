@@ -382,7 +382,7 @@ export function runFourStepCleansingPipeline(
 
 export async function fetchCentralDatasetsFromApi(): Promise<any[]> {
   try {
-    const res = await fetch('/api/pilot-sqlite/central-datasets');
+    const res = await fetch('/api/pilot-sqlite/central-datasets', { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return data.datasets || [];
@@ -630,5 +630,111 @@ export async function deleteSynergyInitiativeFromApi(id: string): Promise<boolea
     return res.ok;
   } catch (err) {
     return false;
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Custom MDC Core Topics REST API (PostgreSQL DB-MDC + SQLite + Local Fallback)
+// ----------------------------------------------------------------------------
+
+export interface MdcCoreTopicRecord {
+  id: string;
+  title: string;
+  description: string;
+  iconName: string;
+  color: string;
+  orderIndex?: number;
+  isSystem?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+const LOCAL_MDC_TOPICS_FALLBACK_KEY = 'mdc_custom_core_topics_v1';
+
+function loadLocalFallbackTopics(): MdcCoreTopicRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_MDC_TOPICS_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalFallbackTopics(topics: MdcCoreTopicRecord[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_MDC_TOPICS_FALLBACK_KEY, JSON.stringify(topics));
+  } catch {}
+}
+
+export async function fetchMdcCoreTopicsFromApi(): Promise<MdcCoreTopicRecord[]> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/mdc-topics', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      const topics: MdcCoreTopicRecord[] = Array.isArray(data.topics) ? data.topics : [];
+      saveLocalFallbackTopics(topics);
+      return topics;
+    }
+  } catch (err) {
+    console.warn('fetchMdcCoreTopicsFromApi fallback:', err);
+  }
+  return loadLocalFallbackTopics();
+}
+
+export async function saveMdcCoreTopicToApi(
+  topic: Partial<MdcCoreTopicRecord> & { title: string }
+): Promise<{ ok: boolean; topic?: MdcCoreTopicRecord; error?: string }> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/mdc-topics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(topic)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      const saved: MdcCoreTopicRecord = data.topic || {
+        id: data.id || topic.id || `mdc_topic_${Date.now()}`,
+        title: topic.title.trim(),
+        description: topic.description || '',
+        iconName: topic.iconName || 'FolderKanban',
+        color: topic.color || '#0284c7',
+        orderIndex: topic.orderIndex ?? 100,
+        isSystem: false
+      };
+      const local = loadLocalFallbackTopics().filter((t) => t.id !== saved.id);
+      saveLocalFallbackTopics([...local, saved]);
+      return { ok: true, topic: saved };
+    }
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    console.warn('saveMdcCoreTopicToApi fallback:', err);
+    return { ok: false, error: err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้' };
+  }
+}
+
+export async function deleteMdcCoreTopicFromApi(
+  id: string,
+  deleteDatasets: boolean = false
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/pilot-sqlite/mdc-topics?id=${encodeURIComponent(id)}&deleteDatasets=${deleteDatasets ? '1' : '0'}`,
+      { method: 'DELETE', cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      const local = loadLocalFallbackTopics().filter((t) => t.id !== id);
+      saveLocalFallbackTopics(local);
+      return { ok: true };
+    }
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    console.warn('deleteMdcCoreTopicFromApi fallback:', err);
+    return { ok: false, error: err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้' };
   }
 }

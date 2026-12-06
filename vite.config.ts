@@ -344,6 +344,18 @@ function createPilotSqlitePlugin(): Plugin {
       notify_on_api_error INTEGER DEFAULT 1,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS mdc_core_topics (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      icon_name TEXT DEFAULT 'FolderKanban',
+      color TEXT DEFAULT '#0284c7',
+      order_index INTEGER DEFAULT 100,
+      is_system INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   try {
@@ -2643,6 +2655,118 @@ function createPilotSqlitePlugin(): Plugin {
             return;
           }
 
+          // 15. GET & POST & DELETE /api/pilot-sqlite/mdc-topics (Custom MDC Core Topics)
+          const SYSTEM_MDC_TOPIC_IDS = new Set(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers']);
+
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/mdc-topics') {
+            try {
+              const rows = db.prepare('SELECT * FROM mdc_core_topics ORDER BY order_index ASC, created_at ASC').all() as any[];
+              const topics = rows.map((r) => ({
+                id: r.id,
+                title: r.title,
+                description: r.description || '',
+                iconName: r.icon_name || 'FolderKanban',
+                color: r.color || '#0284c7',
+                orderIndex: Number(r.order_index ?? 100),
+                isSystem: Boolean(r.is_system) || SYSTEM_MDC_TOPIC_IDS.has(r.id),
+                createdAt: r.created_at,
+                updatedAt: r.updated_at
+              }));
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, topics }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/mdc-topics') {
+            try {
+              const b = await readJsonBody(req);
+              const title = String(b.title || b.domainTitle || '').trim();
+              if (!title) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'กรุณาระบุชื่อหัวข้อข้อมูลศูนย์คุณธรรม' }));
+                return;
+              }
+              const rawId = String(b.id || b.domainId || '').trim();
+              const id = rawId
+                ? rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+                : `mdc_topic_${Date.now()}`;
+              if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
+                res.statusCode = 403;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถแก้ไขหรือทับหัวข้อหลักของระบบได้' }));
+                return;
+              }
+              const description = String(b.description || '').trim();
+              const iconName = String(b.iconName || b.icon_name || 'FolderKanban').trim().slice(0, 40);
+              const color = /^#[0-9a-fA-F]{3,8}$/.test(String(b.color || '').trim()) ? String(b.color).trim() : '#0284c7';
+              const orderIndex = Number.isFinite(Number(b.orderIndex ?? b.order_index)) ? Number(b.orderIndex ?? b.order_index) : 100;
+              const now = new Date().toISOString();
+
+              db.prepare(`
+                INSERT OR REPLACE INTO mdc_core_topics (id, title, description, icon_name, color, order_index, is_system, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, COALESCE((SELECT created_at FROM mdc_core_topics WHERE id = ?), ?), ?)
+              `).run(id, title, description, iconName, color, orderIndex, id, now, now);
+
+              const topic = {
+                id,
+                title,
+                description,
+                iconName,
+                color,
+                orderIndex,
+                isSystem: false,
+                createdAt: now,
+                updatedAt: now
+              };
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id, topic, message: 'บันทึกหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'DELETE' && pathname === '/api/pilot-sqlite/mdc-topics') {
+            try {
+              const id = String(urlObj.searchParams.get('id') || '').trim();
+              const deleteDatasets = urlObj.searchParams.get('deleteDatasets') === '1' || urlObj.searchParams.get('deleteDatasets') === 'true';
+              if (!id) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Missing topic id' }));
+                return;
+              }
+              if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
+                res.statusCode = 403;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถลบ 4 หัวข้อหลักของศูนย์คุณธรรมได้' }));
+                return;
+              }
+              db.prepare('DELETE FROM mdc_core_topics WHERE id = ?').run(id);
+              if (deleteDatasets) {
+                db.prepare("DELETE FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = ?").run(id);
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id, deleteDatasets, message: 'ลบหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
           res.statusCode = 404;
           res.end(JSON.stringify({ ok: false, error: 'Endpoint not found' }));
         } catch (err: any) {
@@ -2656,12 +2780,26 @@ function createPilotSqlitePlugin(): Plugin {
 }
 
 // https://vite.dev/config/
+// Set VITE_API_PROXY_TARGET (e.g. http://localhost:3000) to proxy all /api/* requests directly to server.mjs (PostgreSQL DB-MDC).
+// When unset, offline local dev falls back to the built-in dev middleware so `npm run dev` works without a local PostgreSQL instance.
+const apiProxyTarget = (process.env.VITE_API_PROXY_TARGET || '').trim();
+
 export default defineConfig({
-  plugins: [react(), createPilotSqlitePlugin()],
+  plugins: apiProxyTarget ? [react()] : [react(), createPilotSqlitePlugin()],
   server: {
     host: '0.0.0.0',
     port: 5173,
     strictPort: false,
+    ...(apiProxyTarget
+      ? {
+          proxy: {
+            '/api': {
+              target: apiProxyTarget,
+              changeOrigin: true
+            }
+          }
+        }
+      : {}),
     watch: {
       ignored: [
         '**/dist/**',

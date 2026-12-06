@@ -63,6 +63,7 @@ import {
   getHierarchicalDomainConfigs,
   onHierarchicalSynergyChange,
   resolveDatasetMeta,
+  syncDynamicCentralPoolDatasetsToRegistry,
   reSynergizeInitiative,
   removeTableFromInitiative,
   deleteSynergyInitiative,
@@ -109,7 +110,11 @@ import {
   fetchApiTargetTablePreviewFromApi,
   saveTransformationLogToApi,
   saveSynergyInitiativeToApi,
-  deleteSynergyInitiativeFromApi
+  deleteSynergyInitiativeFromApi,
+  fetchMdcCoreTopicsFromApi,
+  saveMdcCoreTopicToApi,
+  deleteMdcCoreTopicFromApi,
+  type MdcCoreTopicRecord
 } from '../data/dataCleansingService';
 import {
   runSixStepDataPrepPipeline,
@@ -118,6 +123,7 @@ import {
 } from '../data/sixStepDataPrepEngine';
 import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfterPanel';
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
+import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
 
@@ -346,7 +352,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     datasetName: string;
     sourceAgency: string;
     sourceWebsite: string;
-    targetDomain: DomainId;
+    targetDomain: string;
     cleanImmediately: boolean;
     apiKey: string;
   }>({
@@ -359,14 +365,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   });
   const [agencySelectMode, setAgencySelectMode] = useState<'existing' | 'new'>('existing');
 
+  // Custom MDC Core Topics (Stored in PostgreSQL DB-MDC via /api/pilot-*/mdc-topics)
+  const [customMdcTopics, setCustomMdcTopics] = useState<MdcCoreTopicRecord[]>([]);
+  const [isTopicEditorOpen, setIsTopicEditorOpen] = useState<boolean>(false);
+  const [editingMdcTopic, setEditingMdcTopic] = useState<MdcCoreTopicRecord | null>(null);
+  const [isSavingMdcTopic, setIsSavingMdcTopic] = useState<boolean>(false);
+  const [isInlineNewTopicOpenInDrawer, setIsInlineNewTopicOpenInDrawer] = useState<boolean>(false);
+  const [mdcDataStatusFilter, setMdcDataStatusFilter] = useState<'all' | 'ready' | 'raw'>('all');
+  const mdcDrawerTopRef = useRef<HTMLDivElement | null>(null);
+
   // Filter in Part 2 External Datasets: 'all' | 'ready' | 'raw'
   const [externalDataFilter, setExternalDataFilter] = useState<'all' | 'ready' | 'raw'>('all');
 
   // Top Section Selector for Repository: 'mdc_core' (Button 1: ข้อมูลของศูนย์คุณธรรม) | 'external' (Button 2: ข้อมูลภายนอก)
   const [poolViewSection, setPoolViewSection] = useState<'mdc_core' | 'external'>('mdc_core');
 
-  // Topic filter for MDC internal stories
-  const [mdcTopicFilter, setMdcTopicFilter] = useState<'all' | 'moral-index' | 'life-capital' | 'moral-credit' | 'moral-lecturers'>('all');
+  // Topic filter for MDC internal stories ('all' or any system/custom domainId)
+  const [mdcTopicFilter, setMdcTopicFilter] = useState<string>('all');
 
   // Domain filter for External datasets by 4 Synergy Menus ('all' | DomainId) + Agency/Table Search
   const [externalTopicFilter, setExternalTopicFilter] = useState<'all' | DomainId>('all');
@@ -429,18 +444,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return unsub;
   }, []);
 
-  // Load Database State (Central Pool & API Schedules)
+  // Load Database State (Central Pool, API Schedules & Custom MDC Core Topics)
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched] = await Promise.all([
+      const [ds, sched, mdcTopics] = await Promise.all([
         fetchCentralDatasetsFromApi(),
-        fetchApiSchedulesFromApi()
+        fetchApiSchedulesFromApi(),
+        fetchMdcCoreTopicsFromApi()
       ]);
+      syncDynamicCentralPoolDatasetsToRegistry(ds);
       setPoolDatasets(ds);
       setApiSchedules(sched);
+      setCustomMdcTopics(mdcTopics);
     } catch (e) {
-      console.warn('Failed loading pool data from SQLite:', e);
+      console.warn('Failed loading pool data from PostgreSQL/SQLite:', e);
     } finally {
       setIsLoadingPool(false);
     }
@@ -531,12 +549,138 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return firstId;
   }, [currentInitiative, currentDomain.domainId]);
 
-  // Available spatial tables for current domain
+  // Separate MDC Core imported datasets from External Agency datasets cleanly
+  const mdcCoreImportedDatasets = useMemo(
+    () => poolDatasets.filter((d) => d.category === 'mdc_core'),
+    [poolDatasets]
+  );
+  const externalPoolDatasets = useMemo(
+    () => poolDatasets.filter((d) => d.category !== 'mdc_core'),
+    [poolDatasets]
+  );
+
+  // Unified MDC Core Topics list: 4 System Topics + User-created Custom Topics from PostgreSQL DB-MDC
+  const allMdcTopics = useMemo(() => {
+    const systemTopics = MDC_CORE_DATASETS.map((d) => ({
+      ...d,
+      domainId: d.domainId as string,
+      isSystem: true
+    }));
+    const systemIdSet = new Set(systemTopics.map((t) => t.domainId));
+
+    const customList = customMdcTopics
+      .filter((t) => t && t.id && !systemIdSet.has(t.id))
+      .map((t) => ({
+        domainId: t.id,
+        domainTitle: t.title,
+        iconName: t.iconName || 'FolderKanban',
+        color: t.color || '#0891b2',
+        description:
+          t.description ||
+          `คลังชุดข้อมูลภายในศูนย์คุณธรรม หมวด "${t.title}" สำหรับเตรียมข้อมูล 6 ขั้นตอนและวิเคราะห์ Synergy`,
+        tables: [] as Array<{ id: string; name: string; rowCount: number; colCount: number; engine: string }>,
+        isSystem: false,
+        rawTopicRecord: t
+      }));
+
+    const knownIdSet = new Set([...systemIdSet, ...customList.map((t) => t.domainId)]);
+    const orphanTopics: typeof customList = [];
+    for (const ds of mdcCoreImportedDatasets) {
+      const did = String(ds.domainId || 'moral-index');
+      if (!knownIdSet.has(did)) {
+        knownIdSet.add(did);
+        orphanTopics.push({
+          domainId: did,
+          domainTitle: did,
+          iconName: 'Database',
+          color: '#0284c7',
+          description: `หัวข้อชุดข้อมูลภายในศูนย์คุณธรรม (${did})`,
+          tables: [],
+          isSystem: false,
+          rawTopicRecord: {
+            id: did,
+            title: did,
+            description: `หัวข้อชุดข้อมูลภายในศูนย์คุณธรรม (${did})`,
+            iconName: 'Database',
+            color: '#0284c7',
+            isSystem: false
+          }
+        });
+      }
+    }
+
+    return [...systemTopics, ...customList, ...orphanTopics].map((topic) => {
+      const topicImported = mdcCoreImportedDatasets.filter(
+        (ds) => String(ds.domainId || 'moral-index') === topic.domainId
+      );
+      const visibleImported = topicImported
+        .filter((ds) => {
+          if (mdcDataStatusFilter === 'ready') return Boolean(ds.isReadyForSynergy);
+          return true;
+        })
+        .sort((a, b) => {
+          if (mdcDataStatusFilter === 'raw') {
+            return Number(Boolean(a.isReadyForSynergy)) - Number(Boolean(b.isReadyForSynergy));
+          }
+          return 0;
+        });
+
+      return {
+        ...topic,
+        allImportedDatasets: topicImported,
+        importedDatasets: visibleImported,
+        totalTableCount: topic.tables.length + topicImported.length
+      };
+    });
+  }, [customMdcTopics, mdcCoreImportedDatasets, mdcDataStatusFilter]);
+
+  const mdcTotalTablesCount = useMemo(
+    () => allMdcTopics.reduce((acc, t) => acc + t.totalTableCount, 0),
+    [allMdcTopics]
+  );
+  const mdcReadyTablesCount = useMemo(
+    () =>
+      allMdcTopics.reduce(
+        (acc, t) => acc + t.tables.length + t.allImportedDatasets.filter((d) => d.isReadyForSynergy).length,
+        0
+      ),
+    [allMdcTopics]
+  );
+  const mdcRawPendingCount = useMemo(
+    () => mdcCoreImportedDatasets.filter((d) => !d.isReadyForSynergy).length,
+    [mdcCoreImportedDatasets]
+  );
+
+  // Available spatial tables for current domain (built-in + imported MDC datasets in this domain)
   const availableDomainSpatialTables = useMemo(() => {
     const domainDef = MDC_CORE_DATASETS.find((d) => d.domainId === currentDomain.domainId);
-    if (!domainDef) return [];
-    return domainDef.tables;
-  }, [currentDomain.domainId]);
+    const builtIn = domainDef ? domainDef.tables : [];
+    const importedInDomain = mdcCoreImportedDatasets
+      .filter((ds) => String(ds.domainId || '') === currentDomain.domainId)
+      .map((ds) => ({
+        id: ds.id,
+        name: ds.name,
+        rowCount: Number(ds.rowCount || 0),
+        colCount: Number(ds.columnCount || 0),
+        engine: ds.isReadyForSynergy ? 'MDC นำเข้า • Ready' : 'MDC นำเข้า • รอ Clean'
+      }));
+    return [...builtIn, ...importedInDomain];
+  }, [currentDomain.domainId, mdcCoreImportedDatasets]);
+
+  // All other imported MDC Core datasets across custom & other topics (for Synergy Studio selection)
+  const otherImportedMdcTables = useMemo(() => {
+    const topicTitleMap = new Map(allMdcTopics.map((t) => [t.domainId, t.domainTitle]));
+    return mdcCoreImportedDatasets
+      .filter((ds) => String(ds.domainId || '') !== currentDomain.domainId)
+      .map((ds) => ({
+        id: ds.id,
+        name: ds.name,
+        topicTitle: topicTitleMap.get(String(ds.domainId || '')) || String(ds.domainId || 'หัวข้อศูนย์คุณธรรม'),
+        rowCount: Number(ds.rowCount || 0),
+        colCount: Number(ds.columnCount || 0),
+        engine: ds.isReadyForSynergy ? 'MDC นำเข้า • Ready' : 'MDC นำเข้า • รอ Clean'
+      }));
+  }, [allMdcTopics, mdcCoreImportedDatasets, currentDomain.domainId]);
 
   // Resolved datasets under current initiative
   const internalDatasets = useMemo(() => {
@@ -652,24 +796,24 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return map;
   }, [domainConfigs]);
 
-  // Counts of Ready vs Raw datasets
-  const readyCount = useMemo(() => poolDatasets.filter((d) => d.isReadyForSynergy).length, [poolDatasets]);
-  const rawCount = useMemo(() => poolDatasets.filter((d) => !d.isReadyForSynergy).length, [poolDatasets]);
+  // Counts of Ready vs Raw External datasets
+  const readyCount = useMemo(() => externalPoolDatasets.filter((d) => d.isReadyForSynergy).length, [externalPoolDatasets]);
+  const rawCount = useMemo(() => externalPoolDatasets.filter((d) => !d.isReadyForSynergy).length, [externalPoolDatasets]);
 
-  // Filtered MDC internal domains based on mdcTopicFilter
+  // Filtered MDC internal topics based on mdcTopicFilter
   const filteredMdcDomains = useMemo(() => {
-    if (mdcTopicFilter === 'all') return MDC_CORE_DATASETS;
-    return MDC_CORE_DATASETS.filter((d) => d.domainId === mdcTopicFilter);
-  }, [mdcTopicFilter]);
+    if (mdcTopicFilter === 'all') return allMdcTopics;
+    return allMdcTopics.filter((d) => d.domainId === mdcTopicFilter);
+  }, [allMdcTopics, mdcTopicFilter]);
 
   // Total unique Primary Agencies across all external datasets
   const totalPrimaryAgenciesCount = useMemo(() => {
     const agencies = new Set<string>();
-    for (const ds of poolDatasets) {
+    for (const ds of externalPoolDatasets) {
       agencies.add(resolveExternalDatasetCatalogInfo(ds).primaryAgency);
     }
     return agencies.size;
-  }, [poolDatasets]);
+  }, [externalPoolDatasets]);
 
   // Domain counts for the 4 Synergy Menu filter chips in External Datasets
   const externalDomainCounts = useMemo(() => {
@@ -679,20 +823,19 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       'moral-credit': 0,
       'moral-lecturers': 0
     };
-    for (const ds of poolDatasets) {
+    for (const ds of externalPoolDatasets) {
       const meta = resolveExternalDatasetCatalogInfo(ds);
       for (const dom of meta.synergyDomains) {
         counts[dom] = (counts[dom] || 0) + 1;
       }
     }
     return counts;
-  }, [poolDatasets]);
+  }, [externalPoolDatasets]);
 
   // Existing unique external agencies from Central Pool (18 primary agencies + any user-added agencies)
   const existingExternalAgencies = useMemo(() => {
     const map: Record<string, { agency: string; website: string; count: number }> = {};
-    for (const ds of poolDatasets) {
-      if (ds.category === 'mdc_core') continue;
+    for (const ds of externalPoolDatasets) {
       const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
       const name = (catalogMeta.primaryAgency || ds.sourceAgency || '').trim();
       if (!name) continue;
@@ -709,13 +852,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       map[name].count += 1;
     }
     return Object.values(map).sort((a, b) => a.agency.localeCompare(b.agency, 'th'));
-  }, [poolDatasets]);
+  }, [externalPoolDatasets]);
 
   // Grouped external datasets by Primary Agency, 4 Synergy Menus filter, status filter, and search
   const agencyGroupedDatasets = useMemo(() => {
     const searchQ = externalAgencySearch.trim().toLowerCase();
 
-    const filtered = poolDatasets.filter((ds) => {
+    const filtered = externalPoolDatasets.filter((ds) => {
       if (externalDataFilter === 'ready' && !ds.isReadyForSynergy) return false;
       // Note: When externalDataFilter === 'raw' (🟡 ข้อมูลดิบ / Read-only Raw Backup),
       // keep ALL datasets with raw source visible even after Cleansing so users can always inspect & compare Before vs After!
@@ -793,7 +936,184 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         }
         return b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th');
       });
-  }, [poolDatasets, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+  }, [externalPoolDatasets, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+
+  // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
+  const handleSaveMdcTopic = async (
+    payload: { id?: string; title: string; description: string; iconName: string; color: string },
+    selectInImportDrawer: boolean = false
+  ) => {
+    setIsSavingMdcTopic(true);
+    try {
+      const res = await saveMdcCoreTopicToApi(payload);
+      if (!res.ok || !res.topic) {
+        alert(`ไม่สามารถบันทึกหัวข้อได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+        return;
+      }
+      await loadPoolData();
+      const savedTopic = res.topic;
+      setExpandedMdcDomainCards((prev) => ({ ...prev, [savedTopic.id]: true }));
+      if (selectInImportDrawer) {
+        setImportMeta((prev) => ({ ...prev, targetDomain: savedTopic.id }));
+        setIsInlineNewTopicOpenInDrawer(false);
+      } else {
+        setIsTopicEditorOpen(false);
+        setEditingMdcTopic(null);
+      }
+      showToast(
+        payload.id
+          ? `✏️ อัปเดตหัวข้อ "${savedTopic.title}" ลงฐานข้อมูล PostgreSQL เรียบร้อยแล้ว`
+          : `✨ สร้างหัวข้อใหม่ "${savedTopic.title}" สำเร็จ! พร้อมนำเข้าชุดข้อมูลและทำ Clean 6 ขั้นตอนได้ทันที`
+      );
+    } finally {
+      setIsSavingMdcTopic(false);
+    }
+  };
+
+  // Delete Custom MDC Core Topic (system 4 topics cannot be deleted)
+  const handleDeleteMdcTopic = async (topic: { domainId: string; domainTitle: string; allImportedDatasets: any[] }) => {
+    const childCount = topic.allImportedDatasets.length;
+    const msg =
+      childCount > 0
+        ? `ยืนยันการลบหัวข้อ "${topic.domainTitle}" หรือไม่?\n\n⚠️ หัวข้อนี้มีชุดข้อมูลที่นำเข้าอยู่ ${childCount} ชุด — การลบหัวข้อจะลบชุดข้อมูลทั้ง ${childCount} ชุดนี้ออกจากฐานข้อมูลด้วย`
+        : `ยืนยันการลบหัวข้อ "${topic.domainTitle}" ออกจากฐานข้อมูลหรือไม่?`;
+    if (!confirm(msg)) return;
+    const res = await deleteMdcCoreTopicFromApi(topic.domainId, true);
+    if (!res.ok) {
+      alert(`ไม่สามารถลบหัวข้อได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+      return;
+    }
+    if (mdcTopicFilter === topic.domainId) {
+      setMdcTopicFilter('all');
+    }
+    if (importMeta.targetDomain === topic.domainId) {
+      setImportMeta((prev) => ({ ...prev, targetDomain: 'moral-index' }));
+    }
+    await loadPoolData();
+    showToast(`🗑️ ลบหัวข้อ "${topic.domainTitle}" เรียบร้อยแล้ว`);
+  };
+
+  // Quick-open Import Drawer pre-targeted to a specific MDC Core Topic
+  const handleOpenMdcImportForTopic = (topicId: string) => {
+    setPoolViewSection('mdc_core');
+    setIsTopicEditorOpen(false);
+    setEditingMdcTopic(null);
+    setIsInlineNewTopicOpenInDrawer(false);
+    setImportDrawer('mdc_file');
+    setImportMeta((prev) => ({
+      ...prev,
+      targetDomain: topicId,
+      sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+      sourceWebsite: 'https://moralcenter.or.th'
+    }));
+    setTimeout(() => {
+      mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  // Open Inline Table Preview for User-Imported MDC Core Dataset (inside its MDC Topic card)
+  const handleOpenMdcImportedDatasetPreview = (
+    ds: any,
+    topicTitle: string,
+    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary'
+  ) => {
+    const desiredTab: 'before' | 'after' | 'compare' | 'summary' =
+      targetPrepTab ||
+      (mdcDataStatusFilter === 'raw' ? 'before' : ds.isReadyForSynergy ? 'after' : 'before');
+    if (
+      previewModal.isOpen &&
+      previewModal.isCustom &&
+      previewModal.tableName === ds.id &&
+      (previewModal.activePrepTab || 'after') === desiredTab
+    ) {
+      setPreviewModal((prev) => ({ ...prev, isOpen: false }));
+      return;
+    }
+    setPreviewModal({
+      isOpen: true,
+      tableName: ds.id,
+      displayName: ds.name,
+      sourceAgency: ds.sourceAgency || `ศูนย์คุณธรรม (องค์การมหาชน) • ${topicTitle}`,
+      sourceWebsite: ds.sourceWebsite || 'https://moralcenter.or.th',
+      isCustom: true,
+      rawData: ds.rawDataSnippet || [],
+      cleansedData: ds.cleansedDataSnippet || [],
+      activeTab: desiredTab === 'before' ? 'raw' : 'cleansed',
+      activePrepTab: desiredTab,
+      rowCount: ds.rowCount || 0,
+      colCount: ds.columnCount || 0
+    });
+  };
+
+  // On-demand 6-Step Cleanse for User-Imported MDC Core Dataset (Preserves Raw Backup & Opens Side-by-Side Comparison)
+  const handleCleanseMdcDataset = async (ds: any, topicTitle: string) => {
+    setIsCleansingDatasetId(ds.id);
+    showToast(`⚡ กำลังทำ Cleansing 6 ขั้นตอนสำหรับ "${ds.name}" (คงข้อมูลดิบต้นทางไว้เปรียบเทียบ)...`);
+    try {
+      const rawRows: Record<string, any>[] = ds.rawDataSnippet || [];
+      if (!rawRows || rawRows.length === 0) {
+        alert('ไม่พบข้อมูลดิบต้นฉบับในชุดข้อมูลนี้');
+        return;
+      }
+      const report = runSixStepDataPrepPipeline(ds.id, ds.name, rawRows, {
+        sourceAgency: ds.sourceAgency || `ศูนย์คุณธรรม (องค์การมหาชน) • ${topicTitle}`,
+        isSyntheticRawBaseline: false
+      });
+      const updated = {
+        ...ds,
+        category: 'mdc_core',
+        domainId: ds.domainId || 'moral-index',
+        rawData: report.rawRows,
+        cleansedData: report.cleansedRows,
+        isCleansed: true,
+        isReadyForSynergy: report.healthMetrics.completenessRate >= 70,
+        rowCount: report.cleansedRows.length,
+        columnCount: report.cleansedColumns.length || Object.keys(report.cleansedRows[0] || {}).length
+      };
+      await saveCentralDatasetToApi(updated);
+      await saveTransformationLogToApi(report.auditRecord);
+      await loadPoolData();
+
+      setExpandedMdcDomainCards((prev) => ({ ...prev, [String(ds.domainId || 'moral-index')]: true }));
+      setPreviewModal({
+        isOpen: true,
+        tableName: ds.id,
+        displayName: ds.name,
+        sourceAgency: ds.sourceAgency || `ศูนย์คุณธรรม (องค์การมหาชน) • ${topicTitle}`,
+        sourceWebsite: ds.sourceWebsite || 'https://moralcenter.or.th',
+        isCustom: true,
+        rawData: report.rawRows,
+        cleansedData: report.cleansedRows,
+        activeTab: 'cleansed',
+        activePrepTab: 'compare',
+        rowCount: report.cleansedRows.length,
+        colCount: report.cleansedColumns.length
+      });
+
+      showToast(
+        `✨ Cleansing 6 ขั้นตอน "${ds.name}" สำเร็จ! เก็บข้อมูลดิบต้นฉบับไว้ครบและเปิดหน้าเปรียบเทียบก่อน-หลังให้แล้ว`
+      );
+    } catch (err: any) {
+      alert(`เกิดข้อผิดพลาดในการ Cleansing: ${err.message}`);
+    } finally {
+      setIsCleansingDatasetId(null);
+    }
+  };
+
+  // Delete User-Imported MDC Core Dataset
+  const handleDeleteMdcImportedDataset = async (ds: any) => {
+    if (!confirm(`ยืนยันการลบชุดข้อมูล "${ds.name}" ออกจากคลังข้อมูลศูนย์คุณธรรมหรือไม่?`)) return;
+    const ok = await deleteCentralDatasetFromApi(ds.id);
+    if (!ok) {
+      alert('ไม่สามารถลบชุดข้อมูลได้ กรุณาลองใหม่อีกครั้ง');
+      return;
+    }
+    if (previewModal.isOpen && previewModal.tableName === ds.id) {
+      setPreviewModal((prev) => ({ ...prev, isOpen: false }));
+    }
+    await loadPoolData();
+    showToast(`🗑️ ลบชุดข้อมูล "${ds.name}" เรียบร้อยแล้ว`);
+  };
 
   // Open Inline Table Preview for Internal Table (DuckDB / Master / PostgreSQL) - renders directly inside selected card
   const handleOpenInternalTablePreview = (
@@ -1161,13 +1481,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       if (isCleaned && cleansingResult) {
         await saveTransformationLogToApi(cleansingResult.auditRecord);
       }
+      if (isMdc) {
+        setExpandedMdcDomainCards((prev) => ({ ...prev, [newDs.domainId]: true }));
+      }
       await loadPoolData();
       showToast(
         newDs.isReadyForSynergy
           ? `💾 บันทึกชุดข้อมูล "${dsName}" เข้าคลังข้อมูลพร้อมสถานะ Ready for Synergy สำเร็จ!`
-          : `📥 บันทึกชุดข้อมูล "${dsName}" เรียบร้อยแล้ว`
+          : `📥 บันทึกชุดข้อมูลดิบ "${dsName}" เรียบร้อยแล้ว (สามารถกด Clean 6 ขั้นตอนได้ทุกเมื่อ)`
       );
       setImportDrawer('none');
+      setIsInlineNewTopicOpenInDrawer(false);
       setUploadedRawData(null);
       setCleansingResult(null);
       setSixStepReport(null);
@@ -1561,6 +1885,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     switch (iconName) {
       case 'BarChart3':
         return <BarChart3 size={size} color={color} />;
+      case 'Scale':
+        return <Scale size={size} color={color} />;
       case 'HeartHandshake':
         return <HeartHandshake size={size} color={color} />;
       case 'Coins':
@@ -1568,7 +1894,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       case 'GraduationCap':
         return <GraduationCap size={size} color={color} />;
       default:
-        return <Database size={size} color={color} />;
+        return renderMdcTopicIcon(iconName, size, color);
     }
   };
 
@@ -1584,6 +1910,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         return <Scale size={size} color={color} />;
       case 'Heart':
         return <Heart size={size} color={color} />;
+      case 'HeartHandshake':
+        return <HeartHandshake size={size} color={color} />;
+      case 'Coins':
+        return <Coins size={size} color={color} />;
+      case 'GraduationCap':
+        return <GraduationCap size={size} color={color} />;
       case 'Smile':
         return <Smile size={size} color={color} />;
       case 'UserCheck':
@@ -1598,6 +1930,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         return <Building2 size={size} color={color} />;
       case 'Sparkles':
         return <Sparkles size={size} color={color} />;
+      case 'ShieldCheck':
+        return <ShieldCheck size={size} color={color} />;
+      case 'Compass':
+        return <Compass size={size} color={color} />;
+      case 'Landmark':
+        return <Landmark size={size} color={color} />;
+      case 'TrendingUp':
+        return <TrendingUp size={size} color={color} />;
+      case 'Globe':
+        return <Globe size={size} color={color} />;
+      case 'Database':
+        return <Database size={size} color={color} />;
       default:
         return <Tag size={size} color={color} />;
     }
@@ -2206,7 +2550,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               ข้อมูลของศูนย์คุณธรรม
                             </div>
                             <div style={{ fontSize: '11px', fontWeight: 600, opacity: 0.85 }}>
-                              4 เรื่องหลัก (ดัชนีคุณธรรม, ทุนชีวิต, เครดิต, วิทยากร)
+                              {allMdcTopics.length} หัวข้อ ({mdcTotalTablesCount} ตาราง • เพิ่มหัวข้อใหม่ได้)
                             </div>
                           </div>
                           <span
@@ -2220,7 +2564,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               marginLeft: '4px'
                             }}
                           >
-                            4 เรื่อง
+                            {allMdcTopics.length} เรื่อง
                           </span>
                         </button>
 
@@ -2268,7 +2612,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               marginLeft: '4px'
                             }}
                           >
-                            {poolDatasets.length} ตาราง
+                            {externalPoolDatasets.length} ตาราง
                           </span>
                         </button>
                       </div>
@@ -2288,17 +2632,46 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     >
                       {poolViewSection === 'mdc_core' ? (
                         <>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af' }}>
                               ⚡ เมนูย่อยข้อมูลศูนย์คุณธรรม:
                             </span>
                             <span style={{ fontSize: '12px', color: '#64748b' }}>
-                              นำเข้าและเตรียมความพร้อมชุดข้อมูลภายใน 4 โดเมนหลัก
+                              จัดการหัวข้อข้อมูล ({allMdcTopics.length} เรื่อง) พร้อมนำเข้าไฟล์ Excel/CSV และทำ Clean 6 ขั้นตอน
                             </span>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMdcTopic(null);
+                                setIsTopicEditorOpen((prev) => !prev);
+                                setImportDrawer('none');
+                              }}
+                              style={{
+                                padding: '9px 16px',
+                                borderRadius: '10px',
+                                border: isTopicEditorOpen && !editingMdcTopic ? '2px solid #0891b2' : '1.5px solid #67e8f9',
+                                background: isTopicEditorOpen && !editingMdcTopic ? '#0891b2' : '#ecfeff',
+                                color: isTopicEditorOpen && !editingMdcTopic ? '#ffffff' : '#0e7490',
+                                fontWeight: 800,
+                                fontSize: '12px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                boxShadow: isTopicEditorOpen && !editingMdcTopic ? '0 4px 12px rgba(8,145,178,0.25)' : 'none',
+                                transition: 'all 0.2s ease'
+                              }}
+                            >
+                              <Plus size={15} />
+                              <span>➕ สร้างหัวข้อใหม่</span>
+                            </button>
+
                             <button
                               onClick={() => {
+                                setIsTopicEditorOpen(false);
+                                setEditingMdcTopic(null);
                                 setImportDrawer(importDrawer === 'mdc_file' ? 'none' : 'mdc_file');
                                 if (importDrawer !== 'mdc_file') {
                                   setImportMeta((prev) => ({
@@ -2406,6 +2779,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </div>
                   </div>
 
+                  <div ref={mdcDrawerTopRef} />
+
+                  {/* =================================================================
+                      CUSTOM MDC CORE TOPIC CREATE / EDIT FORM CARD
+                  ================================================================= */}
+                  {poolViewSection === 'mdc_core' && isTopicEditorOpen && (
+                    <MdcCoreTopicFormCard
+                      editingTopic={editingMdcTopic}
+                      isSaving={isSavingMdcTopic}
+                      onSave={(payload) => handleSaveMdcTopic(payload, false)}
+                      onCancel={() => {
+                        setIsTopicEditorOpen(false);
+                        setEditingMdcTopic(null);
+                      }}
+                    />
+                  )}
+
                   {/* =================================================================
                       CONTEXTUAL INGESTION DRAWER (DRAG & DROP, RAW PREVIEW, PROGRESS, DUAL TABLE)
                   ================================================================= */}
@@ -2470,43 +2860,93 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </button>
                       </div>
 
-                      {/* Ingestion Topic Selector for MDC Core */}
+                      {/* Ingestion Topic Selector for MDC Core (4 System Topics + All Custom Topics + Create New Inline) */}
                       {importDrawer === 'mdc_file' && (
-                        <div>
-                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#1e3a8a', marginBottom: '8px' }}>
-                            🎯 เลือกหมวดหมู่ข้อมูลศูนย์คุณธรรมเป้าหมาย:
-                          </label>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-                            {[
-                              { id: 'moral-index', title: 'ดัชนีคุณธรรม 5 มิติ', icon: 'Scale', color: '#0284c7' },
-                              { id: 'life-capital', title: 'ทุนชีวิต 6 มิติ', icon: 'HeartHandshake', color: '#7c3aed' },
-                              { id: 'moral-credit', title: 'Moral Credit (เครดิตความดี)', icon: 'Coins', color: '#d97706' },
-                              { id: 'moral-lecturers', title: 'วิทยากรคุณธรรม', icon: 'GraduationCap', color: '#059669' }
-                            ].map((topic) => (
-                              <button
-                                key={topic.id}
-                                type="button"
-                                onClick={() => setImportMeta({ ...importMeta, targetDomain: topic.id as DomainId })}
-                                style={{
-                                  padding: '10px 14px',
-                                  borderRadius: '10px',
-                                  border: importMeta.targetDomain === topic.id ? `2px solid ${topic.color}` : '1.5px solid #cbd5e1',
-                                  background: importMeta.targetDomain === topic.id ? `${topic.color}15` : '#ffffff',
-                                  color: importMeta.targetDomain === topic.id ? topic.color : '#475569',
-                                  fontWeight: 700,
-                                  fontSize: '12px',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left'
-                                }}
-                              >
-                                {renderDomainIcon(topic.icon, 16, topic.color)}
-                                <span>{topic.title}</span>
-                              </button>
-                            ))}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                            <label style={{ fontSize: '12px', fontWeight: 800, color: '#1e3a8a', margin: 0 }}>
+                              🎯 เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย ({allMdcTopics.length} หัวข้อ):
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setIsInlineNewTopicOpenInDrawer((prev) => !prev)}
+                              style={{
+                                padding: '5px 12px',
+                                borderRadius: '8px',
+                                border: isInlineNewTopicOpenInDrawer ? '1.5px solid #0891b2' : '1.5px dashed #0284c7',
+                                background: isInlineNewTopicOpenInDrawer ? '#0891b2' : '#f0f9ff',
+                                color: isInlineNewTopicOpenInDrawer ? '#ffffff' : '#0369a1',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <Plus size={13} />
+                              <span>{isInlineNewTopicOpenInDrawer ? 'ซ่อนฟอร์มสร้างหัวข้อใหม่' : '➕ สร้างหัวข้อใหม่...'}</span>
+                            </button>
                           </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+                            {allMdcTopics.map((topic) => {
+                              const isSelected = importMeta.targetDomain === topic.domainId;
+                              return (
+                                <button
+                                  key={topic.domainId}
+                                  type="button"
+                                  onClick={() => setImportMeta({ ...importMeta, targetDomain: topic.domainId })}
+                                  style={{
+                                    padding: '10px 14px',
+                                    borderRadius: '10px',
+                                    border: isSelected ? `2px solid ${topic.color}` : '1.5px solid #cbd5e1',
+                                    background: isSelected ? `${topic.color}15` : '#ffffff',
+                                    color: isSelected ? topic.color : '#475569',
+                                    fontWeight: 700,
+                                    fontSize: '12px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '8px',
+                                    textAlign: 'left'
+                                  }}
+                                >
+                                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                                    {renderDomainIcon(topic.iconName, 16, topic.color)}
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {topic.domainTitle}
+                                    </span>
+                                  </span>
+                                  {!topic.isSystem && (
+                                    <span
+                                      style={{
+                                        fontSize: '9px',
+                                        fontWeight: 800,
+                                        padding: '1px 6px',
+                                        borderRadius: '999px',
+                                        background: `${topic.color}20`,
+                                        color: topic.color,
+                                        flexShrink: 0
+                                      }}
+                                    >
+                                      ใหม่
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {isInlineNewTopicOpenInDrawer && (
+                            <MdcCoreTopicFormCard
+                              compact
+                              isSaving={isSavingMdcTopic}
+                              onSave={(payload) => handleSaveMdcTopic(payload, true)}
+                              onCancel={() => setIsInlineNewTopicOpenInDrawer(false)}
+                            />
+                          )}
                         </div>
                       )}
 
@@ -2664,29 +3104,53 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               </p>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={handleStartCleansingWithProgress}
-                              style={{
-                                padding: '12px 24px',
-                                borderRadius: '12px',
-                                border: 'none',
-                                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                                color: '#ffffff',
-                                fontSize: '13px',
-                                fontWeight: 800,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
-                                transform: 'translateY(-1px)',
-                                transition: 'all 0.2s ease'
-                              }}
-                            >
-                              <Sparkles size={16} />
-                              <span>⚡ เริ่มเตรียมข้อมูล & ทำความสะอาด (6 ขั้นตอนเต็มรูปแบบ)</span>
-                            </button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={handleSaveCleansedToPool}
+                                style={{
+                                  padding: '11px 18px',
+                                  borderRadius: '12px',
+                                  border: '1.5px solid #f59e0b',
+                                  background: '#fffbeb',
+                                  color: '#b45309',
+                                  fontSize: '12px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px'
+                                }}
+                                title="เก็บไฟล์ดิบลงฐานข้อมูลก่อน แล้วค่อยกด Clean 6 ขั้นตอนภายหลังได้"
+                              >
+                                <Database size={15} />
+                                <span>📥 บันทึกเป็นข้อมูลดิบก่อน (รอ Clean)</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={handleStartCleansingWithProgress}
+                                style={{
+                                  padding: '12px 24px',
+                                  borderRadius: '12px',
+                                  border: 'none',
+                                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                                  color: '#ffffff',
+                                  fontSize: '13px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
+                                  transform: 'translateY(-1px)',
+                                  transition: 'all 0.2s ease'
+                                }}
+                              >
+                                <Sparkles size={16} />
+                                <span>⚡ เริ่มเตรียมข้อมูล & ทำความสะอาด (6 ขั้นตอนเต็มรูปแบบ)</span>
+                              </button>
+                            </div>
                           </div>
 
                           {/* Raw Table Preview */}
@@ -3741,26 +4205,142 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         boxShadow: '0 4px 18px rgba(0,0,0,0.03)'
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
                         <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: '11px', fontWeight: 800, color: '#1d4ed8', background: '#dbeafe', padding: '3px 10px', borderRadius: '12px' }}>
                               🏛️ ข้อมูลของศูนย์คุณธรรม (MDC Core Data)
                             </span>
                             <span style={{ fontSize: '12px', color: '#64748b' }}>
-                              ฐานข้อมูลตัวชี้วัดและตารางหลัก (DuckDB & SQLite Engine)
+                              ฐานข้อมูลตัวชี้วัดหลัก (DuckDB & PostgreSQL DB-MDC) • {allMdcTopics.length} หัวข้อ • {mdcTotalTablesCount} ตาราง
                             </span>
                           </div>
                           <h3 style={{ margin: '6px 0 2px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                            ข้อมูลของศูนย์คุณธรรม (แบ่งเป็นเรื่อง ๆ ตาม 4 โดเมนหลัก)
+                            ข้อมูลของศูนย์คุณธรรม (4 หัวข้อหลัก + หัวข้อที่สร้างเพิ่มเติม)
                           </h3>
                           <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                            ตารางข้อมูลหลักที่ใช้เป็นตัวชี้วัดภายในองค์กร ครอบคลุมดัชนีคุณธรรม 5 มิติ, ทุนชีวิต 6 มิติ, Moral Credit และวิทยากรคุณธรรม
+                            จัดการหัวข้อและตารางข้อมูลภายในองค์กร รองรับสร้างหัวข้อใหม่, นำเข้าไฟล์ Excel/CSV, ทำความสะอาด 6 ขั้นตอน และเก็บข้อมูลดิบต้นทางไว้เปรียบเทียบก่อน-หลัง
                           </p>
+                        </div>
+
+                        {/* Status Filter Subtabs for MDC Core: All vs Ready vs Raw Backup */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            background: '#f1f5f9',
+                            padding: '4px',
+                            borderRadius: '10px',
+                            gap: '4px',
+                            flexWrap: 'wrap'
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setMdcDataStatusFilter('all')}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: mdcDataStatusFilter === 'all' ? '#ffffff' : 'transparent',
+                              color: mdcDataStatusFilter === 'all' ? '#0f172a' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              boxShadow: mdcDataStatusFilter === 'all' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none'
+                            }}
+                          >
+                            ทั้งหมด ({mdcTotalTablesCount})
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setMdcDataStatusFilter('ready')}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: mdcDataStatusFilter === 'ready' ? '#ffffff' : 'transparent',
+                              color: mdcDataStatusFilter === 'ready' ? '#059669' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              boxShadow: mdcDataStatusFilter === 'ready' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            <CheckCircle2 size={13} color="#059669" />
+                            🟢 ข้อมูลพร้อมใช้ ({mdcReadyTablesCount})
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setMdcDataStatusFilter('raw')}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: mdcDataStatusFilter === 'raw' ? '#ffffff' : 'transparent',
+                              color: mdcDataStatusFilter === 'raw' ? '#b45309' : '#64748b',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              boxShadow: mdcDataStatusFilter === 'raw' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                            title="คลังสำรองข้อมูลดิบต้นทาง (Raw Backup) — เก็บไว้ตรวจสอบและเปรียบเทียบไม่หายหลัง Cleansing"
+                          >
+                            <AlertTriangle size={13} color="#d97706" />
+                            <span>🟡 ข้อมูลดิบ ({mdcTotalTablesCount})</span>
+                            {mdcRawPendingCount > 0 && (
+                              <span
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 800,
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  background: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fcd34d'
+                                }}
+                              >
+                                รอ Clean {mdcRawPendingCount}
+                              </span>
+                            )}
+                          </button>
                         </div>
                       </div>
 
-                      {/* STORY FILTER CHIPS + EXPAND/COLLAPSE ALL */}
+                      {mdcDataStatusFilter === 'raw' && (
+                        <div
+                          style={{
+                            marginBottom: '14px',
+                            padding: '10px 14px',
+                            borderRadius: '12px',
+                            background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+                            border: '1.5px solid #fcd34d',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            flexWrap: 'wrap',
+                            fontSize: '12px',
+                            color: '#92400e'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <AlertTriangle size={15} color="#d97706" style={{ flexShrink: 0 }} />
+                            <span>
+                              <strong>คลังสำรองข้อมูลดิบต้นทาง (Read-only Raw Backup):</strong> แสดงข้อมูลดิบของศูนย์คุณธรรมครบทุกชุดแม้หลัง Clean 6 ขั้นตอนแล้ว เพื่อให้กดตรวจสอบและ <strong>เทียบก่อน-หลัง</strong> ได้ตลอดเวลา
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* DYNAMIC STORY FILTER CHIPS + EXPAND/COLLAPSE ALL */}
                       <div
                         style={{
                           display: 'flex',
@@ -3776,8 +4356,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '6px' }}>
-                            🎯 เลือกดูเป็นเรื่อง:
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '4px' }}>
+                            🎯 เลือกดูเป็นหัวข้อ:
                           </span>
 
                           <button
@@ -3797,104 +4377,52 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               gap: '5px'
                             }}
                           >
-                            📌 แสดงครบ 4 เรื่อง
+                            📌 แสดงครบ {allMdcTopics.length} เรื่อง
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMdcTopicFilter('moral-index');
-                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-index': true }));
-                            }}
-                            style={{
-                              padding: '6px 14px',
-                              borderRadius: '8px',
-                              border: mdcTopicFilter === 'moral-index' ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
-                              background: mdcTopicFilter === 'moral-index' ? '#e0f2fe' : '#ffffff',
-                              color: mdcTopicFilter === 'moral-index' ? '#0369a1' : '#64748b',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px'
-                            }}
-                          >
-                            <span>⚖️</span>
-                            <span>เรื่องที่ 1: ดัชนีคุณธรรม 5 มิติ</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMdcTopicFilter('life-capital');
-                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'life-capital': true }));
-                            }}
-                            style={{
-                              padding: '6px 14px',
-                              borderRadius: '8px',
-                              border: mdcTopicFilter === 'life-capital' ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
-                              background: mdcTopicFilter === 'life-capital' ? '#ede9fe' : '#ffffff',
-                              color: mdcTopicFilter === 'life-capital' ? '#6d28d9' : '#64748b',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px'
-                            }}
-                          >
-                            <span>🌱</span>
-                            <span>เรื่องที่ 2: ทุนชีวิต 6 มิติ</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMdcTopicFilter('moral-credit');
-                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-credit': true }));
-                            }}
-                            style={{
-                              padding: '6px 14px',
-                              borderRadius: '8px',
-                              border: mdcTopicFilter === 'moral-credit' ? '1.5px solid #d97706' : '1px solid #cbd5e1',
-                              background: mdcTopicFilter === 'moral-credit' ? '#fef3c7' : '#ffffff',
-                              color: mdcTopicFilter === 'moral-credit' ? '#b45309' : '#64748b',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px'
-                            }}
-                          >
-                            <span>💳</span>
-                            <span>เรื่องที่ 3: ระบบ Moral Credit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMdcTopicFilter('moral-lecturers');
-                              setExpandedMdcDomainCards((prev) => ({ ...prev, 'moral-lecturers': true }));
-                            }}
-                            style={{
-                              padding: '6px 14px',
-                              borderRadius: '8px',
-                              border: mdcTopicFilter === 'moral-lecturers' ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                              background: mdcTopicFilter === 'moral-lecturers' ? '#d1fae5' : '#ffffff',
-                              color: mdcTopicFilter === 'moral-lecturers' ? '#047857' : '#64748b',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px'
-                            }}
-                          >
-                            <span>🎓</span>
-                            <span>เรื่องที่ 4: วิทยากรคุณธรรม</span>
-                          </button>
+                          {allMdcTopics.map((topic, idx) => {
+                            const isActive = mdcTopicFilter === topic.domainId;
+                            return (
+                              <button
+                                key={topic.domainId}
+                                type="button"
+                                onClick={() => {
+                                  setMdcTopicFilter(topic.domainId);
+                                  setExpandedMdcDomainCards((prev) => ({ ...prev, [topic.domainId]: true }));
+                                }}
+                                style={{
+                                  padding: '6px 12px',
+                                  borderRadius: '8px',
+                                  border: isActive ? `1.5px solid ${topic.color}` : '1px solid #cbd5e1',
+                                  background: isActive ? `${topic.color}18` : '#ffffff',
+                                  color: isActive ? topic.color : '#475569',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px'
+                                }}
+                              >
+                                {renderDomainIcon(topic.iconName, 13, topic.color)}
+                                <span>
+                                  เรื่องที่ {idx + 1}: {topic.domainTitle}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 800,
+                                    padding: '1px 6px',
+                                    borderRadius: '999px',
+                                    background: isActive ? topic.color : '#f1f5f9',
+                                    color: isActive ? '#ffffff' : '#64748b'
+                                  }}
+                                >
+                                  {topic.totalTableCount}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -3947,17 +4475,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       </div>
 
-                      {/* 4 Domains Collapsible Vertical List */}
+                      {/* ALL MDC TOPICS COLLAPSIBLE VERTICAL LIST (4 SYSTEM + CUSTOM TOPICS) */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         {filteredMdcDomains.map((domain) => {
                           const isExpanded = Boolean(expandedMdcDomainCards[domain.domainId]);
+                          const pendingInTopic = domain.allImportedDatasets.filter((d) => !d.isReadyForSynergy).length;
                           return (
                             <div
                               key={domain.domainId}
                               style={{
                                 borderRadius: '14px',
                                 background: isExpanded ? '#f8fafc' : '#ffffff',
-                                border: isExpanded ? '1.5px solid #93c5fd' : '1.5px solid #e2e8f0',
+                                border: isExpanded ? `1.5px solid ${domain.color}` : '1.5px solid #e2e8f0',
                                 overflow: 'hidden',
                                 transition: 'all 0.18s ease',
                                 boxShadow: isExpanded ? '0 4px 14px rgba(37, 99, 235, 0.06)' : '0 1px 3px rgba(0,0,0,0.02)'
@@ -3982,10 +4511,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   alignItems: 'center',
                                   gap: '12px',
                                   cursor: 'pointer',
-                                  userSelect: 'none'
+                                  userSelect: 'none',
+                                  flexWrap: 'wrap'
                                 }}
                               >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
                                   <div
                                     style={{
                                       width: '34px',
@@ -3999,14 +4529,138 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       flexShrink: 0
                                     }}
                                   >
-                                    {renderDimensionIcon(domain.iconName, 17, '#ffffff')}
+                                    {renderDomainIcon(domain.iconName, 17, '#ffffff')}
                                   </div>
-                                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                                    {domain.domainTitle}
-                                  </h4>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                      <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                        {domain.domainTitle}
+                                      </h4>
+                                      {!domain.isSystem && (
+                                        <span
+                                          style={{
+                                            fontSize: '10px',
+                                            fontWeight: 800,
+                                            padding: '2px 8px',
+                                            borderRadius: '999px',
+                                            background: '#ecfeff',
+                                            color: '#0e7490',
+                                            border: '1px solid #a5f3fc'
+                                          }}
+                                        >
+                                          ✨ หัวข้อที่สร้างเพิ่ม
+                                        </span>
+                                      )}
+                                      {pendingInTopic > 0 && (
+                                        <span
+                                          style={{
+                                            fontSize: '10px',
+                                            fontWeight: 800,
+                                            padding: '2px 7px',
+                                            borderRadius: '999px',
+                                            background: '#fef3c7',
+                                            color: '#b45309',
+                                            border: '1px solid #fcd34d'
+                                          }}
+                                        >
+                                          🟡 รอ Clean {pendingInTopic}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
 
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenMdcImportForTopic(domain.domainId);
+                                    }}
+                                    style={{
+                                      padding: '5px 10px',
+                                      borderRadius: '8px',
+                                      border: '1px solid #93c5fd',
+                                      background: '#eff6ff',
+                                      color: '#1d4ed8',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px'
+                                    }}
+                                    title={`นำเข้าไฟล์ Excel/CSV เข้าหัวข้อ "${domain.domainTitle}"`}
+                                  >
+                                    <UploadCloud size={12} />
+                                    <span>นำเข้าไฟล์</span>
+                                  </button>
+
+                                  {!domain.isSystem && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setEditingMdcTopic({
+                                            id: domain.domainId,
+                                            title: domain.domainTitle,
+                                            description: domain.description,
+                                            iconName: domain.iconName,
+                                            color: domain.color,
+                                            isSystem: false
+                                          });
+                                          setIsTopicEditorOpen(true);
+                                          setImportDrawer('none');
+                                          setTimeout(() => {
+                                            mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                          }, 40);
+                                        }}
+                                        style={{
+                                          padding: '5px 9px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #cbd5e1',
+                                          background: '#ffffff',
+                                          color: '#475569',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
+                                        }}
+                                        title="แก้ไขชื่อ / คำอธิบาย / ไอคอน / สีของหัวข้อ"
+                                      >
+                                        <Edit2 size={12} />
+                                        <span>แก้ไข</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleDeleteMdcTopic(domain);
+                                        }}
+                                        style={{
+                                          padding: '5px 9px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #fecaca',
+                                          background: '#fef2f2',
+                                          color: '#dc2626',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
+                                        }}
+                                        title="ลบหัวข้อนี้"
+                                      >
+                                        <Trash2 size={12} />
+                                        <span>ลบ</span>
+                                      </button>
+                                    </>
+                                  )}
+
                                   <span
                                     style={{
                                       fontSize: '12px',
@@ -4017,7 +4671,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       borderRadius: '12px'
                                     }}
                                   >
-                                    {domain.tables.length} ตาราง
+                                    {domain.totalTableCount} ตาราง
                                   </span>
                                   <span
                                     style={{
@@ -4031,7 +4685,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       alignItems: 'center',
                                       justifyContent: 'center'
                                     }}
-                                    title={isExpanded ? 'ย่อรายการ' : 'คลิกเพื่อดูข้อมูลในเรื่องนี้'}
+                                    title={isExpanded ? 'ย่อรายการ' : 'คลิกเพื่อดูข้อมูลในหัวข้อนี้'}
                                   >
                                     {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                                   </span>
@@ -4045,166 +4699,438 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     {domain.description}
                                   </p>
 
-                                  {/* Tables Grid */}
-                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '10px' }}>
-                                    {domain.tables.map((t) => {
-                                      const isSelectedTable =
-                                        previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
-                                      return (
-                                        <div
-                                          key={t.id}
-                                          style={{
-                                            gridColumn: isSelectedTable ? '1 / -1' : undefined,
-                                            padding: isSelectedTable ? '14px 16px' : '10px 14px',
-                                            borderRadius: isSelectedTable ? '14px' : '10px',
-                                            background: isSelectedTable ? '#eff6ff' : '#ffffff',
-                                            border: isSelectedTable ? '2px solid #2563eb' : '1px solid #e2e8f0',
-                                            boxShadow: isSelectedTable ? '0 6px 20px rgba(37,99,235,0.14)' : 'none',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: isSelectedTable ? '12px' : '0px',
-                                            transition: 'all 0.15s ease'
-                                          }}
-                                        >
+                                  {/* Empty State for New Custom Topic with No Tables Yet */}
+                                  {domain.tables.length === 0 && domain.importedDatasets.length === 0 && (
+                                    <div
+                                      style={{
+                                        padding: '22px',
+                                        borderRadius: '12px',
+                                        border: '1.5px dashed #93c5fd',
+                                        background: '#ffffff',
+                                        textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '10px'
+                                      }}
+                                    >
+                                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>
+                                        {domain.allImportedDatasets.length > 0 && mdcDataStatusFilter === 'ready'
+                                          ? 'ยังไม่มีชุดข้อมูลที่ผ่าน Clean 6 ขั้นตอนในหัวข้อนี้ (ลองสลับไปดูแท็บ "ทั้งหมด" หรือ "🟡 ข้อมูลดิบ" เพื่อกด Clean)'
+                                          : `ยังไม่มีชุดข้อมูลในหัวข้อ "${domain.domainTitle}"`}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenMdcImportForTopic(domain.domainId)}
+                                        style={{
+                                          padding: '9px 18px',
+                                          borderRadius: '10px',
+                                          border: 'none',
+                                          background: domain.color,
+                                          color: '#ffffff',
+                                          fontSize: '12px',
+                                          fontWeight: 800,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '6px'
+                                        }}
+                                      >
+                                        <UploadCloud size={15} />
+                                        <span>📂 นำเข้าไฟล์ Excel/CSV เข้าหัวข้อนี้</span>
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {/* Tables Grid (Built-in MDC Tables + User-Imported MDC Core Datasets) */}
+                                  {(domain.tables.length > 0 || domain.importedDatasets.length > 0) && (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '10px' }}>
+                                      {domain.tables.map((t) => {
+                                        const isSelectedTable =
+                                          previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
+                                        return (
                                           <div
+                                            key={t.id}
                                             style={{
+                                              gridColumn: isSelectedTable ? '1 / -1' : undefined,
+                                              padding: isSelectedTable ? '14px 16px' : '10px 14px',
+                                              borderRadius: isSelectedTable ? '14px' : '10px',
+                                              background: isSelectedTable ? '#eff6ff' : '#ffffff',
+                                              border: isSelectedTable ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                                              boxShadow: isSelectedTable ? '0 6px 20px rgba(37,99,235,0.14)' : 'none',
                                               display: 'flex',
-                                              alignItems: 'center',
-                                              justifyContent: 'space-between',
-                                              gap: '10px',
-                                              flexWrap: 'wrap'
+                                              flexDirection: 'column',
+                                              gap: isSelectedTable ? '12px' : '0px',
+                                              transition: 'all 0.15s ease'
                                             }}
                                           >
-                                            <div style={{ minWidth: 0, flex: 1 }}>
-                                              <div
-                                                style={{
-                                                  fontSize: isSelectedTable ? '14px' : '12px',
-                                                  fontWeight: isSelectedTable ? 800 : 700,
-                                                  color: isSelectedTable ? '#1d4ed8' : '#0f172a',
-                                                  whiteSpace: isSelectedTable ? 'normal' : 'nowrap',
-                                                  overflow: isSelectedTable ? 'visible' : 'hidden',
-                                                  textOverflow: isSelectedTable ? 'clip' : 'ellipsis'
-                                                }}
-                                              >
-                                                {t.name}
+                                            <div
+                                              style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '10px',
+                                                flexWrap: 'wrap'
+                                              }}
+                                            >
+                                              <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div
+                                                  style={{
+                                                    fontSize: isSelectedTable ? '14px' : '12px',
+                                                    fontWeight: isSelectedTable ? 800 : 700,
+                                                    color: isSelectedTable ? '#1d4ed8' : '#0f172a',
+                                                    whiteSpace: isSelectedTable ? 'normal' : 'nowrap',
+                                                    overflow: isSelectedTable ? 'visible' : 'hidden',
+                                                    textOverflow: isSelectedTable ? 'clip' : 'ellipsis'
+                                                  }}
+                                                >
+                                                  {t.name}
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: isSelectedTable ? '#3b82f6' : '#94a3b8', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                  <span>{t.rowCount.toLocaleString()} แถว • {t.colCount} คอลัมน์ • {t.engine}</span>
+                                                  {isSelectedTable && (
+                                                    <code style={{ fontSize: '10px', background: '#dbeafe', color: '#1e40af', padding: '1px 6px', borderRadius: '5px' }}>
+                                                      {t.id}
+                                                    </code>
+                                                  )}
+                                                </div>
                                               </div>
-                                              <div style={{ fontSize: '11px', color: isSelectedTable ? '#3b82f6' : '#94a3b8', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                                <span>{t.rowCount.toLocaleString()} แถว • {t.colCount} คอลัมน์ • {t.engine}</span>
+
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'before')}
+                                                  style={{
+                                                    background: isSelectedTable && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
+                                                    color: isSelectedTable && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
+                                                    border: '1px solid #fecaca',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  ก่อนเตรียมข้อมูล
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'after')}
+                                                  style={{
+                                                    background: isSelectedTable && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
+                                                    color: isSelectedTable && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
+                                                    border: '1px solid #a7f3d0',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  หลังเตรียมข้อมูล
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'compare')}
+                                                  style={{
+                                                    background: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
+                                                    color: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
+                                                    border: '1px solid #ddd6fe',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  เทียบก่อน-หลัง
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'summary')}
+                                                  style={{
+                                                    background: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
+                                                    color: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
+                                                    border: '1px solid #bfdbfe',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  สรุป 6 ขั้นตอน
+                                                </button>
                                                 {isSelectedTable && (
-                                                  <code style={{ fontSize: '10px', background: '#dbeafe', color: '#1e40af', padding: '1px 6px', borderRadius: '5px' }}>
-                                                    {t.id}
-                                                  </code>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                                    style={{
+                                                      background: '#ffffff',
+                                                      color: '#475569',
+                                                      border: '1px solid #cbd5e1',
+                                                      padding: '4px 8px',
+                                                      borderRadius: '7px',
+                                                      fontSize: '11px',
+                                                      fontWeight: 700,
+                                                      cursor: 'pointer',
+                                                      display: 'inline-flex',
+                                                      alignItems: 'center',
+                                                      gap: '3px'
+                                                    }}
+                                                  >
+                                                    <X size={12} />
+                                                    ปิด
+                                                  </button>
                                                 )}
                                               </div>
                                             </div>
 
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'before')}
-                                                style={{
-                                                  background: isSelectedTable && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
-                                                  color: isSelectedTable && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
-                                                  border: '1px solid #fecaca',
-                                                  padding: '4px 9px',
-                                                  borderRadius: '7px',
-                                                  fontSize: '11px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                ก่อนเตรียมข้อมูล
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'after')}
-                                                style={{
-                                                  background: isSelectedTable && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
-                                                  color: isSelectedTable && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
-                                                  border: '1px solid #a7f3d0',
-                                                  padding: '4px 9px',
-                                                  borderRadius: '7px',
-                                                  fontSize: '11px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                หลังเตรียมข้อมูล
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'compare')}
-                                                style={{
-                                                  background: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
-                                                  color: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
-                                                  border: '1px solid #ddd6fe',
-                                                  padding: '4px 9px',
-                                                  borderRadius: '7px',
-                                                  fontSize: '11px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                เทียบก่อน-หลัง
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'summary')}
-                                                style={{
-                                                  background: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
-                                                  color: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
-                                                  border: '1px solid #bfdbfe',
-                                                  padding: '4px 9px',
-                                                  borderRadius: '7px',
-                                                  fontSize: '11px',
-                                                  fontWeight: 700,
-                                                  cursor: 'pointer'
-                                                }}
-                                              >
-                                                สรุป 6 ขั้นตอน
-                                              </button>
-                                              {isSelectedTable && (
+                                            {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT DATASET CARD */}
+                                            {isSelectedTable && (
+                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
+                                                <DatasetPrepBeforeAfterPanel
+                                                  sourceMode="mdc_table"
+                                                  datasetId={t.id}
+                                                  displayName={t.name}
+                                                  sourceAgency={`ศูนย์คุณธรรม (องค์การมหาชน) • ${domain.domainTitle}`}
+                                                  accentTheme="blue"
+                                                  initialTab={previewModal.activePrepTab || 'after'}
+                                                />
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+
+                                      {/* USER-IMPORTED MDC CORE DATASETS (Excel/CSV uploaded into this topic) */}
+                                      {domain.importedDatasets.map((ds) => {
+                                        const isSelectedImported =
+                                          previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id;
+                                        const isBusy = isCleansingDatasetId === ds.id;
+                                        const isReady = Boolean(ds.isReadyForSynergy);
+                                        return (
+                                          <div
+                                            key={ds.id}
+                                            style={{
+                                              gridColumn: isSelectedImported ? '1 / -1' : undefined,
+                                              padding: isSelectedImported ? '14px 16px' : '10px 14px',
+                                              borderRadius: isSelectedImported ? '14px' : '10px',
+                                              background: isSelectedImported ? '#eff6ff' : '#ffffff',
+                                              border: isSelectedImported
+                                                ? '2px solid #2563eb'
+                                                : isReady
+                                                  ? '1px solid #a7f3d0'
+                                                  : '1.5px solid #fcd34d',
+                                              boxShadow: isSelectedImported ? '0 6px 20px rgba(37,99,235,0.14)' : 'none',
+                                              display: 'flex',
+                                              flexDirection: 'column',
+                                              gap: isSelectedImported ? '12px' : '0px',
+                                              transition: 'all 0.15s ease'
+                                            }}
+                                          >
+                                            <div
+                                              style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '10px',
+                                                flexWrap: 'wrap'
+                                              }}
+                                            >
+                                              <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                  <span
+                                                    style={{
+                                                      fontSize: isSelectedImported ? '14px' : '12px',
+                                                      fontWeight: isSelectedImported ? 800 : 700,
+                                                      color: isSelectedImported ? '#1d4ed8' : '#0f172a'
+                                                    }}
+                                                  >
+                                                    {ds.name}
+                                                  </span>
+                                                  <span
+                                                    style={{
+                                                      fontSize: '10px',
+                                                      fontWeight: 800,
+                                                      padding: '1px 7px',
+                                                      borderRadius: '999px',
+                                                      background: isReady ? '#d1fae5' : '#fef3c7',
+                                                      color: isReady ? '#047857' : '#b45309',
+                                                      border: isReady ? '1px solid #6ee7b7' : '1px solid #fcd34d'
+                                                    }}
+                                                  >
+                                                    {isReady ? '🟢 พร้อมใช้ (Cleansed)' : '🟡 ข้อมูลดิบ (รอ Clean)'}
+                                                  </span>
+                                                  <span
+                                                    style={{
+                                                      fontSize: '10px',
+                                                      fontWeight: 700,
+                                                      padding: '1px 6px',
+                                                      borderRadius: '999px',
+                                                      background: '#eff6ff',
+                                                      color: '#1d4ed8'
+                                                    }}
+                                                  >
+                                                    📥 นำเข้าเอง
+                                                  </span>
+                                                </div>
+                                                <div style={{ fontSize: '11px', color: isSelectedImported ? '#3b82f6' : '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                  <span>
+                                                    {Number(ds.rowCount || 0).toLocaleString()} แถว • {Number(ds.columnCount || 0)} คอลัมน์ • {ds.sourceType || 'CSV/Excel'} • PostgreSQL DB-MDC
+                                                  </span>
+                                                </div>
+                                              </div>
+
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                                {!isReady && (
+                                                  <button
+                                                    type="button"
+                                                    disabled={isBusy}
+                                                    onClick={() => handleCleanseMdcDataset(ds, domain.domainTitle)}
+                                                    style={{
+                                                      background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                                                      color: '#ffffff',
+                                                      border: 'none',
+                                                      padding: '4px 10px',
+                                                      borderRadius: '7px',
+                                                      fontSize: '11px',
+                                                      fontWeight: 800,
+                                                      cursor: isBusy ? 'wait' : 'pointer',
+                                                      opacity: isBusy ? 0.7 : 1
+                                                    }}
+                                                  >
+                                                    {isBusy ? 'กำลัง Clean...' : '⚡ Clean 6 ขั้นตอน'}
+                                                  </button>
+                                                )}
                                                 <button
                                                   type="button"
-                                                  onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                                  onClick={() => handleOpenMdcImportedDatasetPreview(ds, domain.domainTitle, 'before')}
+                                                  style={{
+                                                    background: isSelectedImported && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
+                                                    color: isSelectedImported && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
+                                                    border: '1px solid #fecaca',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  ก่อนเตรียมข้อมูล
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenMdcImportedDatasetPreview(ds, domain.domainTitle, 'after')}
+                                                  style={{
+                                                    background: isSelectedImported && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
+                                                    color: isSelectedImported && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
+                                                    border: '1px solid #a7f3d0',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  หลังเตรียมข้อมูล
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenMdcImportedDatasetPreview(ds, domain.domainTitle, 'compare')}
+                                                  style={{
+                                                    background: isSelectedImported && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
+                                                    color: isSelectedImported && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
+                                                    border: '1px solid #ddd6fe',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  เทียบก่อน-หลัง
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenMdcImportedDatasetPreview(ds, domain.domainTitle, 'summary')}
+                                                  style={{
+                                                    background: isSelectedImported && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
+                                                    color: isSelectedImported && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
+                                                    border: '1px solid #bfdbfe',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  สรุป 6 ขั้นตอน
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteMdcImportedDataset(ds)}
                                                   style={{
                                                     background: '#ffffff',
-                                                    color: '#475569',
-                                                    border: '1px solid #cbd5e1',
-                                                    padding: '4px 8px',
+                                                    color: '#dc2626',
+                                                    border: '1px solid #fecaca',
+                                                    padding: '4px 7px',
                                                     borderRadius: '7px',
                                                     fontSize: '11px',
                                                     fontWeight: 700,
                                                     cursor: 'pointer',
                                                     display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: '3px'
+                                                    alignItems: 'center'
                                                   }}
+                                                  title="ลบชุดข้อมูลที่นำเข้านี้"
                                                 >
-                                                  <X size={12} />
-                                                  ปิด
+                                                  <Trash2 size={12} />
                                                 </button>
-                                              )}
+                                                {isSelectedImported && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setPreviewModal((prev) => ({ ...prev, isOpen: false }))}
+                                                    style={{
+                                                      background: '#ffffff',
+                                                      color: '#475569',
+                                                      border: '1px solid #cbd5e1',
+                                                      padding: '4px 8px',
+                                                      borderRadius: '7px',
+                                                      fontSize: '11px',
+                                                      fontWeight: 700,
+                                                      cursor: 'pointer',
+                                                      display: 'inline-flex',
+                                                      alignItems: 'center',
+                                                      gap: '3px'
+                                                    }}
+                                                  >
+                                                    <X size={12} />
+                                                    ปิด
+                                                  </button>
+                                                )}
+                                              </div>
                                             </div>
-                                          </div>
 
-                                          {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT DATASET CARD */}
-                                          {isSelectedTable && (
-                                            <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
-                                              <DatasetPrepBeforeAfterPanel
-                                                sourceMode="mdc_table"
-                                                datasetId={t.id}
-                                                displayName={t.name}
-                                                sourceAgency={`ศูนย์คุณธรรม (องค์การมหาชน) • ${domain.domainTitle}`}
-                                                accentTheme="blue"
-                                                initialTab={previewModal.activePrepTab || 'after'}
-                                              />
-                                            </div>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
+                                            {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY FOR USER-IMPORTED MDC DATASET */}
+                                            {isSelectedImported && (
+                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
+                                                <DatasetPrepBeforeAfterPanel
+                                                  sourceMode="external_rows"
+                                                  datasetId={ds.id}
+                                                  displayName={ds.name}
+                                                  sourceAgency={ds.sourceAgency || `ศูนย์คุณธรรม (องค์การมหาชน) • ${domain.domainTitle}`}
+                                                  externalRawRows={ds.rawDataSnippet || []}
+                                                  externalCleansedRows={ds.cleansedDataSnippet || []}
+                                                  accentTheme="blue"
+                                                  initialTab={previewModal.activePrepTab || 'compare'}
+                                                />
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -4241,7 +5167,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           ชุดข้อมูลภายนอกทั้งหมดที่ใช้ในการ Synergy (จัดหมวดหมู่ตามหน่วยงานเจ้าของข้อมูล)
                         </h3>
                         <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                          รวบรวมครบทุกตารางจากหน้า Synergy ทุกหัวข้อย่อยของเมนู ดัชนีคุณธรรม, ทุนชีวิต, Moral Credit และวิทยากรคุณธรรม ({poolDatasets.length} ตาราง • {totalPrimaryAgenciesCount} หน่วยงานหลัก)
+                          รวบรวมครบทุกตารางจากหน้า Synergy ทุกหัวข้อย่อยของเมนู ดัชนีคุณธรรม, ทุนชีวิต, Moral Credit และวิทยากรคุณธรรม ({externalPoolDatasets.length} ตาราง • {totalPrimaryAgenciesCount} หน่วยงานหลัก)
                         </p>
                       </div>
 
@@ -4269,7 +5195,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             boxShadow: externalDataFilter === 'all' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none'
                           }}
                         >
-                          ทั้งหมด ({poolDatasets.length})
+                          ทั้งหมด ({externalPoolDatasets.length})
                         </button>
 
                         <button
@@ -4312,7 +5238,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           title="คลังสำรองข้อมูลดิบต้นทาง (Raw Backup) ทั้งหมด — เก็บไว้ตรวจสอบและเปรียบเทียบไม่หายหลัง Cleansing"
                         >
                           <AlertTriangle size={13} color="#d97706" />
-                          <span>🟡 ข้อมูลดิบ ({poolDatasets.length})</span>
+                          <span>🟡 ข้อมูลดิบ ({externalPoolDatasets.length})</span>
                           {rawCount > 0 && (
                             <span
                               style={{
@@ -4352,7 +5278,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 800 }}>📦 คลังสำรองข้อมูลดิบต้นฉบับแบบอ่านอย่างเดียว (Read-only Raw Backup):</span>
                           <span>
-                            แสดงครบทั้ง <strong>{poolDatasets.length} ชุด</strong> (รอ Cleansing <strong>{rawCount}</strong> ชุด • คลีนแล้วเก็บต้นฉบับไว้เทียบ <strong>{readyCount}</strong> ชุด) — กด Cleansing แล้วข้อมูลไม่หาย สามารถเปิดดูเทียบก่อน-หลังและ Log 6 ขั้นตอนได้ตลอดเวลา
+                            แสดงครบทั้ง <strong>{externalPoolDatasets.length} ชุด</strong> (รอ Cleansing <strong>{rawCount}</strong> ชุด • คลีนแล้วเก็บต้นฉบับไว้เทียบ <strong>{readyCount}</strong> ชุด) — กด Cleansing แล้วข้อมูลไม่หาย สามารถเปิดดูเทียบก่อน-หลังและ Log 6 ขั้นตอนได้ตลอดเวลา
                           </span>
                         </div>
                       </div>
@@ -4391,7 +5317,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             cursor: 'pointer'
                           }}
                         >
-                          📌 ทั้งหมด ({poolDatasets.length})
+                          📌 ทั้งหมด ({externalPoolDatasets.length})
                         </button>
 
                         {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
@@ -5448,12 +6374,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           cursor: 'pointer'
                         }}
                       >
-                        {availableDomainSpatialTables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.id.includes('regional') ? '📍 [เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '📍 [เชิงพื้นที่] '}
-                            {t.name} ({t.rowCount} แถว • {t.engine})
-                          </option>
-                        ))}
+                        <optgroup label={`🏛️ ชุดข้อมูลหลักในโดเมนนี้ (${availableDomainSpatialTables.length} ตาราง)`}>
+                          {availableDomainSpatialTables.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.id.includes('regional') ? '📍 [เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '📍 [เชิงพื้นที่] '}
+                              {t.name} ({t.rowCount} แถว • {t.engine})
+                            </option>
+                          ))}
+                        </optgroup>
+                        {otherImportedMdcTables.length > 0 && (
+                          <optgroup label={`✨ ชุดข้อมูลศูนย์คุณธรรมที่นำเข้าเพิ่มเติมจากหัวข้ออื่น (${otherImportedMdcTables.length} ตาราง)`}>
+                            {otherImportedMdcTables.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                [{t.topicTitle}] {t.name} ({t.rowCount} แถว • {t.engine})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
                     </div>
 
@@ -5498,7 +6435,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         value={currentInitiative.externalTableIds[0] || ''}
                         onChange={(e) => {
                           const selectedId = e.target.value;
-                          const selectedDs = poolDatasets.find((d) => d.id === selectedId);
+                          const selectedDs = externalPoolDatasets.find((d) => d.id === selectedId);
                           if (selectedDs) {
                             currentInitiative.externalTableIds = [selectedId];
                             currentInitiative.title = `${currentDimension.title} x ${selectedDs.name.replace(/สถิติ|\(.*\)/g, '').trim()}`;
@@ -5520,7 +6457,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           cursor: 'pointer'
                         }}
                       >
-                        {poolDatasets
+                        {externalPoolDatasets
                           .filter((d) => d.isReadyForSynergy)
                           .map((d) => (
                             <option key={d.id} value={d.id}>
