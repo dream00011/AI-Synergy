@@ -1165,19 +1165,19 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                       transition: 'all 0.16s ease'
                     }}
                   >
-                    {/* Main Row: Left Title | Middle Task Bar | Right 2 Icon Sub-Buttons */}
+                    {/* Main Row: Fixed 3-Column Grid (Left Title | Middle Task Bar | Right Equal-Width 2 Icon Sub-Buttons) */}
                     <div
                       style={{
                         padding: '10px 14px',
-                        display: 'flex',
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(220px, 1fr) 220px 248px',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: '12px'
+                        gap: '16px',
+                        overflowX: 'auto'
                       }}
                     >
                       {/* Left: Step Title */}
-                      <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                      <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
                           {s.title}
                         </div>
@@ -1186,12 +1186,10 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         </div>
                       </div>
 
-                      {/* Middle: Task Bar */}
+                      {/* Middle: Task Bar (Fixed Column — Aligned Pixel-for-Pixel Across All 6 Steps) */}
                       <div
                         style={{
-                          flex: '1 1 170px',
-                          minWidth: '150px',
-                          maxWidth: '280px',
+                          width: '100%',
                           display: 'flex',
                           alignItems: 'center',
                           gap: '8px'
@@ -1226,6 +1224,9 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             border: '1px solid #a7f3d0',
                             padding: '1px 7px',
                             borderRadius: '999px',
+                            minWidth: '46px',
+                            textAlign: 'center',
+                            boxSizing: 'border-box',
                             flexShrink: 0
                           }}
                         >
@@ -1233,15 +1234,24 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         </span>
                       </div>
 
-                      {/* Right: 2 Expandable Icon Sub-Buttons (Actions & Detailed Output) */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, flexWrap: 'wrap' }}>
+                      {/* Right: 2 Equal-Width Expandable Icon Sub-Buttons (Actions & Detailed Output) */}
+                      <div
+                        style={{
+                          width: '100%',
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: '8px',
+                          alignItems: 'center'
+                        }}
+                      >
                         <button
                           type="button"
                           aria-expanded={isActionsOpen}
                           title="ดูรายละเอียด สิ่งที่ได้ดำเนินการในชุดข้อมูลนี้"
                           onClick={() => toggleStepDetailPanel(s.stepNumber, 'actions')}
                           style={{
-                            padding: '5px 10px',
+                            width: '100%',
+                            padding: '5px 9px',
                             borderRadius: '8px',
                             border: isActionsOpen ? '1.5px solid #4f46e5' : '1px solid #c7d2fe',
                             background: isActionsOpen ? '#4f46e5' : '#eef2ff',
@@ -1251,25 +1261,31 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             cursor: 'pointer',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '5px',
+                            justifyContent: 'space-between',
+                            gap: '4px',
+                            boxSizing: 'border-box',
                             transition: 'all 0.14s ease'
                           }}
                         >
-                          <Settings2 size={13} />
-                          <span>ดำเนินการ</span>
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 800,
-                              padding: '0 5px',
-                              borderRadius: '999px',
-                              background: isActionsOpen ? 'rgba(255,255,255,0.22)' : '#e0e7ff',
-                              color: isActionsOpen ? '#ffffff' : '#3730a3'
-                            }}
-                          >
-                            {s.actionsPerformed.length}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+                            <Settings2 size={13} style={{ flexShrink: 0 }} />
+                            <span>ดำเนินการ</span>
                           </span>
-                          {isActionsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '0 5px',
+                                borderRadius: '999px',
+                                background: isActionsOpen ? 'rgba(255,255,255,0.22)' : '#e0e7ff',
+                                color: isActionsOpen ? '#ffffff' : '#3730a3'
+                              }}
+                            >
+                              {s.actionsPerformed.length}
+                            </span>
+                            {isActionsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          </span>
                         </button>
 
                         <button
@@ -1278,7 +1294,8 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                           title="ดูรายละเอียด ผลลัพธ์ที่ได้ (ระบุแถว คอลัมน์ และค่าเดิม → ค่าใหม่)"
                           onClick={() => toggleStepDetailPanel(s.stepNumber, 'output')}
                           style={{
-                            padding: '5px 10px',
+                            width: '100%',
+                            padding: '5px 9px',
                             borderRadius: '8px',
                             border: isOutputOpen ? '1.5px solid #059669' : '1px solid #a7f3d0',
                             background: isOutputOpen ? '#059669' : '#ecfdf5',
@@ -1288,13 +1305,17 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             cursor: 'pointer',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '5px',
+                            justifyContent: 'space-between',
+                            gap: '4px',
+                            boxSizing: 'border-box',
                             transition: 'all 0.14s ease'
                           }}
                         >
-                          <CheckCircle2 size={13} />
-                          <span>ผลลัพธ์</span>
-                          {changeList.length > 0 && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+                            <CheckCircle2 size={13} style={{ flexShrink: 0 }} />
+                            <span>ผลลัพธ์</span>
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
                             <span
                               style={{
                                 fontSize: '10px',
@@ -1307,8 +1328,8 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             >
                               {changeList.length}
                             </span>
-                          )}
-                          {isOutputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                            {isOutputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          </span>
                         </button>
                       </div>
                     </div>

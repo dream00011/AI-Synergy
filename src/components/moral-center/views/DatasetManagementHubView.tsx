@@ -4912,6 +4912,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   >
                                                     {ds.name}
                                                   </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteMdcImportedDataset(ds)}
+                                                    style={{
+                                                      background: '#ffffff',
+                                                      color: '#dc2626',
+                                                      border: '1px solid #fecaca',
+                                                      padding: '2px 5px',
+                                                      borderRadius: '6px',
+                                                      cursor: 'pointer',
+                                                      display: 'inline-flex',
+                                                      alignItems: 'center'
+                                                    }}
+                                                    title="ลบชุดข้อมูลที่นำเข้านี้"
+                                                  >
+                                                    <Trash2 size={11} />
+                                                  </button>
                                                   <span
                                                     style={{
                                                       fontSize: '10px',
@@ -5029,25 +5046,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   }}
                                                 >
                                                   เตรียมข้อมูล
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleDeleteMdcImportedDataset(ds)}
-                                                  style={{
-                                                    background: '#ffffff',
-                                                    color: '#dc2626',
-                                                    border: '1px solid #fecaca',
-                                                    padding: '4px 7px',
-                                                    borderRadius: '7px',
-                                                    fontSize: '11px',
-                                                    fontWeight: 700,
-                                                    cursor: 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center'
-                                                  }}
-                                                  title="ลบชุดข้อมูลที่นำเข้านี้"
-                                                >
-                                                  <Trash2 size={12} />
                                                 </button>
                                                 {isSelectedImported && (
                                                   <button
@@ -5530,61 +5528,37 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               {/* Expanded Agency Body (Website + Synergy Domain Tags + Dataset Cards) */}
                               {isExpanded && (
                                 <div style={{ padding: '14px 18px 18px 18px', borderTop: '1px solid #e2e8f0' }}>
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      justifyContent: 'space-between',
-                                      alignItems: 'center',
-                                      flexWrap: 'wrap',
-                                      gap: '8px',
-                                      marginBottom: '14px'
-                                    }}
-                                  >
-                                    <div>
-                                      {group.website && (
-                                        <a
-                                          href={group.website}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          style={{
-                                            fontSize: '12px',
-                                            color: '#0284c7',
-                                            textDecoration: 'none',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: '4px',
-                                            fontWeight: 600
-                                          }}
-                                        >
-                                          <Link2 size={12} />
-                                          {group.website}
-                                          <ExternalLink size={11} />
-                                        </a>
-                                      )}
+                                  {group.website && (
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        flexWrap: 'wrap',
+                                        gap: '8px',
+                                        marginBottom: '12px'
+                                      }}
+                                    >
+                                      <a
+                                        href={group.website}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        style={{
+                                          fontSize: '12px',
+                                          color: '#0284c7',
+                                          textDecoration: 'none',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          fontWeight: 600
+                                        }}
+                                      >
+                                        <Link2 size={12} />
+                                        {group.website}
+                                        <ExternalLink size={11} />
+                                      </a>
                                     </div>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                      {group.domains.map((domId) => {
-                                        const dMeta = SYNERGY_DOMAIN_META[domId];
-                                        return (
-                                          <span
-                                            key={domId}
-                                            style={{
-                                              fontSize: '10px',
-                                              fontWeight: 700,
-                                              color: dMeta.color,
-                                              background: dMeta.bg,
-                                              border: `1px solid ${dMeta.border}`,
-                                              padding: '2px 8px',
-                                              borderRadius: '10px'
-                                            }}
-                                          >
-                                            {dMeta.icon} {dMeta.shortLabel}
-                                          </span>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
+                                  )}
 
                                   {/* Datasets in this Agency (Single Column Vertical Stack matching MDC Core) */}
                                   <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
@@ -5635,7 +5609,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         flexWrap: 'wrap'
                                       }}
                                     >
-                                      {/* Left: Title + Status/Type + Metadata + Compact Domain Badges */}
+                                      {/* Left: Title + Delete Icon + Status/Type + Metadata */}
                                       <div style={{ minWidth: 0, flex: '1 1 320px' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                           <span
@@ -5649,6 +5623,29 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           >
                                             {ds.name}
                                           </span>
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              if (confirm(`คุณต้องการลบชุดข้อมูล "${ds.name}" ออกจากคลังกลางใช่หรือไม่?`)) {
+                                                await deleteCentralDatasetFromApi(ds.id);
+                                                await loadPoolData();
+                                                showToast(`🗑️ ลบชุดข้อมูล "${ds.name}" แล้ว`);
+                                              }
+                                            }}
+                                            style={{
+                                              background: '#ffffff',
+                                              border: '1px solid #fecaca',
+                                              borderRadius: '6px',
+                                              color: '#dc2626',
+                                              cursor: 'pointer',
+                                              padding: '2px 5px',
+                                              display: 'inline-flex',
+                                              alignItems: 'center'
+                                            }}
+                                            title="ลบชุดข้อมูลนี้"
+                                          >
+                                            <Trash2 size={11} />
+                                          </button>
                                           <span
                                             style={{
                                               fontSize: '10px',
@@ -5717,41 +5714,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           {ds.sourceAgency && ds.sourceAgency !== group.agency && (
                                             <span>
                                               • หน่วยงานร่วม: <strong style={{ color: '#475569' }}>{ds.sourceAgency}</strong>
-                                            </span>
-                                          )}
-                                          {catalogMeta.synergyDomains.length > 0 ? (
-                                            catalogMeta.synergyDomains.map((domId: DomainId) => {
-                                              const dMeta = SYNERGY_DOMAIN_META[domId];
-                                              return (
-                                                <span
-                                                  key={domId}
-                                                  style={{
-                                                    fontSize: '10px',
-                                                    fontWeight: 700,
-                                                    color: dMeta.color,
-                                                    background: dMeta.bg,
-                                                    border: `1px solid ${dMeta.border}`,
-                                                    padding: '1px 6px',
-                                                    borderRadius: '6px'
-                                                  }}
-                                                >
-                                                  {dMeta.icon} {dMeta.shortLabel}
-                                                </span>
-                                              );
-                                            })
-                                          ) : (
-                                            <span
-                                              style={{
-                                                fontSize: '10px',
-                                                fontWeight: 700,
-                                                color: '#475569',
-                                                background: '#f1f5f9',
-                                                border: '1px solid #cbd5e1',
-                                                padding: '1px 6px',
-                                                borderRadius: '6px'
-                                              }}
-                                            >
-                                              📦 รอเชื่อม Synergy
                                             </span>
                                           )}
                                         </div>
@@ -5907,29 +5869,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             {isCleansingDatasetId === ds.id ? 'กำลังคลีน...' : '⚡ Cleansing'}
                                           </button>
                                         )}
-
-                                        <button
-                                          onClick={async () => {
-                                            if (confirm(`คุณต้องการลบชุดข้อมูล "${ds.name}" ออกจากคลังกลางใช่หรือไม่?`)) {
-                                              await deleteCentralDatasetFromApi(ds.id);
-                                              await loadPoolData();
-                                              showToast(`🗑️ ลบชุดข้อมูล "${ds.name}" แล้ว`);
-                                            }
-                                          }}
-                                          style={{
-                                            background: '#ffffff',
-                                            border: '1px solid #fecaca',
-                                            borderRadius: '7px',
-                                            color: '#dc2626',
-                                            cursor: 'pointer',
-                                            padding: '4px 7px',
-                                            display: 'inline-flex',
-                                            alignItems: 'center'
-                                          }}
-                                          title="ลบชุดข้อมูลนี้"
-                                        >
-                                          <Trash2 size={12} />
-                                        </button>
                                       </div>
                                     </div>
 
