@@ -370,7 +370,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [isTopicEditorOpen, setIsTopicEditorOpen] = useState<boolean>(false);
   const [editingMdcTopic, setEditingMdcTopic] = useState<MdcCoreTopicRecord | null>(null);
   const [isSavingMdcTopic, setIsSavingMdcTopic] = useState<boolean>(false);
-  const [isInlineNewTopicOpenInDrawer, setIsInlineNewTopicOpenInDrawer] = useState<boolean>(false);
   const [mdcDataStatusFilter, setMdcDataStatusFilter] = useState<'all' | 'ready' | 'raw'>('all');
   const mdcDrawerTopRef = useRef<HTMLDivElement | null>(null);
 
@@ -940,7 +939,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
   const handleSaveMdcTopic = async (
     payload: { id?: string; title: string; description: string; iconName: string; color: string },
-    mode: 'close' | 'select_in_drawer' | 'open_import' = 'close'
+    mode: 'close' | 'open_import' = 'close'
   ) => {
     setIsSavingMdcTopic(true);
     try {
@@ -952,10 +951,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       await loadPoolData();
       const savedTopic = res.topic;
       setExpandedMdcDomainCards((prev) => ({ ...prev, [savedTopic.id]: true }));
-      if (mode === 'select_in_drawer') {
-        setImportMeta((prev) => ({ ...prev, targetDomain: savedTopic.id }));
-        setIsInlineNewTopicOpenInDrawer(false);
-      } else if (mode === 'open_import') {
+      if (mode === 'open_import') {
         setIsTopicEditorOpen(false);
         setEditingMdcTopic(null);
         setImportDrawer('mdc_file');
@@ -1009,7 +1005,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setPoolViewSection('mdc_core');
     setIsTopicEditorOpen(false);
     setEditingMdcTopic(null);
-    setIsInlineNewTopicOpenInDrawer(false);
     setImportDrawer('mdc_file');
     setImportMeta((prev) => ({
       ...prev,
@@ -1502,7 +1497,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           : `📥 บันทึกชุดข้อมูลดิบ "${dsName}" เรียบร้อยแล้ว (สามารถกด Clean 6 ขั้นตอนได้ทุกเมื่อ)`
       );
       setImportDrawer('none');
-      setIsInlineNewTopicOpenInDrawer(false);
       setUploadedRawData(null);
       setCleansingResult(null);
       setSixStepReport(null);
@@ -2829,7 +2823,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </button>
                       </div>
 
-                      {/* Ingestion Topic Selector for MDC Core (Drop Down List: 4 System Topics + All Custom Topics + Create New Inline) */}
+                      {/* Ingestion Topic Selector for MDC Core (Drop Down List: 4 System Topics + All Custom Topics) */}
                       {importDrawer === 'mdc_file' && (() => {
                         const selectedTargetTopic =
                           allMdcTopics.find((t) => t.domainId === importMeta.targetDomain) || allMdcTopics[0];
@@ -2837,34 +2831,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         const customTopics = allMdcTopics.filter((t) => !t.isSystem);
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                              <label
-                                htmlFor="mdc-core-target-topic-select"
-                                style={{ fontSize: '12px', fontWeight: 800, color: '#1e3a8a', margin: 0 }}
-                              >
-                                🎯 เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย ({allMdcTopics.length} หัวข้อ):
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => setIsInlineNewTopicOpenInDrawer((prev) => !prev)}
-                                style={{
-                                  padding: '5px 12px',
-                                  borderRadius: '8px',
-                                  border: isInlineNewTopicOpenInDrawer ? '1.5px solid #0891b2' : '1.5px dashed #0284c7',
-                                  background: isInlineNewTopicOpenInDrawer ? '#0891b2' : '#f0f9ff',
-                                  color: isInlineNewTopicOpenInDrawer ? '#ffffff' : '#0369a1',
-                                  fontSize: '11px',
-                                  fontWeight: 800,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                              >
-                                <Plus size={13} />
-                                <span>{isInlineNewTopicOpenInDrawer ? 'ซ่อนฟอร์มสร้างหัวข้อใหม่' : '➕ สร้างหัวข้อใหม่...'}</span>
-                              </button>
-                            </div>
+                            <label
+                              htmlFor="mdc-core-target-topic-select"
+                              style={{ fontSize: '12px', fontWeight: 800, color: '#1e3a8a', margin: 0 }}
+                            >
+                              🎯 เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย ({allMdcTopics.length} หัวข้อ):
+                            </label>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                               {selectedTargetTopic && (
@@ -2889,14 +2861,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 id="mdc-core-target-topic-select"
                                 aria-label="เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย"
                                 value={selectedTargetTopic?.domainId || importMeta.targetDomain}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  if (val === '__CREATE_NEW_TOPIC__') {
-                                    setIsInlineNewTopicOpenInDrawer(true);
-                                    return;
-                                  }
-                                  setImportMeta({ ...importMeta, targetDomain: val });
-                                }}
+                                onChange={(e) => setImportMeta({ ...importMeta, targetDomain: e.target.value })}
                                 style={{
                                   width: '100%',
                                   padding: '10px 14px',
@@ -2927,18 +2892,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     ))}
                                   </optgroup>
                                 )}
-                                <option value="__CREATE_NEW_TOPIC__">➕ สร้างหัวข้อใหม่...</option>
                               </select>
                             </div>
-
-                            {isInlineNewTopicOpenInDrawer && (
-                              <MdcCoreTopicFormCard
-                                compact
-                                isSaving={isSavingMdcTopic}
-                                onSave={(payload) => handleSaveMdcTopic(payload, 'select_in_drawer')}
-                                onCancel={() => setIsInlineNewTopicOpenInDrawer(false)}
-                              />
-                            )}
                           </div>
                         );
                       })()}
@@ -4198,14 +4153,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         boxShadow: '0 4px 18px rgba(0,0,0,0.03)'
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', flexWrap: 'wrap', gap: '14px' }}>
                         <div>
-                          <h3 style={{ margin: '0 0 4px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                          <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
                             ข้อมูลของศูนย์คุณธรรม
                           </h3>
-                          <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                            จัดการหัวข้อและตารางข้อมูลภายในองค์กร รองรับเพิ่มหัวข้อใหม่, นำเข้าไฟล์ Excel/CSV, ทำความสะอาด 6 ขั้นตอน และเก็บข้อมูลดิบต้นทางไว้เปรียบเทียบก่อน-หลัง
-                          </p>
                         </div>
 
                         {/* Status Filter Subtabs for MDC Core: All vs Ready vs Raw Backup */}
@@ -4216,14 +4168,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             padding: '4px',
                             borderRadius: '10px',
                             gap: '4px',
-                            flexWrap: 'wrap'
+                            flexShrink: 0
                           }}
                         >
                           <button
                             type="button"
                             onClick={() => setMdcDataStatusFilter('all')}
                             style={{
-                              padding: '6px 12px',
+                              padding: '6px 14px',
                               borderRadius: '8px',
                               border: 'none',
                               background: mdcDataStatusFilter === 'all' ? '#ffffff' : 'transparent',
@@ -4231,6 +4183,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               fontSize: '12px',
                               fontWeight: 700,
                               cursor: 'pointer',
+                              whiteSpace: 'nowrap',
                               boxShadow: mdcDataStatusFilter === 'all' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none'
                             }}
                           >
@@ -4241,7 +4194,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             type="button"
                             onClick={() => setMdcDataStatusFilter('ready')}
                             style={{
-                              padding: '6px 12px',
+                              padding: '6px 14px',
                               borderRadius: '8px',
                               border: 'none',
                               background: mdcDataStatusFilter === 'ready' ? '#ffffff' : 'transparent',
@@ -4249,6 +4202,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               fontSize: '12px',
                               fontWeight: 700,
                               cursor: 'pointer',
+                              whiteSpace: 'nowrap',
                               boxShadow: mdcDataStatusFilter === 'ready' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
                               display: 'flex',
                               alignItems: 'center',
@@ -4263,7 +4217,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             type="button"
                             onClick={() => setMdcDataStatusFilter('raw')}
                             style={{
-                              padding: '6px 12px',
+                              padding: '6px 14px',
                               borderRadius: '8px',
                               border: 'none',
                               background: mdcDataStatusFilter === 'raw' ? '#ffffff' : 'transparent',
@@ -4271,6 +4225,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               fontSize: '12px',
                               fontWeight: 700,
                               cursor: 'pointer',
+                              whiteSpace: 'nowrap',
                               boxShadow: mdcDataStatusFilter === 'raw' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
                               display: 'flex',
                               alignItems: 'center',
@@ -4371,55 +4326,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           <span style={{ fontSize: '12px', color: '#64748b' }}>
                             สร้างหัวข้อใหม่เพื่อนำเข้าไฟล์ <strong>CSV / Excel</strong> และเตรียมข้อมูล 6 ขั้นตอน (ปัจจุบันมี {allMdcTopics.length} หัวข้อ • {mdcTotalTablesCount} ตาราง)
                           </span>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next: Record<string, boolean> = {};
-                              filteredMdcDomains.forEach((d) => {
-                                next[d.domainId] = true;
-                              });
-                              setExpandedMdcDomainCards(next);
-                            }}
-                            style={{
-                              padding: '5px 11px',
-                              borderRadius: '8px',
-                              border: '1px solid #cbd5e1',
-                              background: '#ffffff',
-                              color: '#334155',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px'
-                            }}
-                          >
-                            <ChevronDown size={13} />
-                            ขยายทั้งหมด
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setExpandedMdcDomainCards({})}
-                            style={{
-                              padding: '5px 11px',
-                              borderRadius: '8px',
-                              border: '1px solid #cbd5e1',
-                              background: '#ffffff',
-                              color: '#64748b',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px'
-                            }}
-                          >
-                            <ChevronUp size={13} />
-                            ย่อทั้งหมด
-                          </button>
                         </div>
                       </div>
 
@@ -4535,31 +4441,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, flexWrap: 'wrap' }}>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenMdcImportForTopic(domain.domainId);
-                                    }}
-                                    style={{
-                                      padding: '5px 10px',
-                                      borderRadius: '8px',
-                                      border: '1px solid #93c5fd',
-                                      background: '#eff6ff',
-                                      color: '#1d4ed8',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px'
-                                    }}
-                                    title={`นำเข้าไฟล์ Excel/CSV เข้าหัวข้อ "${domain.domainTitle}"`}
-                                  >
-                                    <UploadCloud size={12} />
-                                    <span>นำเข้าไฟล์</span>
-                                  </button>
-
                                   {!domain.isSystem && (
                                     <>
                                       <button
