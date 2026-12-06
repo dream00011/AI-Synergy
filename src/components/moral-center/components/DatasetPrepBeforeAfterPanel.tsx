@@ -4,7 +4,6 @@ import {
   Search,
   Download,
   FileSpreadsheet,
-  FileText,
   ShieldCheck,
   AlertTriangle,
   CheckCircle2,
@@ -16,8 +15,6 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
-  Terminal,
-  BookOpen,
   RotateCcw,
   Lock,
   Columns2,
@@ -33,7 +30,6 @@ import {
   loadRawSourceOverride,
   downloadRowsAsCsv,
   downloadRowsAsXlsx,
-  downloadPrepLogFile,
   type SixStepPrepReport
 } from '../data/sixStepDataPrepEngine';
 
@@ -852,26 +848,6 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                   }}
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => downloadPrepLogFile(report)}
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid #93c5fd',
-                  background: '#eff6ff',
-                  color: '#1d4ed8',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                <FileText size={12} />
-                <span>Log (.log)</span>
-              </button>
             </div>
           </div>
 
@@ -1097,7 +1073,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
       )}
 
       {/* =================================================================
-          3. VIEW C: 6-STEP SUMMARY TABLE, RECONCILIATION, LOG FILE & DATA DICTIONARY
+          3. VIEW C: 6-STEP SUMMARY & RECONCILIATION OVERVIEW
       ================================================================= */}
       {activeTab === 'summary' && (
         <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -1124,27 +1100,6 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                 ต้นฉบับ <strong>{report.reconciliation.rawRowCount}</strong> แถว − ลบซ้ำ <strong>{report.reconciliation.duplicateRowsRemoved}</strong> แถว − ตัดแถวผลรวม (Total) <strong>{report.reconciliation.totalSummaryRowsRemoved}</strong> แถว = <strong>{report.reconciliation.cleanRowCount}</strong> แถวพร้อมใช้ • เวอร์ชัน <code>{report.cleanCsvFileName}</code>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={() => downloadPrepLogFile(report)}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '9px',
-                border: '1px solid #93c5fd',
-                background: '#eff6ff',
-                color: '#1d4ed8',
-                fontSize: '12px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <FileText size={13} />
-              <span>ดาวน์โหลด Log File (.log)</span>
-            </button>
           </div>
 
           {/* 6-Step Overview Interactive Rows (Title | Task Bar | 3 Expandable Icon Sub-Buttons) */}
@@ -1478,124 +1433,6 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                   </div>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Numeric Reconciliation Checks (if numeric columns exist) */}
-          {report.reconciliation.numericChecks.length > 0 && (
-            <div>
-              <h5 style={{ margin: '0 0 8px 0', fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
-                🧮 ตารางกระทบยอดตัวเลขหลัก (Step 6 Numeric Reconciliation: ต้นฉบับสุทธิ vs หลัง Cleansing)
-              </h5>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '10px' }}>
-                {report.reconciliation.numericChecks.map((nc) => (
-                  <div
-                    key={nc.column}
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '10px',
-                      border: nc.matched ? '1px solid #bbf7d0' : '1px solid #fde68a',
-                      background: nc.matched ? '#f0fdf4' : '#fffbeb',
-                      fontSize: '12px'
-                    }}
-                  >
-                    <div style={{ fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>{nc.column}</div>
-                    <div style={{ color: '#475569', fontSize: '11px' }}>
-                      ยอดต้นฉบับสุทธิ: <strong>{nc.rawEligibleSum.toLocaleString()}</strong>
-                    </div>
-                    <div style={{ color: '#065f46', fontSize: '11px' }}>
-                      ยอดหลังคลีน: <strong>{nc.cleanSum.toLocaleString()}</strong> ({nc.matched ? '✅ ตรงกัน 100%' : `⚠️ ต่าง ${nc.diff}`})
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Execution Log File List */}
-          <div>
-            <h5 style={{ margin: '0 0 8px 0', fontSize: '13px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Terminal size={14} color="#0f172a" />
-              <span>รายการ Log File การดำเนินการแต่ละขั้นตอน ({report.logEntries.length} รายการ)</span>
-            </h5>
-            <div
-              style={{
-                background: '#0f172a',
-                color: '#e2e8f0',
-                borderRadius: '11px',
-                padding: '12px 14px',
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                fontSize: '11px',
-                lineHeight: '1.65',
-                maxHeight: '220px',
-                overflowY: 'auto'
-              }}
-            >
-              {report.logEntries.map((entry) => {
-                const badgeColor =
-                  entry.level === 'SUCCESS'
-                    ? '#34d399'
-                    : entry.level === 'SECURITY'
-                      ? '#f472b6'
-                      : entry.level === 'WARN'
-                        ? '#fbbf24'
-                        : '#38bdf8';
-                return (
-                  <div key={entry.id} style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', borderBottom: '1px solid rgba(148,163,184,0.12)', padding: '3px 0' }}>
-                    <span style={{ color: '#94a3b8', flexShrink: 0 }}>[{entry.timestamp}]</span>
-                    <span style={{ color: '#cbd5e1', fontWeight: 700, flexShrink: 0 }}>[STEP {entry.stepNumber}/6]</span>
-                    <span style={{ color: badgeColor, fontWeight: 800, flexShrink: 0 }}>[{entry.level}]</span>
-                    <span style={{ color: '#f8fafc' }}>{entry.message}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Data Dictionary Table (Step 3) */}
-          <div>
-            <h5 style={{ margin: '0 0 8px 0', fontSize: '13px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <BookOpen size={14} color="#7c3aed" />
-              <span>พจนานุกรมข้อมูล (Step 3 Data Dictionary — {report.dataDictionary.length} คอลัมน์)</span>
-            </h5>
-            <div style={{ overflowX: 'auto', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc', borderBottom: '1.5px solid #e2e8f0' }}>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>คอลัมน์</th>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>ชนิดข้อมูล (ดิบ → สะอาด)</th>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>ค่าว่าง (%)</th>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>Min – Max / ตัวอย่าง</th>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>หน่วยวัด</th>
-                    <th style={{ padding: '8px 10px', fontWeight: 800, color: '#0f172a' }}>ความหมาย / สถานะ PII</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.dataDictionary.map((col, idx) => (
-                    <tr key={col.columnName} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fcfcfd' }}>
-                      <td style={{ padding: '7px 10px', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {col.columnName}
-                        {col.isPii && (
-                          <span style={{ marginLeft: '5px', fontSize: '9px', background: '#dbeafe', color: '#1d4ed8', padding: '1px 5px', borderRadius: '4px' }}>
-                            🔒 PII Masked
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ padding: '7px 10px', color: '#475569', whiteSpace: 'nowrap', fontFamily: 'monospace' }}>
-                        {col.rawType} → <strong>{col.cleanType}</strong>
-                      </td>
-                      <td style={{ padding: '7px 10px', color: col.missingCount > 0 ? '#d97706' : '#059669', fontWeight: 700 }}>
-                        {col.missingCount} ({col.missingPct}%)
-                      </td>
-                      <td style={{ padding: '7px 10px', color: '#334155', whiteSpace: 'nowrap' }}>
-                        {col.minValue !== '-' ? `${col.minValue} – ${col.maxValue}` : col.sampleValue}
-                      </td>
-                      <td style={{ padding: '7px 10px', color: '#475569', whiteSpace: 'nowrap' }}>{col.unit}</td>
-                      <td style={{ padding: '7px 10px', color: '#334155' }}>{col.meaning}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           </div>
         </div>

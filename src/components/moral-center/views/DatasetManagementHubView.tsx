@@ -2787,7 +2787,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               {importDrawer === 'mdc_file' ? '🏛️ นำเข้าชุดข้อมูลของศูนย์คุณธรรม (MDC Core Data Ingestion)' : '📂 นำเข้าชุด File ข้อมูลภายนอก (External File Ingestion)'}
                             </h4>
                             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                              รองรับไฟล์ Excel (.xlsx, .xls) และ CSV พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ, เตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน & Log File
+                              รองรับไฟล์ Excel (.xlsx, .xls) และ CSV พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ และเตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน
                             </p>
                           </div>
                         </div>

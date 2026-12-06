@@ -2,15 +2,12 @@ import React from 'react';
 import {
   CheckCircle2,
   RefreshCw,
-  FileText,
   Download,
   FileSpreadsheet,
-  Terminal,
   ShieldCheck,
   Layers
 } from 'lucide-react';
 import {
-  downloadPrepLogFile,
   downloadRowsAsCsv,
   downloadRowsAsXlsx,
   type SixStepPrepReport,
@@ -77,7 +74,6 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
   stepPercents,
   activeStepNumber,
   liveStatusText,
-  liveLogs,
   report
 }) => {
   const isFinished = !isRunning && Boolean(report) && overallProgress >= 100;
@@ -243,128 +239,7 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
         })}
       </div>
 
-      {/* Live Execution Log File List */}
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#0f172a' }}>
-            <Terminal size={14} color="#0f172a" />
-            <span>รายการ Log File การดำเนินการแต่ละขั้นตอน ({liveLogs.length} รายการ)</span>
-          </div>
-
-          {isFinished && report && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => downloadPrepLogFile(report)}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #93c5fd',
-                  background: '#eff6ff',
-                  color: '#1d4ed8',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                <FileText size={12} />
-                <span>โหลด Log (.log)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadRowsAsCsv(report.cleansedRows, report.cleanCsvFileName)}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#0f172a',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                <Download size={12} color="#0284c7" />
-                <span>โหลด .CSV พร้อมใช้</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => downloadRowsAsXlsx(report.cleansedRows, report.cleanXlsxFileName, 'Cleansed_Master')}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #86efac',
-                  background: '#f0fdf4',
-                  color: '#065f46',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                <FileSpreadsheet size={12} color="#059669" />
-                <span>โหลด .XLSX พร้อมใช้</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div
-          style={{
-            background: '#0f172a',
-            color: '#e2e8f0',
-            borderRadius: '11px',
-            padding: '12px 14px',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-            fontSize: '11px',
-            lineHeight: '1.6',
-            maxHeight: '210px',
-            overflowY: 'auto'
-          }}
-        >
-          {liveLogs.length === 0 ? (
-            <div style={{ color: '#94a3b8' }}>กำลังเตรียมเริ่มรัน Pipeline 6 ขั้นตอน...</div>
-          ) : (
-            liveLogs.map((entry) => {
-              const badgeColor =
-                entry.level === 'SUCCESS'
-                  ? '#34d399'
-                  : entry.level === 'SECURITY'
-                    ? '#f472b6'
-                    : entry.level === 'WARN'
-                      ? '#fbbf24'
-                      : '#38bdf8';
-              return (
-                <div
-                  key={entry.id}
-                  style={{
-                    display: 'flex',
-                    gap: '8px',
-                    alignItems: 'flex-start',
-                    borderBottom: '1px solid rgba(148,163,184,0.12)',
-                    padding: '3px 0'
-                  }}
-                >
-                  <span style={{ color: '#94a3b8', flexShrink: 0 }}>[{entry.timestamp}]</span>
-                  <span style={{ color: '#cbd5e1', fontWeight: 700, flexShrink: 0 }}>[STEP {entry.stepNumber}/6]</span>
-                  <span style={{ color: badgeColor, fontWeight: 800, flexShrink: 0 }}>[{entry.level}]</span>
-                  <span style={{ color: '#f8fafc' }}>{entry.message}</span>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Post-completion Summary Strip: Input -> Output Overview */}
+      {/* Post-completion Summary Strip: Reconciliation + Ready-to-Use Downloads */}
       {isFinished && report && (
         <div
           style={{
@@ -386,9 +261,51 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
               <strong>กระทบยอด (Reconciliation):</strong> ต้นฉบับ {report.reconciliation.rawRowCount} แถว − ลบซ้ำ {report.reconciliation.duplicateRowsRemoved} − ตัดแถว Total {report.reconciliation.totalSummaryRowsRemoved} = <strong>{report.reconciliation.cleanRowCount} แถวพร้อมใช้</strong>
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#475569' }}>
-            <Layers size={13} color="#0284c7" />
-            <span>เวอร์ชันล็อก: <code>{report.cleanCsvFileName}</code></span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#475569', marginRight: '4px' }}>
+              <Layers size={13} color="#0284c7" />
+              <span>เวอร์ชันล็อก: <code>{report.cleanCsvFileName}</code></span>
+            </span>
+            <button
+              type="button"
+              onClick={() => downloadRowsAsCsv(report.cleansedRows, report.cleanCsvFileName)}
+              style={{
+                padding: '5px 10px',
+                borderRadius: '7px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#0f172a',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Download size={12} color="#0284c7" />
+              <span>โหลด .CSV พร้อมใช้</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadRowsAsXlsx(report.cleansedRows, report.cleanXlsxFileName, 'Cleansed_Master')}
+              style={{
+                padding: '5px 10px',
+                borderRadius: '7px',
+                border: '1px solid #86efac',
+                background: '#f0fdf4',
+                color: '#065f46',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <FileSpreadsheet size={12} color="#059669" />
+              <span>โหลด .XLSX พร้อมใช้</span>
+            </button>
           </div>
         </div>
       )}
