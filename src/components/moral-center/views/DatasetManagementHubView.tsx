@@ -192,7 +192,6 @@ export interface DatasetManagementHubViewProps {
 }
 
 export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> = ({
-  onNavigatePage,
   onOpenDatabaseTable
 }) => {
   // Top Navigation View Mode: 'repository' (คลังชุดข้อมูล) | 'synergy' (Synergy Studio)
@@ -2123,28 +2122,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
             >
               4 โดเมน
             </span>
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button
-            onClick={() => onNavigatePage('policy-1-1')}
-            style={{
-              background: 'rgba(255, 255, 255, 0.08)',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              color: '#e2e8f0',
-              padding: '10px 18px',
-              borderRadius: '12px',
-              fontSize: '13px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px'
-            }}
-          >
-            <ExternalLink size={15} />
-            ไปยังหน้าแดชบอร์ดหลัก
           </button>
         </div>
       </div>
