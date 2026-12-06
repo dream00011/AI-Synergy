@@ -5200,52 +5200,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     )}
 
-                    {/* ADD AGENCY BUTTON (LEFT) + SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
+                    {/* SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         gap: '10px',
                         flexWrap: 'wrap',
-                        marginBottom: isAgencyEditorOpen ? '14px' : '20px',
+                        marginBottom: '12px',
                         background: '#f8fafc',
                         padding: '12px 16px',
                         borderRadius: '14px',
                         border: '1px solid #e2e8f0'
                       }}
                     >
-                      {/* Far Left: Add Agency Button */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingExternalAgency(null);
-                          setIsAgencyEditorOpen((prev) => !prev);
-                          setImportDrawer('none');
-                        }}
-                        style={{
-                          height: '36px',
-                          padding: '0 16px',
-                          borderRadius: '10px',
-                          border: isAgencyEditorOpen && !editingExternalAgency ? '2px solid #047857' : '1.5px solid #059669',
-                          background: isAgencyEditorOpen && !editingExternalAgency ? '#047857' : 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                          color: '#ffffff',
-                          fontSize: '12px',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          whiteSpace: 'nowrap',
-                          boxShadow: '0 3px 10px rgba(5, 150, 105, 0.22)',
-                          transition: 'all 0.2s ease'
-                        }}
-                      >
-                        <Plus size={15} />
-                        <span>➕ เพิ่มหน่วยงาน</span>
-                      </button>
-
-                      {/* Middle: Search Box */}
-                      <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: '420px' }}>
+                      {/* Left: Search Box */}
+                      <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
                         <Search
                           size={14}
                           color="#94a3b8"
@@ -5331,6 +5301,56 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           );
                         })}
                       </select>
+                    </div>
+
+                    {/* ADD AGENCY ACTION BAR (BELOW SEARCH BAR, DIRECTLY ABOVE AGENCY LIST) */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        marginBottom: isAgencyEditorOpen ? '14px' : '18px',
+                        flexWrap: 'wrap',
+                        background: '#f8fafc',
+                        padding: '10px 14px',
+                        borderRadius: '14px',
+                        border: '1px solid #e2e8f0'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExternalAgency(null);
+                            setIsAgencyEditorOpen((prev) => !prev);
+                            setImportDrawer('none');
+                          }}
+                          style={{
+                            padding: '8px 16px',
+                            borderRadius: '10px',
+                            border: isAgencyEditorOpen && !editingExternalAgency ? '2px solid #047857' : '1.5px solid #059669',
+                            background: isAgencyEditorOpen && !editingExternalAgency ? '#047857' : 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                            color: '#ffffff',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            whiteSpace: 'nowrap',
+                            boxShadow: '0 3px 10px rgba(5, 150, 105, 0.22)',
+                            transition: 'all 0.2s ease'
+                          }}
+                        >
+                          <Plus size={15} />
+                          <span>➕ เพิ่มหน่วยงาน</span>
+                        </button>
+
+                        <span style={{ fontSize: '12px', color: '#64748b' }}>
+                          เพิ่มหน่วยงานพันธมิตรใหม่เพื่อรองรับการนำเข้าไฟล์ <strong>CSV / Excel</strong> และ <strong>API</strong> (ปัจจุบันมี {totalPrimaryAgenciesCount} หน่วยงาน • {externalPoolDatasets.length} ตาราง)
+                        </span>
+                      </div>
                     </div>
 
                     {/* INLINE CREATE / EDIT CUSTOM EXTERNAL AGENCY FORM CARD */}
