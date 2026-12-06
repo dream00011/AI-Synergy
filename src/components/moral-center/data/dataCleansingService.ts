@@ -738,3 +738,107 @@ export async function deleteMdcCoreTopicFromApi(
     return { ok: false, error: err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้' };
   }
 }
+
+// ============================================================================
+// CUSTOM EXTERNAL PARTNER AGENCIES (PostgreSQL DB-MDC via /api/pilot-*/external-agencies)
+// ============================================================================
+
+export interface ExternalPartnerAgencyRecord {
+  id: string;
+  name: string;
+  shortName: string;
+  website: string;
+  description: string;
+  isSystem?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+const LOCAL_EXTERNAL_AGENCIES_FALLBACK_KEY = 'mdc_custom_external_agencies_v1';
+
+function loadLocalFallbackExternalAgencies(): ExternalPartnerAgencyRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_EXTERNAL_AGENCIES_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalFallbackExternalAgencies(agencies: ExternalPartnerAgencyRecord[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_EXTERNAL_AGENCIES_FALLBACK_KEY, JSON.stringify(agencies));
+  } catch {}
+}
+
+export async function fetchExternalPartnerAgenciesFromApi(): Promise<ExternalPartnerAgencyRecord[]> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/external-agencies', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      const agencies: ExternalPartnerAgencyRecord[] = Array.isArray(data.agencies) ? data.agencies : [];
+      saveLocalFallbackExternalAgencies(agencies);
+      return agencies;
+    }
+  } catch (err) {
+    console.warn('fetchExternalPartnerAgenciesFromApi fallback:', err);
+  }
+  return loadLocalFallbackExternalAgencies();
+}
+
+export async function saveExternalPartnerAgencyToApi(
+  agency: Partial<ExternalPartnerAgencyRecord> & { name: string }
+): Promise<{ ok: boolean; agency?: ExternalPartnerAgencyRecord; error?: string }> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/external-agencies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(agency)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      const saved: ExternalPartnerAgencyRecord = data.agency || {
+        id: data.id || agency.id || `ext_agency_${Date.now()}`,
+        name: agency.name.trim(),
+        shortName: agency.shortName || '',
+        website: agency.website || '',
+        description: agency.description || '',
+        isSystem: false
+      };
+      const local = loadLocalFallbackExternalAgencies().filter((a) => a.id !== saved.id);
+      saveLocalFallbackExternalAgencies([...local, saved]);
+      return { ok: true, agency: saved };
+    }
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    console.warn('saveExternalPartnerAgencyToApi fallback:', err);
+    return { ok: false, error: err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้' };
+  }
+}
+
+export async function deleteExternalPartnerAgencyFromApi(
+  id: string,
+  deleteDatasets: boolean = false
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(
+      `/api/pilot-sqlite/external-agencies?id=${encodeURIComponent(id)}&deleteDatasets=${deleteDatasets ? '1' : '0'}`,
+      { method: 'DELETE', cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      const local = loadLocalFallbackExternalAgencies().filter((a) => a.id !== id);
+      saveLocalFallbackExternalAgencies(local);
+      return { ok: true };
+    }
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    console.warn('deleteExternalPartnerAgencyFromApi fallback:', err);
+    return { ok: false, error: err?.message || 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้' };
+  }
+}

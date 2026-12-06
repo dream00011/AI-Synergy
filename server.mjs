@@ -352,6 +352,17 @@ async function initMdcTables(pool) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS external_partner_agencies (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      short_name TEXT DEFAULT '',
+      website TEXT DEFAULT '',
+      description TEXT DEFAULT '',
+      is_system INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -4219,6 +4230,147 @@ async function handleApiRequest(req, res, urlObj) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, deleteDatasets, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 21. GET & POST & DELETE /api/pilot-sqlite/external-agencies (Custom External Partner Agencies stored strictly in PostgreSQL DB-MDC)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/external-agencies' || pathname === '/api/pilot-postgres/external-agencies')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const rows = (await pgMdcPool.query('SELECT * FROM external_partner_agencies ORDER BY created_at ASC')).rows;
+      const agencies = rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        shortName: r.short_name || '',
+        website: r.website || '',
+        description: r.description || '',
+        isSystem: Boolean(r.is_system),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, agencies, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/external-agencies' || pathname === '/api/pilot-postgres/external-agencies')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const name = String(b.name || b.agency || '').trim();
+      if (!name) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'กรุณาระบุชื่อหน่วยงาน' }));
+        return;
+      }
+      const rawId = String(b.id || '').trim();
+      const id = rawId
+        ? rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+        : `ext_agency_${Date.now()}`;
+      const shortName = String(b.shortName || b.short_name || '').trim().slice(0, 80);
+      const website = String(b.website || '').trim().slice(0, 300);
+      const description = String(b.description || '').trim().slice(0, 600);
+      const now = new Date().toISOString();
+
+      // Check existing record by id (if editing) & guard against duplicate names
+      const existingById = (await pgMdcPool.query('SELECT * FROM external_partner_agencies WHERE id = $1', [id])).rows[0];
+      if (existingById && Boolean(existingById.is_system)) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถแก้ไขหน่วยงานหลักของระบบได้' }));
+        return;
+      }
+      const dupCheck = (await pgMdcPool.query(
+        'SELECT id FROM external_partner_agencies WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) AND id != $2',
+        [name, id]
+      )).rows;
+      if (dupCheck.length > 0) {
+        res.statusCode = 409;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: `มีหน่วยงานชื่อ "${name}" อยู่ในระบบแล้ว` }));
+        return;
+      }
+
+      await pgMdcPool.query(`
+        INSERT INTO external_partner_agencies (id, name, short_name, website, description, is_system, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 0, $6, $7)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          short_name = EXCLUDED.short_name,
+          website = EXCLUDED.website,
+          description = EXCLUDED.description,
+          updated_at = EXCLUDED.updated_at
+      `, [id, name, shortName, website, description, now, now]);
+
+      // Keep any linked external datasets in central_dataset_pool synchronized if agency name/website changed
+      if (existingById && existingById.name) {
+        await pgMdcPool.query(
+          "UPDATE central_dataset_pool SET source_agency = $1, source_website = CASE WHEN $2 <> '' THEN $2 ELSE source_website END, updated_at = $3 WHERE COALESCE(category, 'external_agency') != 'mdc_core' AND source_agency = $4",
+          [name, website, now, existingById.name]
+        );
+      }
+
+      const agency = {
+        id,
+        name,
+        shortName,
+        website,
+        description,
+        isSystem: false,
+        createdAt: existingById?.created_at || now,
+        updatedAt: now
+      };
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, agency, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกหน่วยงานภายนอกสำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/external-agencies' || pathname === '/api/pilot-postgres/external-agencies')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const id = String(urlObj.searchParams.get('id') || '').trim();
+      const deleteDatasets = urlObj.searchParams.get('deleteDatasets') === '1' || urlObj.searchParams.get('deleteDatasets') === 'true';
+      if (!id) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing agency id' }));
+        return;
+      }
+      const existing = (await pgMdcPool.query('SELECT * FROM external_partner_agencies WHERE id = $1', [id])).rows[0];
+      if (existing && Boolean(existing.is_system)) {
+        res.statusCode = 403;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถลบหน่วยงานหลักของระบบได้' }));
+        return;
+      }
+      await pgMdcPool.query('DELETE FROM external_partner_agencies WHERE id = $1', [id]);
+      if (deleteDatasets && existing?.name) {
+        await pgMdcPool.query(
+          "DELETE FROM central_dataset_pool WHERE COALESCE(category, 'external_agency') != 'mdc_core' AND source_agency = $1",
+          [existing.name]
+        );
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, deleteDatasets, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบหน่วยงานภายนอกสำเร็จ' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

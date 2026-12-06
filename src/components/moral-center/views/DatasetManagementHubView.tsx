@@ -114,7 +114,11 @@ import {
   fetchMdcCoreTopicsFromApi,
   saveMdcCoreTopicToApi,
   deleteMdcCoreTopicFromApi,
-  type MdcCoreTopicRecord
+  type MdcCoreTopicRecord,
+  fetchExternalPartnerAgenciesFromApi,
+  saveExternalPartnerAgencyToApi,
+  deleteExternalPartnerAgencyFromApi,
+  type ExternalPartnerAgencyRecord
 } from '../data/dataCleansingService';
 import {
   runSixStepDataPrepPipeline,
@@ -124,6 +128,7 @@ import {
 import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfterPanel';
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
+import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
 
@@ -362,8 +367,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     cleanImmediately: true,
     apiKey: ''
   });
-  const [agencySelectMode, setAgencySelectMode] = useState<'existing' | 'new'>('existing');
-
   // Custom MDC Core Topics (Stored in PostgreSQL DB-MDC via /api/pilot-*/mdc-topics)
   const [customMdcTopics, setCustomMdcTopics] = useState<MdcCoreTopicRecord[]>([]);
   const [isTopicEditorOpen, setIsTopicEditorOpen] = useState<boolean>(false);
@@ -371,6 +374,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [isSavingMdcTopic, setIsSavingMdcTopic] = useState<boolean>(false);
   const [mdcDataStatusFilter, setMdcDataStatusFilter] = useState<'all' | 'ready' | 'raw'>('all');
   const mdcDrawerTopRef = useRef<HTMLDivElement | null>(null);
+
+  // Custom External Partner Agencies (Stored in PostgreSQL DB-MDC via /api/pilot-*/external-agencies)
+  const [customExternalAgencies, setCustomExternalAgencies] = useState<ExternalPartnerAgencyRecord[]>([]);
+  const [isAgencyEditorOpen, setIsAgencyEditorOpen] = useState<boolean>(false);
+  const [editingExternalAgency, setEditingExternalAgency] = useState<ExternalPartnerAgencyRecord | null>(null);
+  const [isSavingExternalAgency, setIsSavingExternalAgency] = useState<boolean>(false);
 
   // Filter in Part 2 External Datasets: 'all' | 'ready' | 'raw'
   const [externalDataFilter, setExternalDataFilter] = useState<'all' | 'ready' | 'raw'>('all');
@@ -444,19 +453,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return unsub;
   }, []);
 
-  // Load Database State (Central Pool, API Schedules & Custom MDC Core Topics)
+  // Load Database State (Central Pool, API Schedules, Custom MDC Core Topics & Custom External Agencies)
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched, mdcTopics] = await Promise.all([
+      const [ds, sched, mdcTopics, extAgencies] = await Promise.all([
         fetchCentralDatasetsFromApi(),
         fetchApiSchedulesFromApi(),
-        fetchMdcCoreTopicsFromApi()
+        fetchMdcCoreTopicsFromApi(),
+        fetchExternalPartnerAgenciesFromApi()
       ]);
       syncDynamicCentralPoolDatasetsToRegistry(ds);
       setPoolDatasets(ds);
       setApiSchedules(sched);
       setCustomMdcTopics(mdcTopics);
+      setCustomExternalAgencies(extAgencies);
     } catch (e) {
       console.warn('Failed loading pool data from PostgreSQL/SQLite:', e);
     } finally {
@@ -803,14 +814,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // All MDC internal topics (4 built-in + custom topics) shown directly in the collapsible list
   const filteredMdcDomains = allMdcTopics;
 
-  // Total unique Primary Agencies across all external datasets
+  // Total unique Primary Agencies across all external datasets + user-added custom agencies
   const totalPrimaryAgenciesCount = useMemo(() => {
     const agencies = new Set<string>();
     for (const ds of externalPoolDatasets) {
       agencies.add(resolveExternalDatasetCatalogInfo(ds).primaryAgency);
     }
+    for (const ag of customExternalAgencies) {
+      if (ag.name?.trim()) agencies.add(ag.name.trim());
+    }
     return agencies.size;
-  }, [externalPoolDatasets]);
+  }, [externalPoolDatasets, customExternalAgencies]);
 
   // Domain counts for the 4 Synergy Menu filter chips in External Datasets
   const externalDomainCounts = useMemo(() => {
@@ -829,9 +843,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return counts;
   }, [externalPoolDatasets]);
 
-  // Existing unique external agencies from Central Pool (18 primary agencies + any user-added agencies)
+  // Existing unique external agencies from Central Pool + PostgreSQL external_partner_agencies
   const existingExternalAgencies = useMemo(() => {
-    const map: Record<string, { agency: string; website: string; count: number }> = {};
+    const map: Record<string, { agency: string; website: string; count: number; isCustom: boolean }> = {};
     for (const ds of externalPoolDatasets) {
       const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
       const name = (catalogMeta.primaryAgency || ds.sourceAgency || '').trim();
@@ -840,7 +854,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         map[name] = {
           agency: name,
           website: catalogMeta.agencyWebsite || ds.sourceWebsite || '',
-          count: 0
+          count: 0,
+          isCustom: false
         };
       }
       if (!map[name].website && (catalogMeta.agencyWebsite || ds.sourceWebsite)) {
@@ -848,12 +863,31 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
       map[name].count += 1;
     }
+    for (const ag of customExternalAgencies) {
+      const name = (ag.name || '').trim();
+      if (!name) continue;
+      if (!map[name]) {
+        map[name] = {
+          agency: name,
+          website: ag.website || '',
+          count: 0,
+          isCustom: !ag.isSystem
+        };
+      } else {
+        if (!map[name].website && ag.website) map[name].website = ag.website;
+        if (!ag.isSystem) map[name].isCustom = true;
+      }
+    }
     return Object.values(map).sort((a, b) => a.agency.localeCompare(b.agency, 'th'));
-  }, [externalPoolDatasets]);
+  }, [externalPoolDatasets, customExternalAgencies]);
 
-  // Grouped external datasets by Primary Agency, 4 Synergy Menus filter, status filter, and search
+  // Grouped external datasets by Primary Agency (+ custom empty agencies), Synergy menu filter, status filter, and search
   const agencyGroupedDatasets = useMemo(() => {
     const searchQ = externalAgencySearch.trim().toLowerCase();
+    const customAgencyByName = new Map<string, ExternalPartnerAgencyRecord>();
+    for (const ag of customExternalAgencies) {
+      if (ag.name?.trim()) customAgencyByName.set(ag.name.trim(), ag);
+    }
 
     const filtered = externalPoolDatasets.filter((ds) => {
       if (externalDataFilter === 'ready' && !ds.isReadyForSynergy) return false;
@@ -887,19 +921,45 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         agency: string;
         agencyShort: string;
         website: string;
+        description: string;
+        customRecord: ExternalPartnerAgencyRecord | null;
         domains: Set<DomainId>;
         datasets: Array<any>;
       }
     > = {};
 
+    // Ensure custom agencies from PostgreSQL DB-MDC appear immediately even with 0 datasets (when viewing all Synergy menus)
+    if (externalTopicFilter === 'all') {
+      for (const ag of customExternalAgencies) {
+        const name = (ag.name || '').trim();
+        if (!name) continue;
+        if (searchQ) {
+          const haystacks = [name, ag.shortName || '', ag.website || '', ag.description || ''];
+          if (!haystacks.some((h) => h.toLowerCase().includes(searchQ))) continue;
+        }
+        groups[name] = {
+          agency: name,
+          agencyShort: ag.shortName || name,
+          website: ag.website || '',
+          description: ag.description || '',
+          customRecord: ag,
+          domains: new Set<DomainId>(),
+          datasets: []
+        };
+      }
+    }
+
     for (const ds of filtered) {
       const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
       const agencyKey = catalogMeta.primaryAgency;
+      const matchedCustom = customAgencyByName.get(agencyKey) || null;
       if (!groups[agencyKey]) {
         groups[agencyKey] = {
           agency: agencyKey,
-          agencyShort: catalogMeta.agencyShort,
-          website: catalogMeta.agencyWebsite || ds.sourceWebsite || '',
+          agencyShort: matchedCustom?.shortName || catalogMeta.agencyShort,
+          website: matchedCustom?.website || catalogMeta.agencyWebsite || ds.sourceWebsite || '',
+          description: matchedCustom?.description || '',
+          customRecord: matchedCustom,
           domains: new Set<DomainId>(),
           datasets: []
         };
@@ -926,6 +986,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
             : g.datasets
       }))
       .sort((a, b) => {
+        // Place newly added empty custom agencies at the top so the user sees them immediately after adding
+        const aNewEmpty = a.customRecord && !a.customRecord.isSystem && a.datasets.length === 0 ? 1 : 0;
+        const bNewEmpty = b.customRecord && !b.customRecord.isSystem && b.datasets.length === 0 ? 1 : 0;
+        if (aNewEmpty !== bNewEmpty) return bNewEmpty - aNewEmpty;
         if (externalDataFilter === 'raw') {
           const aHasPending = a.datasets.some((d) => !d.isReadyForSynergy) ? 1 : 0;
           const bHasPending = b.datasets.some((d) => !d.isReadyForSynergy) ? 1 : 0;
@@ -933,7 +997,89 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         }
         return b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th');
       });
-  }, [externalPoolDatasets, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+  }, [externalPoolDatasets, customExternalAgencies, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+
+  // Create or Update Custom External Partner Agency (PostgreSQL DB-MDC)
+  const handleSaveExternalAgency = async (
+    payload: { id?: string; name: string; shortName: string; website: string; description: string },
+    mode: 'close' | 'open_import' = 'close'
+  ) => {
+    setIsSavingExternalAgency(true);
+    try {
+      const res = await saveExternalPartnerAgencyToApi(payload);
+      if (!res.ok || !res.agency) {
+        alert(`ไม่สามารถบันทึกหน่วยงานได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+        return;
+      }
+      await loadPoolData();
+      const savedAgency = res.agency;
+      setExpandedExternalAgencies((prev) => ({ ...prev, [savedAgency.name]: true }));
+      if (mode === 'open_import') {
+        setIsAgencyEditorOpen(false);
+        setEditingExternalAgency(null);
+        setImportDrawer('file');
+        setImportMeta((prev) => ({
+          ...prev,
+          sourceAgency: savedAgency.name,
+          sourceWebsite: savedAgency.website || ''
+        }));
+        setTimeout(() => {
+          mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      } else {
+        setIsAgencyEditorOpen(false);
+        setEditingExternalAgency(null);
+      }
+      showToast(
+        payload.id
+          ? `✏️ อัปเดตหน่วยงาน "${savedAgency.name}" ลงฐานข้อมูล PostgreSQL เรียบร้อยแล้ว`
+          : mode === 'open_import'
+            ? `✨ เพิ่มหน่วยงาน "${savedAgency.name}" สำเร็จ! พร้อมนำเข้าไฟล์ CSV/Excel ทันที`
+            : `✨ เพิ่มหน่วยงาน "${savedAgency.name}" สำเร็จ! พร้อมเลือกใช้งานในการนำเข้าไฟล์และ API แล้ว`
+      );
+    } finally {
+      setIsSavingExternalAgency(false);
+    }
+  };
+
+  // Delete Custom External Partner Agency (Protected against deleting built-in agencies)
+  const handleDeleteExternalAgency = async (agencyRecord: ExternalPartnerAgencyRecord, datasetCount: number) => {
+    if (agencyRecord.isSystem) {
+      alert('ไม่สามารถลบหน่วยงานหลักของระบบได้');
+      return;
+    }
+    const msg =
+      datasetCount > 0
+        ? `ยืนยันลบหน่วยงาน "${agencyRecord.name}"?\n\nหน่วยงานนี้มีชุดข้อมูลที่นำเข้าอยู่ ${datasetCount} ตาราง หากยืนยันระบบจะลบชุดข้อมูลในหน่วยงานนี้ออกด้วย`
+        : `ยืนยันลบหน่วยงาน "${agencyRecord.name}" ออกจากฐานข้อมูล PostgreSQL?`;
+    if (!confirm(msg)) return;
+    const res = await deleteExternalPartnerAgencyFromApi(agencyRecord.id, datasetCount > 0);
+    if (!res.ok) {
+      alert(`ไม่สามารถลบหน่วยงานได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+      return;
+    }
+    if (importMeta.sourceAgency === agencyRecord.name) {
+      setImportMeta((prev) => ({ ...prev, sourceAgency: '', sourceWebsite: '' }));
+    }
+    await loadPoolData();
+    showToast(`🗑️ ลบหน่วยงาน "${agencyRecord.name}" เรียบร้อยแล้ว`);
+  };
+
+  // Quick-open External Import Drawer (File or API) pre-targeted to a specific Agency
+  const handleOpenExternalImportForAgency = (agencyName: string, website: string, drawerMode: 'file' | 'api') => {
+    setPoolViewSection('external');
+    setIsAgencyEditorOpen(false);
+    setEditingExternalAgency(null);
+    setImportDrawer(drawerMode);
+    setImportMeta((prev) => ({
+      ...prev,
+      sourceAgency: agencyName,
+      sourceWebsite: website || ''
+    }));
+    setTimeout(() => {
+      mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
   const handleSaveMdcTopic = async (
@@ -1505,7 +1651,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       setUploadedFileName('');
       setCleansingProgress(0);
       setIsCleansingAnimating(false);
-      setAgencySelectMode('existing');
       setImportMeta({
         datasetName: '',
         sourceAgency: '',
@@ -1657,7 +1802,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         ? `✏️ อัปเดตรอบเวลา & ตาราง PostgreSQL "${targetTableName}" สำเร็จ!`
         : `🔌 เชื่อมต่อ API + สร้างตาราง PostgreSQL "${targetTableName}" (${newSchedule.syncMode}) สำเร็จ!`
     );
-    setAgencySelectMode('existing');
     setImportMeta({
       datasetName: '',
       sourceAgency: '',
@@ -1801,16 +1945,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Reusable External Agency Selector (Existing Agencies Dropdown + "➕ เพิ่มหน่วยงานใหม่..." + Auto-fill Website)
+  // Reusable External Agency Selector (Existing Agencies Dropdown + Auto-fill Website)
   const renderExternalAgencyPicker = () => {
-    const selectedDropdownVal =
-      agencySelectMode === 'new'
-        ? '__NEW_AGENCY__'
-        : existingExternalAgencies.some((a) => a.agency === importMeta.sourceAgency)
-          ? importMeta.sourceAgency
-          : importMeta.sourceAgency
-            ? '__NEW_AGENCY__'
-            : '';
+    const selectedDropdownVal = existingExternalAgencies.some((a) => a.agency === importMeta.sourceAgency)
+      ? importMeta.sourceAgency
+      : '';
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1819,15 +1958,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           value={selectedDropdownVal}
           onChange={(e) => {
             const val = e.target.value;
-            if (val === '__NEW_AGENCY__') {
-              setAgencySelectMode('new');
-              setImportMeta((prev) => ({ ...prev, sourceAgency: '', sourceWebsite: '' }));
-            } else if (!val) {
-              setAgencySelectMode('existing');
+            if (!val) {
               setImportMeta((prev) => ({ ...prev, sourceAgency: '', sourceWebsite: '' }));
             } else {
               const matched = existingExternalAgencies.find((a) => a.agency === val);
-              setAgencySelectMode('existing');
               setImportMeta((prev) => ({
                 ...prev,
                 sourceAgency: val,
@@ -1839,7 +1973,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
             width: '100%',
             padding: '9px 12px',
             borderRadius: '10px',
-            border: selectedDropdownVal === '__NEW_AGENCY__' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+            border: '1px solid #cbd5e1',
             background: '#ffffff',
             fontSize: '13px',
             color: '#0f172a',
@@ -1847,39 +1981,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           }}
         >
           <option value="">-- เลือกหน่วยงานที่มีอยู่ในระบบ ({existingExternalAgencies.length} หน่วยงาน) --</option>
-          <option value="__NEW_AGENCY__">➕ เพิ่มหน่วยงานใหม่...</option>
-          <optgroup label="หน่วยงานที่มีอยู่ในระบบ">
-            {existingExternalAgencies.map((ag) => (
-              <option key={ag.agency} value={ag.agency}>
-                {ag.agency} ({ag.count} ตาราง)
-              </option>
-            ))}
-          </optgroup>
+          {existingExternalAgencies.map((ag) => (
+            <option key={ag.agency} value={ag.agency}>
+              {ag.isCustom ? '✨ ' : ''}
+              {ag.agency} ({ag.count} ตาราง)
+            </option>
+          ))}
         </select>
-
-        {selectedDropdownVal === '__NEW_AGENCY__' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <input
-              type="text"
-              value={importMeta.sourceAgency}
-              onChange={(e) => setImportMeta((prev) => ({ ...prev, sourceAgency: e.target.value }))}
-              placeholder="พิมพ์ชื่อหน่วยงานใหม่ เช่น สำนักงานสถิติจังหวัด / กระทรวงพลังงาน"
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: '10px',
-                border: '1.5px solid #10b981',
-                background: '#f0fdf4',
-                fontSize: '13px',
-                color: '#0f172a',
-                boxSizing: 'border-box'
-              }}
-            />
-            <span style={{ fontSize: '11px', color: '#047857', fontWeight: 600 }}>
-              ✨ เมื่อบันทึกแล้ว หน่วยงานใหม่นี้จะถูกเพิ่มเข้าในรายการ Dropdown ให้เลือกได้ทันทีในครั้งถัดไป
-            </span>
-          </div>
-        )}
       </div>
     );
   };
@@ -5092,22 +5200,52 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     )}
 
-                    {/* AGENCY/TABLE SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
+                    {/* ADD AGENCY BUTTON (LEFT) + SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         gap: '10px',
                         flexWrap: 'wrap',
-                        marginBottom: '20px',
+                        marginBottom: isAgencyEditorOpen ? '14px' : '20px',
                         background: '#f8fafc',
                         padding: '12px 16px',
                         borderRadius: '14px',
                         border: '1px solid #e2e8f0'
                       }}
                     >
-                      {/* Left: Search Box */}
-                      <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
+                      {/* Far Left: Add Agency Button */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExternalAgency(null);
+                          setIsAgencyEditorOpen((prev) => !prev);
+                          setImportDrawer('none');
+                        }}
+                        style={{
+                          height: '36px',
+                          padding: '0 16px',
+                          borderRadius: '10px',
+                          border: isAgencyEditorOpen && !editingExternalAgency ? '2px solid #047857' : '1.5px solid #059669',
+                          background: isAgencyEditorOpen && !editingExternalAgency ? '#047857' : 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          whiteSpace: 'nowrap',
+                          boxShadow: '0 3px 10px rgba(5, 150, 105, 0.22)',
+                          transition: 'all 0.2s ease'
+                        }}
+                      >
+                        <Plus size={15} />
+                        <span>➕ เพิ่มหน่วยงาน</span>
+                      </button>
+
+                      {/* Middle: Search Box */}
+                      <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: '420px' }}>
                         <Search
                           size={14}
                           color="#94a3b8"
@@ -5195,6 +5333,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </select>
                     </div>
 
+                    {/* INLINE CREATE / EDIT CUSTOM EXTERNAL AGENCY FORM CARD */}
+                    {isAgencyEditorOpen && (
+                      <div style={{ marginBottom: '18px' }}>
+                        <ExternalAgencyFormCard
+                          editingAgency={editingExternalAgency}
+                          isSaving={isSavingExternalAgency}
+                          onSave={(payload) => handleSaveExternalAgency(payload, 'close')}
+                          onSaveAndImport={(payload) => handleSaveExternalAgency(payload, 'open_import')}
+                          onCancel={() => {
+                            setIsAgencyEditorOpen(false);
+                            setEditingExternalAgency(null);
+                          }}
+                        />
+                      </div>
+                    )}
+
                     {/* Agency Groups Collapsible Accordion List */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {agencyGroupedDatasets.length === 0 ? (
@@ -5240,13 +5394,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   userSelect: 'none'
                                 }}
                               >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flexWrap: 'wrap' }}>
                                   <div
                                     style={{
                                       width: '34px',
                                       height: '34px',
                                       borderRadius: '10px',
-                                      background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                                      background: group.customRecord && !group.customRecord.isSystem
+                                        ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
+                                        : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
                                       color: '#ffffff',
                                       display: 'flex',
                                       alignItems: 'center',
@@ -5258,12 +5414,88 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   >
                                     🏢
                                   </div>
-                                  <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                                    {group.agency}
-                                  </h4>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
+                                    <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                      {group.agency}
+                                    </h4>
+                                    {group.customRecord && !group.customRecord.isSystem && (
+                                      <span
+                                        style={{
+                                          fontSize: '10px',
+                                          fontWeight: 800,
+                                          padding: '2px 8px',
+                                          borderRadius: '999px',
+                                          background: '#ecfdf5',
+                                          color: '#047857',
+                                          border: '1px solid #a7f3d0'
+                                        }}
+                                      >
+                                        ✨ หน่วยงานที่เพิ่มใหม่
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
 
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                  {group.customRecord && !group.customRecord.isSystem && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setEditingExternalAgency(group.customRecord);
+                                          setIsAgencyEditorOpen(true);
+                                          setImportDrawer('none');
+                                          setTimeout(() => {
+                                            mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                          }, 40);
+                                        }}
+                                        style={{
+                                          padding: '5px 9px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #cbd5e1',
+                                          background: '#ffffff',
+                                          color: '#475569',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
+                                        }}
+                                        title="แก้ไขข้อมูลหน่วยงาน"
+                                      >
+                                        <Edit2 size={12} />
+                                        <span>แก้ไข</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (group.customRecord) {
+                                            handleDeleteExternalAgency(group.customRecord, group.datasets.length);
+                                          }
+                                        }}
+                                        style={{
+                                          padding: '5px 9px',
+                                          borderRadius: '8px',
+                                          border: '1px solid #fecaca',
+                                          background: '#fef2f2',
+                                          color: '#dc2626',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
+                                        }}
+                                        title="ลบหน่วยงานนี้"
+                                      >
+                                        <Trash2 size={12} />
+                                        <span>ลบ</span>
+                                      </button>
+                                    </>
+                                  )}
                                   <span
                                     style={{
                                       fontSize: '12px',
@@ -5295,42 +5527,112 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 </div>
                               </div>
 
-                              {/* Expanded Agency Body (Website + Synergy Domain Tags + Dataset Cards) */}
+                              {/* Expanded Agency Body (Website + Description + Empty State or Dataset Cards) */}
                               {isExpanded && (
                                 <div style={{ padding: '14px 18px 18px 18px', borderTop: '1px solid #e2e8f0' }}>
-                                  {group.website && (
+                                  {(group.website || group.description) && (
                                     <div
                                       style={{
                                         display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center',
-                                        flexWrap: 'wrap',
-                                        gap: '8px',
+                                        flexDirection: 'column',
+                                        gap: '4px',
                                         marginBottom: '12px'
                                       }}
                                     >
-                                      <a
-                                        href={group.website}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{
-                                          fontSize: '12px',
-                                          color: '#0284c7',
-                                          textDecoration: 'none',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '4px',
-                                          fontWeight: 600
-                                        }}
-                                      >
-                                        <Link2 size={12} />
-                                        {group.website}
-                                        <ExternalLink size={11} />
-                                      </a>
+                                      {group.description && (
+                                        <p style={{ margin: 0, fontSize: '12px', color: '#64748b', lineHeight: 1.5 }}>
+                                          {group.description}
+                                        </p>
+                                      )}
+                                      {group.website && (
+                                        <a
+                                          href={group.website}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          style={{
+                                            fontSize: '12px',
+                                            color: '#0284c7',
+                                            textDecoration: 'none',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            fontWeight: 600,
+                                            width: 'fit-content'
+                                          }}
+                                        >
+                                          <Link2 size={12} />
+                                          {group.website}
+                                          <ExternalLink size={11} />
+                                        </a>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Empty State for Newly Added Custom Agency with 0 Datasets */}
+                                  {group.datasets.length === 0 && (
+                                    <div
+                                      style={{
+                                        padding: '22px',
+                                        borderRadius: '12px',
+                                        border: '1.5px dashed #6ee7b7',
+                                        background: '#ffffff',
+                                        textAlign: 'center',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        alignItems: 'center',
+                                        gap: '10px'
+                                      }}
+                                    >
+                                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>
+                                        ยังไม่มีชุดข้อมูลในหน่วยงาน &ldquo;{group.agency}&rdquo;
+                                      </div>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalImportForAgency(group.agency, group.website, 'file')}
+                                          style={{
+                                            padding: '8px 16px',
+                                            borderRadius: '9px',
+                                            border: 'none',
+                                            background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                                            color: '#ffffff',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px'
+                                          }}
+                                        >
+                                          <FileSpreadsheet size={14} />
+                                          <span>📂 นำเข้าไฟล์ Excel/CSV เข้าหน่วยงานนี้</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalImportForAgency(group.agency, group.website, 'api')}
+                                          style={{
+                                            padding: '8px 16px',
+                                            borderRadius: '9px',
+                                            border: '1.5px solid #0284c7',
+                                            background: '#f0f9ff',
+                                            color: '#0369a1',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px'
+                                          }}
+                                        >
+                                          <Clock size={14} />
+                                          <span>🔌 เชื่อมต่อ API เข้าหน่วยงานนี้</span>
+                                        </button>
+                                      </div>
                                     </div>
                                   )}
 
                                   {/* Datasets in this Agency (Single Column Vertical Stack matching MDC Core) */}
+                                  {group.datasets.length > 0 && (
                                   <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
                               {group.datasets.map((ds) => {
                                 const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
@@ -5790,6 +6092,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 );
                               })}
                                   </div>
+                                  )}
                                 </div>
                               )}
                             </div>
