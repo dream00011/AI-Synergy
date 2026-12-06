@@ -387,6 +387,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Collapsible Accordion State (default: all collapsed for clean vertical list)
   const [expandedMdcDomainCards, setExpandedMdcDomainCards] = useState<Record<string, boolean>>({});
   const [expandedExternalAgencies, setExpandedExternalAgencies] = useState<Record<string, boolean>>({});
+  const [expandedExternalSynergyIds, setExpandedExternalSynergyIds] = useState<Record<string, boolean>>({});
 
   const toggleMdcDomainCard = (domainId: string) => {
     setExpandedMdcDomainCards((prev) => ({ ...prev, [domainId]: !prev[domainId] }));
@@ -394,6 +395,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
   const toggleExternalAgencyCard = (agency: string) => {
     setExpandedExternalAgencies((prev) => ({ ...prev, [agency]: !prev[agency] }));
+  };
+
+  const toggleExternalSynergyTopics = (datasetId: string) => {
+    setExpandedExternalSynergyIds((prev) => ({ ...prev, [datasetId]: !prev[datasetId] }));
   };
 
   // Inline Table Preview State (renders directly inside the selected dataset card)
@@ -5581,11 +5586,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     </div>
                                   </div>
 
-                                  {/* Datasets in this Agency */}
-                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '14px' }}>
+                                  {/* Datasets in this Agency (Single Column Vertical Stack matching MDC Core) */}
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
                               {group.datasets.map((ds) => {
                                 const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
                                 const linkedTopics = synergyLinkageMap[ds.id] || [];
+                                const synergySubtopics = catalogMeta.synergySubtopics || [];
+                                const totalSynergyCount =
+                                  synergySubtopics.length > 0 ? synergySubtopics.length : linkedTopics.length;
+                                const isSynergyOpen = Boolean(expandedExternalSynergyIds[ds.id]);
                                 const isReady = Boolean(ds.isReadyForSynergy);
                                 const isSelectedExtTable =
                                   previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id;
@@ -5595,200 +5604,200 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     key={ds.id}
                                     style={{
                                       gridColumn: isSelectedExtTable ? '1 / -1' : undefined,
-                                      padding: '16px',
-                                      borderRadius: '14px',
+                                      padding: isSelectedExtTable ? '14px 16px' : '11px 14px',
+                                      borderRadius: isSelectedExtTable ? '14px' : '10px',
                                       border: isSelectedExtTable
                                         ? '2px solid #059669'
-                                        : isReady
-                                          ? '1px solid #bbf7d0'
-                                          : '1.5px solid #fde68a',
+                                        : isSynergyOpen
+                                          ? '1.5px solid #93c5fd'
+                                          : isReady
+                                            ? '1px solid #bbf7d0'
+                                            : '1.5px solid #fde68a',
                                       background: isSelectedExtTable ? '#f0fdf4' : '#ffffff',
                                       display: 'flex',
                                       flexDirection: 'column',
-                                      justifyContent: 'space-between',
-                                      gap: '12px',
+                                      gap: isSelectedExtTable || isSynergyOpen ? '10px' : '0px',
                                       boxShadow: isSelectedExtTable
-                                        ? '0 6px 20px rgba(5, 150, 105, 0.16)'
-                                        : '0 2px 8px rgba(0,0,0,0.02)',
+                                        ? '0 6px 20px rgba(5, 150, 105, 0.14)'
+                                        : isSynergyOpen
+                                          ? '0 3px 12px rgba(2, 132, 199, 0.08)'
+                                          : 'none',
                                       transition: 'all 0.15s ease'
                                     }}
                                   >
-                                    <div>
-                                      {/* Badges row */}
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                                        <span
-                                          style={{
-                                            fontSize: '10px',
-                                            fontWeight: 800,
-                                            padding: '2px 8px',
-                                            borderRadius: '6px',
-                                            background: '#f1f5f9',
-                                            color: '#475569'
-                                          }}
-                                        >
-                                          {ds.sourceType}
-                                        </span>
-
-                                        {isReady ? (
+                                    {/* Compact Horizontal Row: Left Info & Badges | Right Action Buttons */}
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '12px',
+                                        flexWrap: 'wrap'
+                                      }}
+                                    >
+                                      {/* Left: Title + Status/Type + Metadata + Compact Domain Badges */}
+                                      <div style={{ minWidth: 0, flex: '1 1 320px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                           <span
                                             style={{
-                                              fontSize: '11px',
-                                              fontWeight: 700,
-                                              color: externalDataFilter === 'raw' ? '#1d4ed8' : '#059669',
-                                              background: externalDataFilter === 'raw' ? '#dbeafe' : '#d1fae5',
-                                              padding: '2px 8px',
-                                              borderRadius: '12px',
-                                              display: 'flex',
-                                              alignItems: 'center',
-                                              gap: '4px'
+                                              fontSize: isSelectedExtTable ? '14px' : '13px',
+                                              fontWeight: isSelectedExtTable ? 800 : 700,
+                                              color: isSelectedExtTable ? '#065f46' : '#0f172a',
+                                              whiteSpace: 'normal',
+                                              lineHeight: 1.4
                                             }}
                                           >
-                                            <CheckCircle2 size={12} />
-                                            {externalDataFilter === 'raw'
-                                              ? 'คลีนแล้ว • เก็บ Raw Backup ไว้เทียบ'
-                                              : 'Ready for Synergy'}
+                                            {ds.name}
                                           </span>
-                                        ) : (
-                                          <span
-                                            style={{
-                                              fontSize: '11px',
-                                              fontWeight: 700,
-                                              color: '#d97706',
-                                              background: '#fef3c7',
-                                              padding: '2px 8px',
-                                              borderRadius: '12px',
-                                              display: 'flex',
-                                              alignItems: 'center',
-                                              gap: '4px'
-                                            }}
-                                          >
-                                            <AlertTriangle size={12} />
-                                            Raw Data - รอ Cleansing
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <h4 style={{ margin: '0 0 6px 0', fontSize: '14px', fontWeight: 800, color: '#0f172a', lineHeight: '1.4' }}>
-                                        {ds.name}
-                                      </h4>
-
-                                      {/* Co-partner agency & specific source link if distinct from group header */}
-                                      {ds.sourceAgency && ds.sourceAgency !== group.agency && (
-                                        <div style={{ fontSize: '11px', color: '#475569', marginBottom: '6px' }}>
-                                          หน่วยงานเจ้าของ/ร่วม: <strong>{ds.sourceAgency}</strong>
-                                        </div>
-                                      )}
-
-                                      {/* 4-Menu Synergy Domain Badges */}
-                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '6px', marginBottom: '6px' }}>
-                                        {catalogMeta.synergyDomains.length > 0 ? (
-                                          catalogMeta.synergyDomains.map((domId: DomainId) => {
-                                            const dMeta = SYNERGY_DOMAIN_META[domId];
-                                            return (
-                                              <span
-                                                key={domId}
-                                                style={{
-                                                  fontSize: '10px',
-                                                  fontWeight: 700,
-                                                  color: dMeta.color,
-                                                  background: dMeta.bg,
-                                                  border: `1px solid ${dMeta.border}`,
-                                                  padding: '2px 7px',
-                                                  borderRadius: '6px'
-                                                }}
-                                              >
-                                                {dMeta.icon} {dMeta.shortLabel}
-                                              </span>
-                                            );
-                                          })
-                                        ) : (
                                           <span
                                             style={{
                                               fontSize: '10px',
-                                              fontWeight: 700,
-                                              color: '#475569',
+                                              fontWeight: 800,
+                                              padding: '1px 6px',
+                                              borderRadius: '6px',
                                               background: '#f1f5f9',
-                                              border: '1px solid #cbd5e1',
-                                              padding: '2px 7px',
-                                              borderRadius: '6px'
+                                              color: '#475569'
                                             }}
                                           >
-                                            📦 ชุดข้อมูลกลาง (รอเชื่อม Synergy)
+                                            {ds.sourceType}
                                           </span>
-                                        )}
-                                      </div>
-
-                                      {/* Detailed Synergy Sub-topics Linkage */}
-                                      {catalogMeta.synergySubtopics.length > 0 ? (
-                                        <div
-                                          style={{
-                                            marginTop: '6px',
-                                            padding: '6px 9px',
-                                            background: '#eff6ff',
-                                            border: '1px solid #bfdbfe',
-                                            borderRadius: '8px',
-                                            fontSize: '11px',
-                                            color: '#1e3a8a',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: '3px'
-                                          }}
-                                        >
-                                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700, color: '#1d4ed8' }}>
-                                            <Repeat size={11} />
-                                            <span>หัวข้อย่อยที่นำไป Synergy ({catalogMeta.synergySubtopics.length} หัวข้อ):</span>
-                                          </div>
-                                          {catalogMeta.synergySubtopics.slice(0, 4).map((sub: { domain: DomainId; topic: string }, sIdx: number) => (
-                                            <div key={sIdx} style={{ paddingLeft: '14px', lineHeight: '1.35', color: '#334155' }}>
-                                              • [{SYNERGY_DOMAIN_META[sub.domain].shortLabel}] {sub.topic}
-                                            </div>
-                                          ))}
-                                          {catalogMeta.synergySubtopics.length > 4 && (
-                                            <div style={{ paddingLeft: '14px', fontSize: '10px', color: '#64748b' }}>
-                                              และอีก {catalogMeta.synergySubtopics.length - 4} หัวข้อย่อย
-                                            </div>
+                                          {isReady ? (
+                                            <span
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 700,
+                                                color: externalDataFilter === 'raw' ? '#1d4ed8' : '#059669',
+                                                background: externalDataFilter === 'raw' ? '#dbeafe' : '#d1fae5',
+                                                padding: '1px 7px',
+                                                borderRadius: '999px',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '3px'
+                                              }}
+                                            >
+                                              <CheckCircle2 size={10} />
+                                              {externalDataFilter === 'raw'
+                                                ? 'คลีนแล้ว • เก็บ Raw Backup'
+                                                : 'Ready for Synergy'}
+                                            </span>
+                                          ) : (
+                                            <span
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 700,
+                                                color: '#d97706',
+                                                background: '#fef3c7',
+                                                padding: '1px 7px',
+                                                borderRadius: '999px',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '3px'
+                                              }}
+                                            >
+                                              <AlertTriangle size={10} />
+                                              Raw Data - รอ Cleansing
+                                            </span>
                                           )}
                                         </div>
-                                      ) : linkedTopics.length > 0 ? (
+
                                         <div
                                           style={{
-                                            marginTop: '6px',
-                                            padding: '4px 8px',
-                                            background: '#eff6ff',
-                                            border: '1px solid #bfdbfe',
-                                            borderRadius: '6px',
                                             fontSize: '11px',
-                                            color: '#1d4ed8',
+                                            color: '#64748b',
+                                            marginTop: '4px',
                                             display: 'flex',
                                             alignItems: 'center',
-                                            gap: '5px'
+                                            gap: '6px',
+                                            flexWrap: 'wrap'
                                           }}
                                         >
-                                          <Repeat size={11} />
                                           <span>
-                                            <strong>ใช้ใน Synergy:</strong> {linkedTopics.join(', ')}
+                                            {Number(ds.rowCount || 0).toLocaleString()} แถว • {Number(ds.columnCount || 0)} คอลัมน์
                                           </span>
+                                          {ds.sourceAgency && ds.sourceAgency !== group.agency && (
+                                            <span>
+                                              • หน่วยงานร่วม: <strong style={{ color: '#475569' }}>{ds.sourceAgency}</strong>
+                                            </span>
+                                          )}
+                                          {catalogMeta.synergyDomains.length > 0 ? (
+                                            catalogMeta.synergyDomains.map((domId: DomainId) => {
+                                              const dMeta = SYNERGY_DOMAIN_META[domId];
+                                              return (
+                                                <span
+                                                  key={domId}
+                                                  style={{
+                                                    fontSize: '10px',
+                                                    fontWeight: 700,
+                                                    color: dMeta.color,
+                                                    background: dMeta.bg,
+                                                    border: `1px solid ${dMeta.border}`,
+                                                    padding: '1px 6px',
+                                                    borderRadius: '6px'
+                                                  }}
+                                                >
+                                                  {dMeta.icon} {dMeta.shortLabel}
+                                                </span>
+                                              );
+                                            })
+                                          ) : (
+                                            <span
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 700,
+                                                color: '#475569',
+                                                background: '#f1f5f9',
+                                                border: '1px solid #cbd5e1',
+                                                padding: '1px 6px',
+                                                borderRadius: '6px'
+                                              }}
+                                            >
+                                              📦 รอเชื่อม Synergy
+                                            </span>
+                                          )}
                                         </div>
-                                      ) : null}
-                                    </div>
-
-                                    {/* Footer details & Actions */}
-                                    <div
-                                      style={{
-                                        paddingTop: '10px',
-                                        borderTop: '1px solid #f1f5f9',
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center',
-                                        fontSize: '11px',
-                                        color: '#64748b'
-                                      }}
-                                    >
-                                      <div>
-                                        {ds.rowCount} แถว • {ds.columnCount} คอลัมน์
                                       </div>
 
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                      {/* Right: Action Buttons (Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                        {totalSynergyCount > 0 && (
+                                          <button
+                                            type="button"
+                                            aria-expanded={isSynergyOpen}
+                                            onClick={() => toggleExternalSynergyTopics(ds.id)}
+                                            title="คลิกเพื่อดูหัวข้อย่อยทั้งหมดที่นำชุดข้อมูลนี้ไป Synergy"
+                                            style={{
+                                              background: isSynergyOpen ? '#0284c7' : '#eff6ff',
+                                              color: isSynergyOpen ? '#ffffff' : '#1d4ed8',
+                                              border: isSynergyOpen ? '1.5px solid #0284c7' : '1px solid #93c5fd',
+                                              padding: '4px 9px',
+                                              borderRadius: '7px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              cursor: 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '4px',
+                                              transition: 'all 0.14s ease'
+                                            }}
+                                          >
+                                            <Repeat size={11} />
+                                            <span>หัวข้อ Synergy</span>
+                                            <span
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 800,
+                                                padding: '0 5px',
+                                                borderRadius: '999px',
+                                                background: isSynergyOpen ? 'rgba(255,255,255,0.22)' : '#dbeafe',
+                                                color: isSynergyOpen ? '#ffffff' : '#1e40af'
+                                              }}
+                                            >
+                                              {totalSynergyCount}
+                                            </span>
+                                            {isSynergyOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                                          </button>
+                                        )}
+
                                         <button
                                           type="button"
                                           onClick={() => handleOpenExternalDatasetPreview(ds, 'before')}
@@ -5796,8 +5805,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             background: isSelectedExtTable && previewModal.activePrepTab === 'before' ? '#dc2626' : '#fef2f2',
                                             color: isSelectedExtTable && previewModal.activePrepTab === 'before' ? '#ffffff' : '#b91c1c',
                                             border: '1px solid #fecaca',
-                                            padding: '4px 8px',
-                                            borderRadius: '6px',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
                                             fontSize: '11px',
                                             fontWeight: 700,
                                             cursor: 'pointer'
@@ -5812,8 +5821,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             background: isSelectedExtTable && previewModal.activePrepTab === 'after' ? '#059669' : '#ecfdf5',
                                             color: isSelectedExtTable && previewModal.activePrepTab === 'after' ? '#ffffff' : '#047857',
                                             border: '1px solid #a7f3d0',
-                                            padding: '4px 8px',
-                                            borderRadius: '6px',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
                                             fontSize: '11px',
                                             fontWeight: 700,
                                             cursor: 'pointer'
@@ -5828,8 +5837,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             background: isSelectedExtTable && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
                                             color: isSelectedExtTable && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
                                             border: '1px solid #ddd6fe',
-                                            padding: '4px 8px',
-                                            borderRadius: '6px',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
                                             fontSize: '11px',
                                             fontWeight: 700,
                                             cursor: 'pointer'
@@ -5844,8 +5853,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             background: isSelectedExtTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
                                             color: isSelectedExtTable && previewModal.activePrepTab === 'summary' ? '#ffffff' : '#1d4ed8',
                                             border: '1px solid #bfdbfe',
-                                            padding: '4px 8px',
-                                            borderRadius: '6px',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
                                             fontSize: '11px',
                                             fontWeight: 700,
                                             cursor: 'pointer'
@@ -5861,8 +5870,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               background: '#ffffff',
                                               color: '#475569',
                                               border: '1px solid #cbd5e1',
-                                              padding: '4px 7px',
-                                              borderRadius: '6px',
+                                              padding: '4px 8px',
+                                              borderRadius: '7px',
                                               fontSize: '11px',
                                               fontWeight: 700,
                                               cursor: 'pointer',
@@ -5884,12 +5893,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               background: '#d97706',
                                               color: '#ffffff',
                                               border: 'none',
-                                              padding: '4px 8px',
-                                              borderRadius: '6px',
+                                              padding: '4px 9px',
+                                              borderRadius: '7px',
                                               fontSize: '11px',
                                               fontWeight: 700,
                                               cursor: 'pointer',
-                                              display: 'flex',
+                                              display: 'inline-flex',
                                               alignItems: 'center',
                                               gap: '4px'
                                             }}
@@ -5908,18 +5917,141 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             }
                                           }}
                                           style={{
-                                            background: 'transparent',
-                                            border: 'none',
-                                            color: '#ef4444',
+                                            background: '#ffffff',
+                                            border: '1px solid #fecaca',
+                                            borderRadius: '7px',
+                                            color: '#dc2626',
                                             cursor: 'pointer',
-                                            padding: '4px'
+                                            padding: '4px 7px',
+                                            display: 'inline-flex',
+                                            alignItems: 'center'
                                           }}
                                           title="ลบชุดข้อมูลนี้"
                                         >
-                                          <Trash2 size={13} />
+                                          <Trash2 size={12} />
                                         </button>
                                       </div>
                                     </div>
+
+                                    {/* INLINE EXPANDABLE SYNERGY SUB-TOPICS PANEL (Shown on click of "หัวข้อ Synergy") */}
+                                    {isSynergyOpen && totalSynergyCount > 0 && (
+                                      <div
+                                        style={{
+                                          padding: '11px 14px',
+                                          borderRadius: '10px',
+                                          background: '#eff6ff',
+                                          border: '1px solid #bfdbfe',
+                                          borderLeft: '4px solid #0284c7',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: '7px'
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '8px'
+                                          }}
+                                        >
+                                          <div
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '6px',
+                                              fontSize: '12px',
+                                              fontWeight: 800,
+                                              color: '#0369a1'
+                                            }}
+                                          >
+                                            <Repeat size={13} />
+                                            <span>หัวข้อย่อยที่นำไป Synergy ทั้งหมด ({totalSynergyCount} หัวข้อ)</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleExternalSynergyTopics(ds.id)}
+                                            style={{
+                                              background: '#ffffff',
+                                              border: '1px solid #cbd5e1',
+                                              borderRadius: '6px',
+                                              padding: '2px 7px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              color: '#475569',
+                                              cursor: 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '3px'
+                                            }}
+                                          >
+                                            <X size={11} />
+                                            <span>ซ่อน</span>
+                                          </button>
+                                        </div>
+
+                                        {synergySubtopics.length > 0 ? (
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                            {synergySubtopics.map((sub: { domain: DomainId; topic: string }, sIdx: number) => {
+                                              const dMeta = SYNERGY_DOMAIN_META[sub.domain];
+                                              return (
+                                                <div
+                                                  key={sIdx}
+                                                  style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '8px',
+                                                    flexWrap: 'wrap',
+                                                    padding: '6px 10px',
+                                                    borderRadius: '8px',
+                                                    background: '#ffffff',
+                                                    border: '1px solid #dbeafe',
+                                                    fontSize: '12px',
+                                                    color: '#1e293b',
+                                                    lineHeight: 1.4
+                                                  }}
+                                                >
+                                                  <span
+                                                    style={{
+                                                      fontSize: '10px',
+                                                      fontWeight: 800,
+                                                      color: dMeta.color,
+                                                      background: dMeta.bg,
+                                                      border: `1px solid ${dMeta.border}`,
+                                                      padding: '2px 7px',
+                                                      borderRadius: '6px',
+                                                      flexShrink: 0
+                                                    }}
+                                                  >
+                                                    {dMeta.icon} {dMeta.shortLabel}
+                                                  </span>
+                                                  <span style={{ fontWeight: 600 }}>{sub.topic}</span>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        ) : (
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                            {linkedTopics.map((topicName, tIdx) => (
+                                              <div
+                                                key={tIdx}
+                                                style={{
+                                                  padding: '5px 10px',
+                                                  borderRadius: '8px',
+                                                  background: '#ffffff',
+                                                  border: '1px solid #dbeafe',
+                                                  fontSize: '12px',
+                                                  color: '#1e293b',
+                                                  fontWeight: 600
+                                                }}
+                                              >
+                                                • {topicName}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
 
                                     {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT EXTERNAL DATASET CARD */}
                                     {isSelectedExtTable && (
