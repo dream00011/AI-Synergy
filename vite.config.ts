@@ -555,19 +555,129 @@ function createPilotSqlitePlugin(): Plugin {
       server.middlewares.use(async (req, res, next) => {
         if (
           !req.url ||
-          (!req.url.startsWith('/api/pilot-sqlite') &&
+          (!req.url.startsWith('/api/activity') &&
+            !req.url.startsWith('/api/pilot-sqlite') &&
+            !req.url.startsWith('/api/pilot-postgres') &&
             !req.url.startsWith('/api/task-project') &&
             !req.url.startsWith('/api/pms-report') &&
-            !req.url.startsWith('/api/duckdb'))
+            !req.url.startsWith('/api/duckdb') &&
+            !req.url.startsWith('/api/grant-agency'))
         ) {
           return next();
         }
 
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
 
         try {
           const urlObj = new URL(req.url, 'http://localhost');
-          const pathname = urlObj.pathname;
+          const rawPathname = decodeURIComponent(urlObj.pathname);
+          const pathname = rawPathname.startsWith('/api/activity/')
+            ? rawPathname.replace('/api/activity/', '/api/pilot-sqlite/')
+            : rawPathname.startsWith('/api/pilot-postgres/')
+              ? rawPathname.replace('/api/pilot-postgres/', '/api/pilot-sqlite/')
+              : rawPathname;
+
+          // ==========================================
+          // GRANT AGENCY LIVE WEB FETCH ENDPOINT (/api/grant-agency/fetch-context)
+          // ==========================================
+          if (req.method === 'POST' && pathname === '/api/grant-agency/fetch-context') {
+            const ALLOWED_GRANT_HOSTS = new Set([
+              'www.nia.or.th', 'nia.or.th',
+              'www.depa.or.th', 'depa.or.th',
+              'tedfund.mhesi.go.th',
+              'bds.sme.go.th',
+              'itap.nstda.or.th',
+              'www.thaimediafund.or.th', 'thaimediafund.or.th',
+              'www.thaihealth.or.th', 'thaihealth.or.th',
+              'www.cea.or.th', 'cea.or.th',
+              'ocac.go.th', 'www.ocac.go.th',
+              'culturalfund.org', 'www.culturalfund.org',
+              'www.eef.or.th', 'eef.or.th',
+              'nriis.go.th', 'www.nriis.go.th',
+              'www.nrct.go.th', 'nrct.go.th',
+              'pmuc.or.th', 'www.pmuc.or.th',
+              'pmua.or.th', 'www.pmua.or.th',
+              'www.pmu-hr.or.th', 'pmu-hr.or.th',
+              'www.arda.or.th', 'arda.or.th',
+              'www.tilsna.or.th', 'tilsna.or.th',
+              'www.hsri.or.th', 'hsri.or.th',
+              'enconfund.go.th', 'www.enconfund.go.th',
+              'www.erc.or.th', 'erc.or.th',
+              'womenfund.cdd.go.th',
+              'www.villagefund.or.th', 'villagefund.or.th'
+            ]);
+            try {
+              const payload = await readJsonBody(req);
+              const targetUrlRaw = typeof payload?.url === 'string' ? payload.url.trim() : '';
+              let parsedUrl: URL;
+              try {
+                parsedUrl = new URL(targetUrlRaw);
+              } catch {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ ok: false, fetched: false, error: 'Invalid grant agency URL' }));
+                return;
+              }
+              if (!['http:', 'https:'].includes(parsedUrl.protocol) || !ALLOWED_GRANT_HOSTS.has(parsedUrl.hostname.toLowerCase())) {
+                res.statusCode = 403;
+                res.end(JSON.stringify({ ok: false, fetched: false, error: 'URL host is not in official grant agency allowlist' }));
+                return;
+              }
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 7000);
+              try {
+                const webRes = await fetch(parsedUrl.href, {
+                  method: 'GET',
+                  redirect: 'follow',
+                  signal: controller.signal,
+                  headers: {
+                    'User-Agent': 'Mozilla/5.0 (compatible; MDC-GrantProposalHelper/1.0)',
+                    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+                  }
+                });
+                clearTimeout(timeoutId);
+                if (!webRes.ok) {
+                  res.statusCode = 200;
+                  res.end(JSON.stringify({ ok: true, fetched: false, url: parsedUrl.href, reason: `HTTP ${webRes.status}` }));
+                  return;
+                }
+                const html = await webRes.text();
+                const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+                const title = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim();
+                const bodyText = html
+                  .replace(/<!--[\s\S]*?-->/g, ' ')
+                  .replace(/<(script|style|noscript|svg|iframe|head)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+                  .replace(/<\/(p|div|li|h1|h2|h3|h4|h5|tr|section|article|br)>/gi, '\n')
+                  .replace(/<[^>]+>/g, ' ')
+                  .replace(/[ \t]+/g, ' ')
+                  .replace(/\n\s*\n+/g, '\n')
+                  .split('\n')
+                  .map((l) => l.trim())
+                  .filter((l) => l.length >= 12)
+                  .join('\n')
+                  .slice(0, 2800);
+                const excerpt = [title ? `หัวข้อเว็บไซต์: ${title}` : '', bodyText ? `เนื้อหาสาระสำคัญจากหน้าเว็บ:\n${bodyText}` : ''].filter(Boolean).join('\n').slice(0, 3200);
+                if (/just a moment|attention required|access denied|enable javascript|cloudflare/i.test(title) || excerpt.length < 100) {
+                  res.statusCode = 200;
+                  res.end(JSON.stringify({ ok: true, fetched: false, url: parsedUrl.href, reason: 'หน้าเว็บจำกัดการเข้าถึงอัตโนมัติ' }));
+                  return;
+                }
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, fetched: true, cached: false, url: parsedUrl.href, title, excerpt, fetchedAt: new Date().toISOString() }));
+                return;
+              } catch (fetchErr: any) {
+                clearTimeout(timeoutId);
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, fetched: false, url: parsedUrl.href, reason: fetchErr?.name === 'AbortError' ? 'timeout' : (fetchErr?.message || 'fetch failed') }));
+                return;
+              }
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ ok: false, fetched: false, error: err?.message || 'Internal error' }));
+              return;
+            }
+          }
 
           // ==========================================
           // TASK PROJECT SQLITE ENDPOINTS (/api/task-project)
@@ -990,6 +1100,44 @@ function createPilotSqlitePlugin(): Plugin {
                 dbPath: 'data/pilot_activities_4regions.sqlite'
               })
             );
+            return;
+          }
+
+          // 2.1 POST /api/pilot-sqlite/update-registration-group
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/update-registration-group') {
+            const payload = await readJsonBody(req);
+            const id = String(payload.id || '').trim();
+            const coffeeGroup = String(payload.coffeeGroup || payload.coffee_group || '').trim();
+            const rawProvince = String(payload.province || '').trim();
+            const fullName = String(payload.fullName || payload.coordinator_name || '').trim();
+            const synergyTopic = payload.synergyTopic !== undefined
+              ? String(payload.synergyTopic)
+              : `กิจกรรม Hackathon คุณธรรม 4 ภาค (กลุ่มกาแฟ: ${coffeeGroup})`;
+
+            if (!coffeeGroup) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Missing coffeeGroup' }));
+              return;
+            }
+
+            let updatedId: string | null = null;
+            if (id) {
+              const info = db.prepare(`UPDATE pilot_agency_registrations SET coffee_group = ?, synergy_topic = ? WHERE id = ?`).run(coffeeGroup, synergyTopic, id);
+              if (Number(info.changes || 0) > 0) updatedId = id;
+            }
+            if (!updatedId && fullName && rawProvince) {
+              const found = db.prepare(`SELECT id FROM pilot_agency_registrations WHERE province = ? AND LOWER(TRIM(COALESCE(coordinator_name, ''))) = LOWER(TRIM(?)) ORDER BY created_at DESC LIMIT 1`).get(rawProvince, fullName) as any;
+              if (found?.id) {
+                db.prepare(`UPDATE pilot_agency_registrations SET coffee_group = ?, synergy_topic = ? WHERE id = ?`).run(coffeeGroup, synergyTopic, found.id);
+                updatedId = found.id;
+              }
+            }
+            const agencies = rawProvince
+              ? db.prepare(`SELECT * FROM pilot_agency_registrations WHERE province = ? ORDER BY created_at DESC`).all(rawProvince)
+              : [];
+
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, updatedId, coffeeGroup, agencies, dbPath: 'data/pilot_activities_4regions.sqlite' }));
             return;
           }
 

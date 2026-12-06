@@ -8,7 +8,6 @@ import {
   ChevronUp,
   Copy,
   CheckCircle2,
-  Send,
   Edit3,
   Target,
   RefreshCw,
@@ -28,7 +27,8 @@ import {
   Sprout,
   Scale,
   Heart,
-  HeartHandshake
+  HeartHandshake,
+  Zap
 } from 'lucide-react';
 import {
   type PreSubmissionEvaluationResult,
@@ -47,7 +47,6 @@ interface PreSubmissionEvaluationModalProps {
   onClose: () => void;
   evaluationResult: PreSubmissionEvaluationResult | null;
   isLoading: boolean;
-  onConfirmSubmit: () => void;
   isAdmin?: boolean;
   onResetHistory?: () => void;
   onOpenApiKeySettings?: () => void;
@@ -58,7 +57,6 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
   onClose,
   evaluationResult,
   isLoading,
-  onConfirmSubmit,
   isAdmin: propIsAdmin,
   onResetHistory,
   onOpenApiKeySettings
@@ -150,28 +148,28 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
         <div className="criteria-modal-body precheck-body">
           {isLoading ? (
             <div className="criteria-loading-box" style={{ minHeight: '340px' }}>
-              <RefreshCw size={36} className="spin-icon" color="#7c3aed" />
-              <p style={{ fontSize: '18px', fontWeight: 700, color: '#1e293b' }}>
+              <RefreshCw size={42} className="spin-icon" color="#7c3aed" />
+              <p style={{ fontSize: '23.5px', fontWeight: 700, color: '#1e293b' }}>
                 คณะกรรมการ AI กำลังอ่านข้อเสนอโครงการและให้คะแนนตามเกณฑ์ 4 เสาหลัก...
               </p>
-              <p style={{ fontSize: '14.5px', color: '#64748b' }}>
-                เชื่อมต่อ OpenRouter LLM เพื่อวิเคราะห์ความสอดคล้องกับโจทย์, นวัตกรรมกลไกสะกิดพฤติกรรม และประเมินความสมจริงเป็นไปได้จริง
+              <p style={{ fontSize: '19px', color: '#64748b' }}>
+                กำลังวิเคราะห์ความตรงโจทย์ ไอเดียช่วยปรับพฤติกรรม และความเป็นไปได้จริงของโครงการ
               </p>
-              <div style={{ marginTop: '12px', display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '6px 14px', borderRadius: '20px', background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#6d28d9', fontSize: '13px' }}>
-                <Sparkles size={14} />
-                <span>เกณฑ์ตัดสิน: ความสอดคล้อง (30) • กลไกสะกิดพฤติกรรม (25) • ความเป็นไปได้จริง (25) • ผลลัพธ์และตัวชี้วัด (20)</span>
+              <div style={{ marginTop: '12px', display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 16px', borderRadius: '20px', background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#6d28d9', fontSize: '17px' }}>
+                <Sparkles size={16} />
+                <span>เกณฑ์ตัดสิน: ความตรงโจทย์ (30) • วิธีปรับพฤติกรรม (25) • ทำได้จริง (25) • ผลที่วัดได้ (20)</span>
               </div>
             </div>
           ) : !evaluationResult ? (
             <div className="criteria-loading-box" style={{ minHeight: '260px' }}>
-              <p>ไม่พบข้อมูลผลการประเมิน กรุณาลองใหม่อีกครั้ง</p>
+              <p style={{ fontSize: '20px' }}>ไม่พบข้อมูลผลการประเมิน กรุณาลองใหม่อีกครั้ง</p>
             </div>
           ) : (
             <div className="precheck-content-flow">
               {/* Engine Status Banner: แสดงให้เห็นชัดเจนว่าประเมินสดผ่าน OpenRouter AI หรือ Local Engine */}
               {evaluationResult.evaluationSource === 'openrouter_ai' ? (
                 <div style={{
-                  padding: '12px 18px',
+                  padding: '14px 20px',
                   borderRadius: '12px',
                   background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
                   border: '1.5px solid #93c5fd',
@@ -184,24 +182,24 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   marginBottom: '16px',
                   boxShadow: '0 2px 8px rgba(37, 99, 235, 0.08)'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <Sparkles size={22} color="#2563eb" />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <Sparkles size={24} color="#2563eb" />
                     <div>
-                      <strong style={{ fontSize: '15px', color: '#1e3a8a' }}>
+                      <strong style={{ fontSize: '19.5px', color: '#1e3a8a' }}>
                         ⚡ ส่งให้ OpenRouter AI ตรวจสอบโดยตรงสำเร็จ (Live AI Inference)
                       </strong>
-                      <div style={{ fontSize: '13px', color: '#2563eb', marginTop: '2px' }}>
+                      <div style={{ fontSize: '17px', color: '#2563eb', marginTop: '3px' }}>
                         โมเดล: <strong>{evaluationResult.modelName || 'LLM'}</strong> | เวลาตอบกลับจาก OpenRouter: <strong>{((evaluationResult.openRouterLatencyMs || 0) / 1000).toFixed(2)} วินาที</strong>
                       </div>
                     </div>
                   </div>
-                  <span style={{ fontSize: '12px', background: '#ffffff', color: '#1d4ed8', padding: '4px 12px', borderRadius: '20px', border: '1px solid #bfdbfe', fontWeight: 700 }}>
+                  <span style={{ fontSize: '15.5px', background: '#ffffff', color: '#1d4ed8', padding: '5px 14px', borderRadius: '20px', border: '1px solid #bfdbfe', fontWeight: 700 }}>
                     คะแนนสดจาก AI
                   </span>
                 </div>
               ) : (
                 <div style={{
-                  padding: '12px 18px',
+                  padding: '14px 20px',
                   borderRadius: '12px',
                   background: '#fffbeb',
                   border: '1.5px solid #fde68a',
@@ -214,14 +212,14 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   marginBottom: '16px',
                   boxShadow: '0 2px 8px rgba(245, 158, 11, 0.08)'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ fontSize: '22px' }}>⚙️</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <span style={{ fontSize: '26px' }}>⚙️</span>
                     <div>
-                      <strong style={{ fontSize: '15px', color: '#78350f' }}>
-                        ประเมินผลด้วย Local Scoring Engine (ไม่ได้ส่งไป OpenRouter)
+                      <strong style={{ fontSize: '19.5px', color: '#78350f' }}>
+                        ประเมินผลด้วยระบบตรวจคะแนนในเครื่อง (ไม่ได้ส่งไป OpenRouter)
                       </strong>
-                      <div style={{ fontSize: '13px', color: '#b45309', marginTop: '2px' }}>
-                        สาเหตุ: <strong>{evaluationResult.openRouterErrorReason || 'ไม่พบ OpenRouter API Key ในหน้า Settings'}</strong> • คำนวณตามรูบิค 4 เสาหลักในเครื่องจึงตอบกลับทันที
+                      <div style={{ fontSize: '17px', color: '#b45309', marginTop: '3px' }}>
+                        สาเหตุ: <strong>{evaluationResult.openRouterErrorReason || 'ไม่พบ OpenRouter API Key ในหน้า Settings'}</strong> • คำนวณตามเกณฑ์ 4 ด้านในเครื่องจึงตอบกลับทันที
                       </div>
                     </div>
                   </div>
@@ -230,12 +228,12 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       type="button"
                       onClick={onOpenApiKeySettings}
                       style={{
-                        padding: '6px 14px',
+                        padding: '8px 16px',
                         background: '#ffffff',
                         border: '1.5px solid #f59e0b',
                         color: '#b45309',
                         borderRadius: '8px',
-                        fontSize: '12.5px',
+                        fontSize: '16px',
                         fontWeight: 700,
                         cursor: 'pointer'
                       }}
@@ -257,7 +255,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     <span className="hero-score-max">/ 100.00</span>
                   </div>
                   <div className="hero-tier-tag">
-                    <Award size={18} />
+                    <Award size={22} />
                     <span>ระดับ{evaluationResult.qualityTier === 'ไม่ผ่าน' ? 'กำลังพัฒนา (มีโอกาสต่อยอด)' : evaluationResult.qualityTier}</span>
                   </div>
                   {evaluationResult.feasibilityAssessment && (
@@ -265,24 +263,24 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '6px',
-                        padding: '4px 10px',
+                        gap: '7px',
+                        padding: '5px 12px',
                         borderRadius: '8px',
                         backgroundColor: evaluationResult.feasibilityAssessment.isFeasible ? '#059669' : '#dc2626',
                         color: '#ffffff',
-                        fontSize: '12px',
+                        fontSize: '15.5px',
                         fontWeight: 700,
                         marginTop: '4px'
                       }}
                     >
                       {evaluationResult.feasibilityAssessment.isFeasible ? (
                         <>
-                          <CheckCircle2 size={13} />
+                          <CheckCircle2 size={16} />
                           <span>✓ โครงการสมเหตุสมผล ทำได้จริง</span>
                         </>
                       ) : (
                         <>
-                          <AlertTriangle size={13} />
+                          <AlertTriangle size={16} />
                           <span>ถูกตัดคะแนนความไม่สมจริง -{evaluationResult.feasibilityAssessment.penaltyScore.toFixed(2)}</span>
                         </>
                       )}
@@ -294,7 +292,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   <div className="hero-meta-row">
                     <span className="hero-meta-label">โจทย์หลักการแข่งขัน:</span>
                     <strong className="hero-meta-value">
-                      {evaluationResult.challengeTopic || 'ร่วมคิดค้นนวัตกรรมโครงการเพื่อปรับเปลี่ยนพฤติกรรมในชุมชน'}
+                      {evaluationResult.challengeTopic || 'ร่วมคิดค้นโครงการเพื่อปรับเปลี่ยนพฤติกรรมในชุมชน'}
                     </strong>
                   </div>
                   <div className="hero-meta-row">
@@ -303,106 +301,24 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       {evaluationResult.selectedVirtueNames.join(', ')} ({evaluationResult.evaluatedDimensions.length} ด้าน)
                     </span>
                   </div>
-                  <div className="hero-meta-row" style={{ marginTop: '3px' }}>
-                    <span className="hero-meta-label">ระบบที่ประมวลผล:</span>
-                    {evaluationResult.evaluationSource === 'openrouter_ai' ? (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '2px 10px',
-                          borderRadius: '12px',
-                          background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-                          color: '#1d4ed8',
-                          border: '1px solid #93c5fd',
-                          fontSize: '12px',
-                          fontWeight: 700
-                        }}
-                      >
-                        <Sparkles size={12} color="#2563eb" />
-                        <span>OpenRouter AI ({evaluationResult.modelName || 'LLM'})</span>
-                        {evaluationResult.openRouterLatencyMs ? (
-                          <span style={{ fontSize: '11px', color: '#60a5fa' }}>({(evaluationResult.openRouterLatencyMs / 1000).toFixed(1)}s)</span>
-                        ) : null}
-                      </span>
-                    ) : (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '2px 10px',
-                            borderRadius: '12px',
-                            backgroundColor: '#f1f5f9',
-                            color: '#475569',
-                            border: '1px solid #cbd5e1',
-                            fontSize: '12px',
-                            fontWeight: 600
-                          }}
-                        >
-                          <span>⚙️</span>
-                          <span>Local Scoring Engine (เกณฑ์มาตรฐาน 4 เสาหลัก)</span>
-                        </span>
-                        {evaluationResult.openRouterErrorReason && (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '2px 8px',
-                              borderRadius: '8px',
-                              backgroundColor: '#fef2f2',
-                              border: '1px solid #fecaca',
-                              color: '#dc2626',
-                              fontSize: '11px',
-                              fontWeight: 600
-                            }}
-                          >
-                            ⚠️ สาเหตุ: {evaluationResult.openRouterErrorReason}
-                          </span>
-                        )}
-                        {onOpenApiKeySettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenApiKeySettings}
-                            style={{
-                              background: '#eff6ff',
-                              border: '1px solid #93c5fd',
-                              color: '#1d4ed8',
-                              borderRadius: '6px',
-                              padding: '2px 8px',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              cursor: 'pointer'
-                            }}
-                            title="คลิกเพื่อไปที่เมนูการตั้งค่า (Settings) แถบซ้ายล่าง"
-                          >
-                            ⚙️ ตั้งค่าที่เมนู Settings (แถบซ้าย)
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
                   {/* Standout Moral Index Virtues Badges in Hero Card */}
                   {evaluationResult.standoutVirtueAnalysis && evaluationResult.standoutVirtueAnalysis.topStandoutVirtues.length > 0 && (
                     <div className="hero-meta-row hero-standout-virtues-summary-row" style={{ marginTop: '4px' }}>
-                      <span className="hero-meta-label" style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#854d0e', fontWeight: 700 }}>
-                        <Sparkles size={14} color="#d97706" />
+                      <span className="hero-meta-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#854d0e', fontWeight: 700 }}>
+                        <Sparkles size={17} color="#d97706" />
                         จุดเด่นในดัชนีคุณธรรม 5 ด้าน (โดดเด่นเป็นพิเศษ):
                       </span>
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginTop: '2px' }}>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '3px' }}>
                         {evaluationResult.standoutVirtueAnalysis.topStandoutVirtues.map(v => (
                           <span
                             key={v.key}
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '5px',
-                              padding: '3px 12px',
+                              gap: '6px',
+                              padding: '4px 14px',
                               borderRadius: '20px',
-                              fontSize: '12.5px',
+                              fontSize: '16px',
                               fontWeight: 800,
                               color: '#ffffff',
                               backgroundColor: v.color,
@@ -452,7 +368,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       </div>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '16.5px', color: '#1e1b4b', fontFamily: "'Kanit', sans-serif" }}>
+                          <strong style={{ fontSize: '21.5px', color: '#1e1b4b', fontFamily: "'Kanit', sans-serif" }}>
                             จุดเด่นของโครงการในดัชนีคุณธรรม 5 ด้าน (โดดเด่นเป็นพิเศษ)
                           </strong>
                           <span
@@ -460,21 +376,21 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '4px',
-                              padding: '2px 9px',
+                              padding: '3px 11px',
                               borderRadius: '12px',
                               background: '#f3e8ff',
                               border: '1px solid #d8b4fe',
                               color: '#7e22ce',
-                              fontSize: '11.5px',
+                              fontSize: '15px',
                               fontWeight: 700
                             }}
                           >
-                            <Star size={11} fill="#7e22ce" color="#7e22ce" />
+                            <Star size={14} fill="#7e22ce" color="#7e22ce" />
                             AI Behavioral Analysis
                           </span>
                         </div>
-                        <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-                          วิเคราะห์ความโดดเด่นเชิงพฤติกรรมตามเกณฑ์มาตรฐานคุณธรรม 5 ประการ ของศูนย์คุณธรรม (องค์การมหาชน)
+                        <p style={{ margin: 0, fontSize: '16.5px', color: '#64748b' }}>
+                          วิเคราะห์จุดเด่นตามเกณฑ์มาตรฐานคุณธรรม 5 ประการ ของศูนย์คุณธรรม (องค์การมหาชน)
                         </p>
                       </div>
                     </div>
@@ -483,11 +399,11 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '5px',
-                        fontSize: '12px',
+                        fontSize: '15.5px',
                         fontWeight: 600,
                         color: '#5b21b6',
                         background: 'rgba(255, 255, 255, 0.95)',
-                        padding: '4px 10px',
+                        padding: '5px 12px',
                         borderRadius: '8px',
                         border: '1px solid #ddd6fe'
                       }}
@@ -500,7 +416,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   {evaluationResult.standoutVirtueAnalysis.overallVirtueStrengthSummary && (
                     <div
                       style={{
-                        padding: '11px 15px',
+                        padding: '14px 18px',
                         borderRadius: '10px',
                         background: 'rgba(255, 255, 255, 0.9)',
                         borderLeft: '4px solid #7c3aed',
@@ -508,9 +424,9 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                         borderRight: '1px solid #ede9fe',
                         borderBottom: '1px solid #ede9fe',
                         marginBottom: '14px',
-                        fontSize: '13.5px',
+                        fontSize: '17.5px',
                         color: '#1e293b',
-                        lineHeight: 1.55,
+                        lineHeight: 1.6,
                         fontFamily: "'Kanit', sans-serif"
                       }}
                     >
@@ -530,24 +446,24 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       <div
                         key={virtue.key}
                         style={{
-                          padding: '14px 16px',
+                          padding: '16px 18px',
                           borderRadius: '12px',
                           backgroundColor: virtue.bgLight,
                           border: `1.5px solid ${virtue.borderColor}`,
                           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '8px'
+                          gap: '10px'
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontSize: '22px' }}>{virtue.badgeEmoji}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <span style={{ fontSize: '28px' }}>{virtue.badgeEmoji}</span>
                             <div>
-                              <strong style={{ fontSize: '15px', color: virtue.color, fontFamily: "'Kanit', sans-serif" }}>
+                              <strong style={{ fontSize: '19.5px', color: virtue.color, fontFamily: "'Kanit', sans-serif" }}>
                                 {virtue.title}
                               </strong>
-                              <div style={{ fontSize: '11px', color: '#64748b' }}>
+                              <div style={{ fontSize: '14.5px', color: '#64748b' }}>
                                 {virtue.subtitle}
                               </div>
                             </div>
@@ -556,38 +472,38 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '4px',
-                              padding: '3px 10px',
+                              gap: '5px',
+                              padding: '4px 12px',
                               borderRadius: '20px',
-                              fontSize: '11.5px',
+                              fontSize: '15px',
                               fontWeight: 800,
                               color: '#ffffff',
                               backgroundColor: virtue.color
                             }}
                           >
-                            <Star size={11} fill="#ffffff" color="#ffffff" />
+                            <Star size={14} fill="#ffffff" color="#ffffff" />
                             <span>{virtue.level}</span>
                           </span>
                         </div>
 
-                        <div style={{ fontSize: '13px', color: '#1f2937', lineHeight: 1.5, marginTop: '2px' }}>
+                        <div style={{ fontSize: '17px', color: '#1f2937', lineHeight: 1.55, marginTop: '2px' }}>
                           <strong>เหตุผลความโดดเด่น:</strong> {virtue.highlightReason}
                         </div>
 
                         {virtue.evidenceSnippets && virtue.evidenceSnippets.length > 0 && (
                           <div style={{ marginTop: '2px' }}>
-                            <div style={{ fontSize: '11.5px', color: '#475569', fontWeight: 600, marginBottom: '4px' }}>
-                              🔎 หลักฐานเชิงพฤติกรรมที่พบในข้อเสนอโครงการ:
+                            <div style={{ fontSize: '15px', color: '#475569', fontWeight: 600, marginBottom: '5px' }}>
+                              🔎 ข้อความสำคัญที่พบในข้อเสนอโครงการ:
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                               {virtue.evidenceSnippets.map((ev, eIdx) => (
                                 <div
                                   key={eIdx}
                                   style={{
-                                    fontSize: '12px',
+                                    fontSize: '15.5px',
                                     color: '#334155',
                                     background: 'rgba(255, 255, 255, 0.85)',
-                                    padding: '5px 10px',
+                                    padding: '6px 12px',
                                     borderRadius: '6px',
                                     borderLeft: `3px solid ${virtue.color}`,
                                     fontStyle: 'italic'
@@ -610,7 +526,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                 <div
                   className="precheck-history-timeline-box"
                   style={{
-                    padding: '14px 18px',
+                    padding: '16px 20px',
                     borderRadius: '14px',
                     background: '#ffffff',
                     border: '1.5px solid #e2e8f0',
@@ -618,15 +534,15 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     boxShadow: '0 2px 10px rgba(0, 0, 0, 0.04)'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <History size={17} color="#7c3aed" />
-                      <strong style={{ fontSize: '14.5px', color: '#1e293b', fontFamily: "'Kanit', sans-serif" }}>
+                      <History size={20} color="#7c3aed" />
+                      <strong style={{ fontSize: '19px', color: '#1e293b', fontFamily: "'Kanit', sans-serif" }}>
                         ประวัติการตรวจประเมินโครงการ ({evaluationResult.historySnapshots.length} ครั้งล่าสุด)
                       </strong>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span style={{ fontSize: '12px', color: '#64748b' }}>
+                      <span style={{ fontSize: '15.5px', color: '#64748b' }}>
                         เปรียบเทียบพัฒนาการแบบต่อเนื่อง (5 ครั้งล่าสุด)
                       </span>
                       {onResetHistory && (
@@ -637,10 +553,10 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '4px',
-                            padding: '3px 10px',
+                            gap: '5px',
+                            padding: '5px 12px',
                             borderRadius: '6px',
-                            fontSize: '11.5px',
+                            fontSize: '15px',
                             fontWeight: 700,
                             color: '#b91c1c',
                             background: '#fef2f2',
@@ -655,14 +571,14 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                             e.currentTarget.style.background = '#fef2f2';
                           }}
                         >
-                          <RefreshCw size={12} />
+                          <RefreshCw size={14} />
                           <span>รีเซ็ตเริ่มรอบใหม่</span>
                         </button>
                       )}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflowX: 'auto', paddingBottom: '4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', overflowX: 'auto', paddingBottom: '4px' }}>
                     {evaluationResult.historySnapshots.map((snap, sIdx) => {
                       const isCurrent = snap.iteration === evaluationResult.iteration;
                       const prevSnapScore = sIdx > 0 ? evaluationResult.historySnapshots![sIdx - 1].finalScore : undefined;
@@ -673,22 +589,22 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                           style={{
                             display: 'flex',
                             flexDirection: 'column',
-                            gap: '3px',
-                            padding: '10px 14px',
+                            gap: '4px',
+                            padding: '12px 16px',
                             borderRadius: '10px',
                             background: isCurrent ? 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)' : '#f8fafc',
                             border: isCurrent ? '2px solid #7c3aed' : '1px solid #cbd5e1',
                             boxShadow: isCurrent ? '0 3px 10px rgba(124, 58, 237, 0.15)' : 'none',
-                            minWidth: '115px'
+                            minWidth: '135px'
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11.5px', color: isCurrent ? '#6d28d9' : '#64748b' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '15px', color: isCurrent ? '#6d28d9' : '#64748b' }}>
                             <span style={{ fontWeight: 700 }}>ครั้งที่ {snap.iteration}</span>
                             {snap.iteration > 1 && (
                               <span
                                 style={{
                                   fontWeight: 800,
-                                  fontSize: '11px',
+                                  fontSize: '14.5px',
                                   color: snapDelta > 0 ? '#16a34a' : snapDelta < 0 ? '#dc2626' : '#64748b'
                                 }}
                               >
@@ -696,15 +612,113 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                               </span>
                             )}
                           </div>
-                          <div style={{ fontSize: '19px', fontWeight: 900, color: isCurrent ? '#5b21b6' : '#1e293b', fontFamily: "'Kanit', sans-serif", lineHeight: 1.1 }}>
+                          <div style={{ fontSize: '25px', fontWeight: 900, color: isCurrent ? '#5b21b6' : '#1e293b', fontFamily: "'Kanit', sans-serif", lineHeight: 1.1 }}>
                             {snap.finalScore.toFixed(2)}
                           </div>
-                          <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>
+                          <div style={{ fontSize: '13.5px', color: '#94a3b8' }}>
                             {snap.timestamp ? new Date(snap.timestamp).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : ''}
                           </div>
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* Cache Hit Indicator Banner (แสดงเมื่อดึงคะแนนจาก Cache โดยไม่ส่งไปถาม AI ใหม่) */}
+              {evaluationResult.fromCache && (
+                <div
+                  className="precheck-cache-banner"
+                  style={{
+                    padding: '14px 18px',
+                    borderRadius: '12px',
+                    background: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
+                    border: '1.5px solid #38bdf8',
+                    boxShadow: '0 2px 8px rgba(14, 165, 233, 0.12)',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '12px',
+                    marginBottom: '14px'
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      background: '#0284c7',
+                      color: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      marginTop: '2px'
+                    }}
+                  >
+                    <Zap size={18} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                        marginBottom: '4px'
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: "'Kanit', sans-serif",
+                          fontSize: '16.5px',
+                          fontWeight: 800,
+                          color: '#0369a1'
+                        }}
+                      >
+                        ⚡ แสดงผลคะแนนเดิมจาก Cache (รอบที่ {evaluationResult.cachedFromIteration || evaluationResult.iteration || 1})
+                      </span>
+                      {evaluationResult.cachedAt && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '13.5px',
+                            fontWeight: 600,
+                            color: '#0369a1',
+                            background: 'rgba(255, 255, 255, 0.78)',
+                            border: '1px solid #bae6fd',
+                            borderRadius: '999px',
+                            padding: '2px 10px'
+                          }}
+                        >
+                          <Clock size={13} />
+                          <span>
+                            ตรวจไว้เมื่อ{' '}
+                            {new Date(evaluationResult.cachedAt).toLocaleTimeString('th-TH', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              second: '2-digit'
+                            })}{' '}
+                            น.
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: '15px',
+                        color: '#0c4a6e',
+                        lineHeight: 1.55
+                      }}
+                    >
+                      ข้อมูลในส่วนที่ 2 ทั้งหมดยังไม่มีการเปลี่ยนแปลงจากรอบที่{' '}
+                      <strong>{evaluationResult.cachedFromIteration || evaluationResult.iteration || 1}</strong>{' '}
+                      ระบบจึงดึงผลคะแนนเดิมมาแสดงทันทีโดย<strong>ไม่ต้องส่งข้อมูลไปถาม AI ใหม่</strong> และไม่นับรอบตรวจเพิ่ม
+                      (หากต้องการให้ AI ประเมินคะแนนใหม่ กรุณาปรับแก้ไขข้อมูลในส่วนที่ 2 อย่างน้อย 1 จุด)
+                    </p>
                   </div>
                 </div>
               )}
@@ -720,7 +734,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                 <div
                   className="precheck-progression-banner"
                   style={{
-                    padding: '14px 18px',
+                    padding: '16px 20px',
                     borderRadius: '12px',
                     background: deltaForDisplay > 0
                       ? 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)'
@@ -731,49 +745,51 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     marginBottom: '16px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '8px',
+                    gap: '10px',
                     boxShadow: '0 2px 8px rgba(0,0,0,0.04)'
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <GitCompare size={18} color={deltaForDisplay > 0 ? '#059669' : deltaForDisplay < 0 ? '#dc2626' : '#475569'} />
-                      <strong style={{ fontSize: '15px', color: '#0f172a', fontFamily: "'Kanit', sans-serif" }}>
+                      <GitCompare size={20} color={deltaForDisplay > 0 ? '#059669' : deltaForDisplay < 0 ? '#dc2626' : '#475569'} />
+                      <strong style={{ fontSize: '19.5px', color: '#0f172a', fontFamily: "'Kanit', sans-serif" }}>
                         🔄 ตรวจสอบรอบที่ {evaluationResult.iteration}
                         {evaluationResult.baseSnapshotIteration !== undefined && (
-                          <span style={{ color: '#6d28d9', fontWeight: 600, fontSize: '13px', marginLeft: '6px' }}>
-                            (ใช้วัดคะแนนเทียบกับโครงการครั้งที่ {evaluationResult.baseSnapshotIteration} ที่โครงสร้างเหมือนที่สุด {evaluationResult.baseSnapshotSimilarity ? `${Math.round(evaluationResult.baseSnapshotSimilarity * 100)}%` : ''} เป็นตัวตั้งต้น)
+                          <span style={{ color: '#6d28d9', fontWeight: 600, fontSize: '16.5px', marginLeft: '6px' }}>
+                            (เทียบกับโครงการก่อนหน้าที่แตกต่างน้อยที่สุดจาก 5 ครั้งล่าสุด: ครั้งที่ {evaluationResult.baseSnapshotIteration}
+                            {evaluationResult.diffAnalysis?.comparedProjectName ? ` "${evaluationResult.diffAnalysis.comparedProjectName}"` : ''}
+                            {evaluationResult.baseSnapshotSimilarity ? ` • คล้ายกัน ${Math.round(evaluationResult.baseSnapshotSimilarity * 100)}%` : ''})
                           </span>
                         )}
                       </strong>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       {evaluationResult.baseSnapshotScore !== undefined ? (
                         <>
-                          <span style={{ fontSize: '13px', color: '#64748b' }}>
+                          <span style={{ fontSize: '17px', color: '#64748b' }}>
                             โครงการตัวตั้งต้น (ครั้งที่ {evaluationResult.baseSnapshotIteration}): <strong>{evaluationResult.baseSnapshotScore.toFixed(2)}</strong> คะแนน
                           </span>
-                          <span style={{ fontSize: '14px', color: '#94a3b8' }}>➔</span>
+                          <span style={{ fontSize: '18px', color: '#94a3b8' }}>➔</span>
                         </>
                       ) : evaluationResult.previousScore !== undefined ? (
                         <>
-                          <span style={{ fontSize: '13px', color: '#64748b' }}>
+                          <span style={{ fontSize: '17px', color: '#64748b' }}>
                             รอบก่อนหน้า: <strong>{evaluationResult.previousScore.toFixed(2)}</strong> คะแนน
                           </span>
-                          <span style={{ fontSize: '14px', color: '#94a3b8' }}>➔</span>
+                          <span style={{ fontSize: '18px', color: '#94a3b8' }}>➔</span>
                         </>
                       ) : null}
-                      <span style={{ fontSize: '13px', color: '#0f172a' }}>
+                      <span style={{ fontSize: '17px', color: '#0f172a' }}>
                         รอบนี้: <strong>{evaluationResult.finalScore.toFixed(2)}</strong> คะแนน
                       </span>
                       <span
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '4px',
-                          padding: '4px 12px',
+                          gap: '5px',
+                          padding: '5px 14px',
                           borderRadius: '20px',
-                          fontSize: '13px',
+                          fontSize: '17px',
                           fontWeight: 700,
                           backgroundColor: deltaForDisplay > 0 ? '#059669' : deltaForDisplay < 0 ? '#dc2626' : '#64748b',
                           color: '#ffffff'
@@ -781,12 +797,12 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                       >
                         {deltaForDisplay > 0 ? (
                           <>
-                            <TrendingUp size={14} />
+                            <TrendingUp size={16} />
                             +{deltaForDisplay.toFixed(2)} คะแนน (ดีขึ้น 🎉)
                           </>
                         ) : deltaForDisplay < 0 ? (
                           <>
-                            <TrendingDown size={14} />
+                            <TrendingDown size={16} />
                             {deltaForDisplay.toFixed(2)} คะแนน (ปรับลด ⚠️)
                           </>
                         ) : (
@@ -796,7 +812,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     </div>
                   </div>
                   {evaluationResult.progressionSummary && (
-                    <div style={{ fontSize: '13px', color: '#334155', lineHeight: 1.5, fontFamily: "'Kanit', sans-serif" }}>
+                    <div style={{ fontSize: '17px', color: '#334155', lineHeight: 1.55, fontFamily: "'Kanit', sans-serif" }}>
                       {evaluationResult.progressionSummary}
                     </div>
                   )}
@@ -805,42 +821,49 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
               })() : (
                 <div
                   style={{
-                    padding: '10px 16px',
+                    padding: '12px 18px',
                     borderRadius: '10px',
                     backgroundColor: '#f8fafc',
                     border: '1px solid #e2e8f0',
                     marginBottom: '16px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '8px',
-                    fontSize: '13px',
+                    gap: '10px',
+                    fontSize: '17px',
                     color: '#475569'
                   }}
                 >
-                  <Sparkles size={16} color="#7c3aed" />
-                  <span>🌱 <strong>ผลการตรวจรอบเริ่มต้น (Baseline Evaluation - รอบที่ 1):</strong> บันทึกข้อมูลและคะแนนลง Temp File เรียบร้อยแล้ว หากท่านปรับแก้โครงการและกดตรวจอีกครั้ง ระบบจะนำมาเปรียบเทียบพัฒนาการให้เห็นทันที</span>
+                  <Sparkles size={18} color="#7c3aed" />
+                  <span>🌱 <strong>ผลการตรวจรอบเริ่มต้น (รอบที่ 1):</strong> บันทึกข้อมูลและคะแนนไว้เรียบร้อยแล้ว หากท่านปรับแก้โครงการและกดตรวจอีกครั้ง ระบบจะเปรียบเทียบให้เห็นว่าดีขึ้นตรงไหนทันที</span>
                 </div>
               )}
 
-              {/* Comparative Diff Breakdown Visualizer (การ์ดแจกแจงความแตกต่างเชิงลึก: จุดที่เพิ่มขึ้น vs จุดที่ลดทอน) */}
+              {/* Comparative Diff Breakdown Visualizer (การ์ดแจกแจงความแตกต่างเชิงลึก: จุดที่เพิ่มขึ้น vs จุดที่ยังไม่เข้าเกณฑ์ vs จุดที่ลดทอน) */}
               {evaluationResult.diffAnalysis && !evaluationResult.diffAnalysis.isIdentical && (
-                <div className="precheck-diff-breakdown-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '16px' }}>
+                <div className="precheck-diff-breakdown-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '16px' }}>
                   {/* Positive Enhancements */}
                   {evaluationResult.diffAnalysis.positiveDiffs.length > 0 && (
                     <div
                       style={{
-                        padding: '14px 18px',
+                        padding: '16px 20px',
                         borderRadius: '12px',
                         background: '#f0fdf4',
                         border: '1.5px solid #86efac',
                         boxShadow: '0 2px 6px rgba(22, 163, 74, 0.06)'
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#166534', fontWeight: 800, fontSize: '14px', marginBottom: '10px' }}>
-                        <TrendingUp size={16} />
-                        <span>🟢 จุดที่ได้รับการปรับปรุงและพัฒนาขึ้นในรอบนี้ ({evaluationResult.diffAnalysis.positiveDiffs.length} จุด):</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', color: '#166534', fontWeight: 800, fontSize: '18px', marginBottom: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <TrendingUp size={18} />
+                          <span>🟢 จุดที่ปรับเพิ่มแล้วเข้าเกณฑ์และได้คะแนนเพิ่ม ({evaluationResult.diffAnalysis.positiveDiffs.length} จุด):</span>
+                        </div>
+                        {evaluationResult.diffAnalysis.evaluatedBy === 'openrouter_ai' && (
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, padding: '2px 10px', borderRadius: '999px', background: '#dcfce7', color: '#15803d', border: '1px solid #86efac' }}>
+                            ⚡ วิเคราะห์ผลกระทบโดย AI
+                          </span>
+                        )}
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         {evaluationResult.diffAnalysis.positiveDiffs.map((item, idx) => (
                           <div
                             key={idx}
@@ -849,27 +872,102 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                               alignItems: 'flex-start',
                               justifyContent: 'space-between',
                               background: '#ffffff',
-                              padding: '10px 14px',
+                              padding: '12px 16px',
                               borderRadius: '8px',
                               border: '1px solid #bbf7d0',
                               gap: '12px'
                             }}
                           >
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#dcfce7', color: '#15803d' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '14.5px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#dcfce7', color: '#15803d' }}>
                                   {item.fieldNameThai}
                                 </span>
-                                <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                                  ➔ เข้าเกณฑ์: <strong style={{ color: '#0f172a' }}>{item.targetPillarTitle}</strong>
+                                <span style={{ fontSize: '13px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
+                                  ✅ เข้าเกณฑ์การตรวจสอบ
+                                </span>
+                                <span style={{ fontSize: '14.5px', color: '#64748b' }}>
+                                  ➔ <strong style={{ color: '#0f172a' }}>{item.targetPillarTitle}</strong>
                                 </span>
                               </div>
-                              <div style={{ fontSize: '13px', color: '#1e293b', marginTop: '2px' }}>
-                                {item.impactDescription}
+                              {item.addedExcerpt && (
+                                <div style={{ fontSize: '14.5px', color: '#065f46', background: '#f0fdf4', borderLeft: '3px solid #22c55e', padding: '6px 10px', borderRadius: '4px' }}>
+                                  <strong>สิ่งที่ปรับเพิ่ม:</strong> &ldquo;{item.addedExcerpt}&rdquo;
+                                </div>
+                              )}
+                              <div style={{ fontSize: '16.5px', color: '#1e293b', marginTop: '2px', lineHeight: 1.55 }}>
+                                {item.criteriaReason || item.impactDescription}
                               </div>
                             </div>
-                            <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#16a34a', whiteSpace: 'nowrap' }}>
+                            <span style={{ fontSize: '17.5px', fontWeight: 800, color: '#16a34a', whiteSpace: 'nowrap' }}>
                               +{item.scoreDelta.toFixed(2)} คะแนน
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Neutral / Unrewarded Additions (ชี้แจงเหตุผลเมื่อเพิ่มเนื้อหาแต่ยังไม่เข้าเกณฑ์เพิ่มคะแนน) */}
+                  {evaluationResult.diffAnalysis.neutralDiffs.length > 0 && (
+                    <div
+                      style={{
+                        padding: '16px 20px',
+                        borderRadius: '12px',
+                        background: '#fffbeb',
+                        border: '1.5px solid #fcd34d',
+                        boxShadow: '0 2px 6px rgba(217, 119, 6, 0.06)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', color: '#92400e', fontWeight: 800, fontSize: '17.5px', marginBottom: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <Info size={18} />
+                          <span>🟡 จุดที่ปรับเพิ่ม/แก้ไขแต่ยังไม่ส่งผลเพิ่มคะแนน ({evaluationResult.diffAnalysis.neutralDiffs.length} จุด):</span>
+                        </div>
+                        {evaluationResult.diffAnalysis.evaluatedBy === 'openrouter_ai' && (
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, padding: '2px 10px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>
+                            ⚡ วิเคราะห์ผลกระทบโดย AI
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {evaluationResult.diffAnalysis.neutralDiffs.map((item, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              justifyContent: 'space-between',
+                              background: '#ffffff',
+                              padding: '12px 16px',
+                              borderRadius: '8px',
+                              border: '1px solid #fde68a',
+                              gap: '12px'
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '14.5px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#fef3c7', color: '#92400e' }}>
+                                  {item.fieldNameThai}
+                                </span>
+                                <span style={{ fontSize: '13px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1' }}>
+                                  ⚪ ยังไม่เข้าเกณฑ์เพิ่มคะแนน
+                                </span>
+                                <span style={{ fontSize: '14.5px', color: '#64748b' }}>
+                                  ➔ <strong style={{ color: '#0f172a' }}>{item.targetPillarTitle}</strong>
+                                </span>
+                              </div>
+                              {item.addedExcerpt && (
+                                <div style={{ fontSize: '14.5px', color: '#78350f', background: '#fffbeb', borderLeft: '3px solid #f59e0b', padding: '6px 10px', borderRadius: '4px' }}>
+                                  <strong>สิ่งที่ปรับเพิ่ม:</strong> &ldquo;{item.addedExcerpt}&rdquo;
+                                </div>
+                              )}
+                              <div style={{ fontSize: '16.5px', color: '#1e293b', marginTop: '2px', lineHeight: 1.55 }}>
+                                {item.criteriaReason || item.impactDescription}
+                              </div>
+                            </div>
+                            <span style={{ fontSize: '17px', fontWeight: 800, color: '#64748b', whiteSpace: 'nowrap' }}>
+                              0.00 คะแนน
                             </span>
                           </div>
                         ))}
@@ -881,18 +979,25 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   {evaluationResult.diffAnalysis.negativeDiffs.length > 0 && (
                     <div
                       style={{
-                        padding: '14px 18px',
+                        padding: '16px 20px',
                         borderRadius: '12px',
                         background: '#fef2f2',
                         border: '1.5px solid #fca5a5',
                         boxShadow: '0 2px 6px rgba(220, 38, 38, 0.06)'
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#991b1b', fontWeight: 800, fontSize: '14px', marginBottom: '10px' }}>
-                        <TrendingDown size={16} />
-                        <span>🔴 จุดที่ตัดทอนหรือมีรายละเอียดลดลงในรอบนี้ ({evaluationResult.diffAnalysis.negativeDiffs.length} จุด):</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', color: '#991b1b', fontWeight: 800, fontSize: '18px', marginBottom: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <TrendingDown size={18} />
+                          <span>🔴 จุดที่ตัดทอนหรือกระทบเกณฑ์ทำให้คะแนนลดลง ({evaluationResult.diffAnalysis.negativeDiffs.length} จุด):</span>
+                        </div>
+                        {evaluationResult.diffAnalysis.evaluatedBy === 'openrouter_ai' && (
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, padding: '2px 10px', borderRadius: '999px', background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' }}>
+                            ⚡ วิเคราะห์ผลกระทบโดย AI
+                          </span>
+                        )}
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         {evaluationResult.diffAnalysis.negativeDiffs.map((item, idx) => (
                           <div
                             key={idx}
@@ -901,26 +1006,34 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                               alignItems: 'flex-start',
                               justifyContent: 'space-between',
                               background: '#ffffff',
-                              padding: '10px 14px',
+                              padding: '12px 16px',
                               borderRadius: '8px',
                               border: '1px solid #fecaca',
                               gap: '12px'
                             }}
                           >
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#fee2e2', color: '#b91c1c' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '14.5px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', background: '#fee2e2', color: '#b91c1c' }}>
                                   {item.fieldNameThai}
                                 </span>
-                                <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                                  ➔ กระทบเกณฑ์: <strong style={{ color: '#0f172a' }}>{item.targetPillarTitle}</strong>
+                                <span style={{ fontSize: '13px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>
+                                  ⚠️ ไม่ผ่าน/ลดลงตามเกณฑ์
+                                </span>
+                                <span style={{ fontSize: '14.5px', color: '#64748b' }}>
+                                  ➔ <strong style={{ color: '#0f172a' }}>{item.targetPillarTitle}</strong>
                                 </span>
                               </div>
-                              <div style={{ fontSize: '13px', color: '#1e293b', marginTop: '2px' }}>
-                                {item.impactDescription}
+                              {item.addedExcerpt && (
+                                <div style={{ fontSize: '14.5px', color: '#991b1b', background: '#fef2f2', borderLeft: '3px solid #ef4444', padding: '6px 10px', borderRadius: '4px' }}>
+                                  <strong>จุดที่เปลี่ยนแปลง:</strong> &ldquo;{item.addedExcerpt}&rdquo;
+                                </div>
+                              )}
+                              <div style={{ fontSize: '16.5px', color: '#1e293b', marginTop: '2px', lineHeight: 1.55 }}>
+                                {item.criteriaReason || item.impactDescription}
                               </div>
                             </div>
-                            <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#dc2626', whiteSpace: 'nowrap' }}>
+                            <span style={{ fontSize: '17.5px', fontWeight: 800, color: '#dc2626', whiteSpace: 'nowrap' }}>
                               {item.scoreDelta.toFixed(2)} คะแนน
                             </span>
                           </div>
@@ -936,7 +1049,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                 <div
                   className={`precheck-feasibility-card ${evaluationResult.feasibilityAssessment.isFeasible ? 'feasible' : 'infeasible'}`}
                   style={{
-                    padding: '16px 20px',
+                    padding: '18px 22px',
                     borderRadius: '14px',
                     background: evaluationResult.feasibilityAssessment.isFeasible
                       ? 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)'
@@ -946,30 +1059,30 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     boxShadow: '0 2px 10px rgba(0, 0, 0, 0.04)'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       {evaluationResult.feasibilityAssessment.isFeasible ? (
-                        <CheckCircle2 size={20} color="#15803d" />
+                        <CheckCircle2 size={22} color="#15803d" />
                       ) : (
-                        <AlertTriangle size={20} color="#dc2626" />
+                        <AlertTriangle size={22} color="#dc2626" />
                       )}
                       <strong style={{
-                        fontSize: '15px',
+                        fontSize: '19.5px',
                         color: evaluationResult.feasibilityAssessment.isFeasible ? '#166534' : '#991b1b',
                         fontFamily: "'Kanit', sans-serif"
                       }}>
                         {evaluationResult.feasibilityAssessment.isFeasible
-                          ? '✓ ผ่านเกณฑ์การพิจารณาความเป็นไปได้จริง (Project Feasibility & Realism Verified)'
-                          : '⚠️ ผลการตรวจสอบความเป็นไปได้และความสมจริงของโครงการ (Project Feasibility Check)'}
+                          ? '✓ ผ่านเกณฑ์ความเป็นไปได้ ทำได้จริง'
+                          : '⚠️ ผลการตรวจสอบความเป็นไปได้และความสมจริงของโครงการ'}
                       </strong>
                     </div>
                     <span
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        padding: '4px 12px',
+                        padding: '5px 14px',
                         borderRadius: '20px',
-                        fontSize: '12.5px',
+                        fontSize: '16px',
                         fontWeight: 800,
                         backgroundColor: evaluationResult.feasibilityAssessment.isFeasible ? '#16a34a' : '#dc2626',
                         color: '#ffffff'
@@ -982,10 +1095,10 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                   </div>
 
                   <p style={{
-                    fontSize: '13px',
+                    fontSize: '17px',
                     color: evaluationResult.feasibilityAssessment.isFeasible ? '#14532d' : '#7f1d1d',
                     margin: '0 0 12px 0',
-                    lineHeight: 1.5,
+                    lineHeight: 1.55,
                     fontFamily: "'Kanit', sans-serif"
                   }}>
                     {evaluationResult.feasibilityAssessment.feasibilitySummary}
@@ -993,25 +1106,25 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
 
                   {/* Issues list if any */}
                   {!evaluationResult.feasibilityAssessment.isFeasible && evaluationResult.feasibilityAssessment.issues.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       {evaluationResult.feasibilityAssessment.issues.map((issue, iIdx) => (
                         <div
                           key={iIdx}
                           style={{
-                            padding: '12px 14px',
+                            padding: '14px 16px',
                             borderRadius: '10px',
                             backgroundColor: '#ffffff',
                             border: '1px solid #fecaca',
                             boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
                             <span
                               style={{
                                 display: 'inline-block',
-                                padding: '2px 8px',
+                                padding: '3px 10px',
                                 borderRadius: '6px',
-                                fontSize: '11.5px',
+                                fontSize: '15px',
                                 fontWeight: 700,
                                 backgroundColor: '#fee2e2',
                                 color: '#b91c1c'
@@ -1019,33 +1132,51 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                             >
                               {issue.type === 'unrealistic_target' && '🎯 เป้าหมายสูงเกินจริง'}
                               {issue.type === 'unrealistic_timeline' && '⏳ กรอบเวลาไม่เหมาะสม'}
-                              {issue.type === 'unrealistic_audience_scale' && '👥 สเกลกลุ่มเป้าหมายเกินจริง'}
+                              {issue.type === 'unrealistic_audience_scale' && '👥 จำนวนกลุ่มเป้าหมายเกินจริง'}
                               {issue.type === 'insignificant_impact' && '🔍 กลุ่มเป้าหมายน้อยเกินไป'}
                             </span>
-                            <strong style={{ fontSize: '13.5px', color: '#991b1b', fontFamily: "'Kanit', sans-serif" }}>
+                            <strong style={{ fontSize: '17.5px', color: '#991b1b', fontFamily: "'Kanit', sans-serif" }}>
                               {issue.title}
                             </strong>
                           </div>
 
-                          {issue.detectedText && (
-                            <div style={{ fontSize: '12px', color: '#b91c1c', marginBottom: '6px', backgroundColor: '#fff5f5', padding: '4px 8px', borderRadius: '6px' }}>
-                              ข้อความที่ตรวจพบ: <code style={{ fontWeight: 700, color: '#991b1b', background: '#fee2e2', padding: '1px 5px', borderRadius: '4px' }}>"{issue.detectedText}"</code>
+                          {issue.sourceField && (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginBottom: '8px', padding: '3px 10px', borderRadius: '6px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', fontSize: '14.5px', fontWeight: 700, color: '#991b1b' }}>
+                              <span>📌 หัวข้อที่มีปัญหา: {issue.sourceField}</span>
                             </div>
                           )}
 
-                          <div style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.5, marginBottom: '8px' }}>
-                            {issue.description}
+                          {issue.detectedText && (
+                            <div style={{ fontSize: '15px', color: '#991b1b', marginBottom: '8px', backgroundColor: '#fff5f5', borderLeft: '4px solid #dc2626', padding: '8px 12px', borderRadius: '6px', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
+                              <div style={{ fontWeight: 700, marginBottom: '3px', fontSize: '14px', color: '#b91c1c' }}>
+                                ประโยคที่ตรวจพบปัญหา (ยกมาทั้งประโยค):
+                              </div>
+                              <div>&ldquo;{issue.detectedText}&rdquo;</div>
+                            </div>
+                          )}
+
+                          {issue.fullSectionText && issue.fullSectionText.trim() !== (issue.detectedText || '').trim() && (
+                            <div style={{ fontSize: '14px', color: '#475569', marginBottom: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '8px 12px', borderRadius: '6px', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
+                              <div style={{ fontWeight: 700, marginBottom: '3px', color: '#334155' }}>
+                                ข้อความทั้งหัวข้อ &ldquo;{issue.sourceField || 'รายละเอียดโครงการ'}&rdquo;:
+                              </div>
+                              <div>{issue.fullSectionText}</div>
+                            </div>
+                          )}
+
+                          <div style={{ fontSize: '16.5px', color: '#334155', lineHeight: 1.55, marginBottom: '10px' }}>
+                            <strong>เหตุผลที่ไม่สมเหตุสมผล:</strong> {issue.description}
                           </div>
 
                           <div
                             style={{
-                              padding: '8px 12px',
+                              padding: '10px 14px',
                               borderRadius: '8px',
                               backgroundColor: '#ecfdf5',
                               border: '1px solid #a7f3d0',
-                              fontSize: '12px',
+                              fontSize: '15.5px',
                               color: '#065f46',
-                              lineHeight: 1.5
+                              lineHeight: 1.55
                             }}
                           >
                             💡 <strong>คำแนะนำในการแก้ไขเพื่อขอรับคะแนน 20 แต้มคืน:</strong> {issue.recommendation}
@@ -1063,23 +1194,23 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
               {evaluationResult.isDuplicateSubmitter && (
                 <div
                   style={{
-                    padding: '14px 18px',
+                    padding: '16px 20px',
                     borderRadius: '12px',
                     border: '2px solid #ef4444',
                     backgroundColor: '#fef2f2',
                     color: '#991b1b',
                     display: 'flex',
                     alignItems: 'flex-start',
-                    gap: '10px',
+                    gap: '12px',
                     marginBottom: '16px'
                   }}
                 >
-                  <span style={{ fontSize: '20px', lineHeight: 1 }}>⛔</span>
+                  <span style={{ fontSize: '24px', lineHeight: 1 }}>⛔</span>
                   <div>
-                    <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                    <div style={{ fontSize: '18px', fontWeight: 800 }}>
                       ท่านเคยส่งโครงการแล้วในระบบ (จำกัดสิทธิ์ 1 ท่าน ส่งได้เพียง 1 โครงการเท่านั้น)
                     </div>
-                    <div style={{ fontSize: '12.5px', marginTop: '4px', lineHeight: 1.5 }}>
+                    <div style={{ fontSize: '16.5px', marginTop: '5px', lineHeight: 1.55 }}>
                       ระบบตรวจพบว่าชื่อและนามสกุลนี้ ได้ส่งโครงการ "{evaluationResult.existingProjectName || 'โครงการของคุณ'}" เรียบร้อยแล้ว ตามกติกาการแข่งขัน แต่ละคนส่งได้แค่หนึ่งโครงการถ้าส่งแล้วส่งอีกไม่ได้
                     </div>
                   </div>
@@ -1091,7 +1222,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                 <div
                   className="precheck-reflective-coach-card"
                   style={{
-                    padding: '16px 20px',
+                    padding: '18px 22px',
                     borderRadius: '14px',
                     background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
                     border: '1.5px solid #c4b5fd',
@@ -1099,16 +1230,16 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
                     boxShadow: '0 2px 10px rgba(124, 58, 237, 0.08)'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                    <Sparkles size={18} color="#7c3aed" />
-                    <strong style={{ fontSize: '15px', color: '#5b21b6', fontFamily: "'Kanit', sans-serif" }}>
-                      มุมมองสะท้อนและคำแนะนำเพื่อการพัฒนา (Reflective Coaching Guide):
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                    <Sparkles size={20} color="#7c3aed" />
+                    <strong style={{ fontSize: '19.5px', color: '#5b21b6', fontFamily: "'Kanit', sans-serif" }}>
+                      สรุปข้อดี จุดที่ควรปรับ และคำแนะนำเพิ่มเติม:
                     </strong>
                   </div>
                   <p style={{
-                    fontSize: '13.5px',
+                    fontSize: '17.5px',
                     color: '#334155',
-                    lineHeight: 1.6,
+                    lineHeight: 1.65,
                     margin: 0,
                     whiteSpace: 'pre-line',
                     fontFamily: "'Kanit', sans-serif"
@@ -1121,7 +1252,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
               {/* Dimension Breakdown Cards */}
               <div className="precheck-dimensions-container">
                 <h3 className="precheck-section-title">
-                  <Target size={18} color="#059669" />
+                  <Target size={22} color="#059669" />
                   <span>
                     ผลการประเมิน 4 เสาหลักและข้อเสนอแนะในการปรับปรุง ({evaluationResult.evaluatedDimensions.length} ด้าน):
                   </span>
@@ -1234,7 +1365,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
           )}
         </div>
 
-        {/* Footer Actions */}
+        {/* Footer Actions (เหลือเฉพาะปุ่มปิดหน้าต่าง — ปุ่มส่งโครงการและเลือกกองทุนเขียนโครงการฉบับสมบูรณ์อยู่ที่หน้าหลักด้านล่างส่วนที่ 2) */}
         <div className="criteria-modal-footer precheck-footer">
           <button
             type="button"
@@ -1242,31 +1373,7 @@ export const PreSubmissionEvaluationModal: React.FC<PreSubmissionEvaluationModal
             onClick={onClose}
           >
             <Edit3 size={16} />
-            <span>กลับไปแก้ไขข้อมูลโครงการ</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn-precheck-primary btn-precheck-submit-action"
-            onClick={onConfirmSubmit}
-            disabled={Boolean(evaluationResult?.isDuplicateSubmitter)}
-            style={
-              evaluationResult?.isDuplicateSubmitter
-                ? { opacity: 0.5, cursor: 'not-allowed', backgroundColor: '#94a3b8', borderColor: '#94a3b8' }
-                : {}
-            }
-            title={
-              evaluationResult?.isDuplicateSubmitter
-                ? 'ท่านเคยส่งโครงการแล้ว ไม่สามารถส่งซ้ำได้ (1 คนต่อ 1 โครงการ)'
-                : 'ยืนยันการส่งโครงการ'
-            }
-          >
-            <Send size={18} />
-            <span>
-              {evaluationResult?.isDuplicateSubmitter
-                ? 'ส่งโครงการแล้ว (ไม่สามารถส่งซ้ำได้)'
-                : 'ส่งโครงการ'}
-            </span>
+            <span>ปิดหน้าต่าง / กลับไปหน้าโครงการ</span>
           </button>
         </div>
       </div>

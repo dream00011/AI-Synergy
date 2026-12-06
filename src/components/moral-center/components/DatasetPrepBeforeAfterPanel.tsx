@@ -17,7 +17,8 @@ import {
   Terminal,
   BookOpen,
   RotateCcw,
-  Lock
+  Lock,
+  Columns2
 } from 'lucide-react';
 import { fetchUnifiedTableData, type UnifiedTableDataResult } from '../data/centralDatasetPoolService';
 import {
@@ -40,7 +41,7 @@ export interface DatasetPrepBeforeAfterPanelProps {
   externalRawRows?: Record<string, any>[];
   externalCleansedRows?: Record<string, any>[];
   accentTheme?: 'blue' | 'emerald';
-  initialTab?: 'before' | 'after' | 'summary';
+  initialTab?: 'before' | 'after' | 'compare' | 'summary';
 }
 
 export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelProps> = ({
@@ -53,7 +54,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   accentTheme = 'blue',
   initialTab = 'after'
 }) => {
-  const [activeTab, setActiveTab] = useState<'before' | 'after' | 'summary'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'before' | 'after' | 'compare' | 'summary'>(initialTab);
   const [loading, setLoading] = useState<boolean>(sourceMode === 'mdc_table');
   const [mdcResult, setMdcResult] = useState<UnifiedTableDataResult | null>(null);
   const [overrideRev, setOverrideRev] = useState<number>(0);
@@ -390,6 +391,31 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
             >
               {report.reconciliation.cleanRowCount} แถว
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('compare');
+              setCurrentPage(1);
+            }}
+            style={{
+              padding: '7px 13px',
+              borderRadius: '8px',
+              border: 'none',
+              background: activeTab === 'compare' ? '#ffffff' : 'transparent',
+              color: activeTab === 'compare' ? '#7c3aed' : '#475569',
+              fontWeight: 800,
+              fontSize: '12px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              boxShadow: activeTab === 'compare' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none'
+            }}
+          >
+            <Columns2 size={13} color={activeTab === 'compare' ? '#7c3aed' : '#64748b'} />
+            <span>เปรียบเทียบก่อน-หลัง</span>
           </button>
 
           <button
@@ -878,6 +904,320 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* =================================================================
+          2B. VIEW COMPARE: SIDE-BY-SIDE BEFORE VS AFTER COMPARISON
+      ================================================================= */}
+      {activeTab === 'compare' && (
+        <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Diff KPI Summary Strip */}
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '11px',
+              background: 'linear-gradient(135deg, #f5f3ff 0%, #f0fdf4 100%)',
+              border: '1.5px solid #c4b5fd',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px'
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#4c1d95', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Columns2 size={15} color="#7c3aed" />
+                <span>เปรียบเทียบข้อมูลต้นทางดิบ (ซ้าย) vs ข้อมูลหลังเตรียม 6 ขั้นตอน (ขวา)</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', fontSize: '11px' }}>
+                <span style={{ background: '#fee2e2', color: '#991b1b', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  ดิบ: {report.reconciliation.rawRowCount} แถว
+                </span>
+                <span style={{ background: '#d1fae5', color: '#065f46', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  พร้อมใช้: {report.reconciliation.cleanRowCount} แถว
+                </span>
+                <span style={{ background: '#ffe4e6', color: '#be123c', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  ลบซ้ำ: {report.reconciliation.duplicateRowsRemoved} แถว
+                </span>
+                <span style={{ background: '#fef3c7', color: '#92400e', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  ตัด Total: {report.reconciliation.totalSummaryRowsRemoved} แถว
+                </span>
+                <span style={{ background: '#e0f2fe', color: '#0369a1', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  ปรับจังหวัด: {report.healthMetrics.normalizedProvincesCount}
+                </span>
+                <span style={{ background: '#ede9fe', color: '#6d28d9', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  ปรับปี พ.ศ.: {report.healthMetrics.yearConvertedCount}
+                </span>
+                <span style={{ background: '#dbeafe', color: '#1d4ed8', padding: '2px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                  Mask PII: {report.rawIssues.piiColumns.length} คอลัมน์
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative' }}>
+                <Search size={13} color="#94a3b8" style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="กรองทั้ง 2 ฝั่งพร้อมกัน..."
+                  style={{
+                    padding: '5px 10px 5px 27px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '12px',
+                    width: '190px',
+                    background: '#ffffff'
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => downloadPrepLogFile(report)}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #93c5fd',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <FileText size={12} />
+                <span>Log (.log)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Side-by-Side Dual Table Grid */}
+          {(() => {
+            const q = searchQuery.trim().toLowerCase();
+            const rawFiltered = report.rawRows
+              .map((row, origIdx) => ({ row, origIdx }))
+              .filter(({ row }) =>
+                !q || Object.values(row).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q))
+              );
+            const cleanFiltered = report.cleansedRows
+              .map((row, origIdx) => ({ row, origIdx }))
+              .filter(({ row }) =>
+                !q || Object.values(row).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q))
+              );
+
+            const cmpPageSize = 10;
+            const cmpTotalPages = Math.max(1, Math.ceil(Math.max(rawFiltered.length, cleanFiltered.length) / cmpPageSize));
+            const cmpPage = Math.min(Math.max(currentPage, 1), cmpTotalPages);
+            const rawSlice = rawFiltered.slice((cmpPage - 1) * cmpPageSize, cmpPage * cmpPageSize);
+            const cleanSlice = cleanFiltered.slice((cmpPage - 1) * cmpPageSize, cmpPage * cmpPageSize);
+
+            return (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '14px' }}>
+                  {/* LEFT: BEFORE CLEANSING (RAW SOURCE) */}
+                  <div style={{ border: '1.5px solid #fecaca', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                    <div
+                      style={{
+                        background: '#fef2f2',
+                        padding: '9px 12px',
+                        borderBottom: '1px solid #fecaca',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '6px'
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#991b1b' }}>
+                        🔴 ก่อนเตรียมข้อมูล — {report.rawCsvFileName} ({rawFiltered.length} แถว)
+                      </span>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={() => downloadRowsAsCsv(report.rawRows, report.rawCsvFileName)}
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#ffffff', color: '#991b1b', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadRowsAsXlsx(report.rawRows, report.rawXlsxFileName, 'Raw_Source')}
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#ffffff', color: '#991b1b', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .XLSX
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ overflowX: 'auto', maxHeight: '340px' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
+                        <thead>
+                          <tr style={{ background: '#fff7ed', borderBottom: '1.5px solid #fed7aa', position: 'sticky', top: 0, zIndex: 1 }}>
+                            <th style={{ padding: '7px 9px', color: '#9a3412', fontWeight: 800 }}>#</th>
+                            {report.rawColumns.map((col) => (
+                              <th key={col} style={{ padding: '7px 9px', color: '#0f172a', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                                {col}
+                                {piiSet.has(col) && (
+                                  <span style={{ marginLeft: '4px', fontSize: '9px', background: '#fee2e2', color: '#b91c1c', padding: '1px 4px', borderRadius: '3px' }}>
+                                    PII
+                                  </span>
+                                )}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rawSlice.map(({ row, origIdx }, idx) => {
+                            const isTotal = totalRowSet.has(origIdx);
+                            const isDup = dupRowSet.has(origIdx);
+                            const rowBg = isTotal ? '#fef3c7' : isDup ? '#ffe4e6' : idx % 2 === 0 ? '#ffffff' : '#fafafa';
+                            return (
+                              <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: rowBg }}>
+                                <td style={{ padding: '6px 9px', color: '#64748b', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                  {origIdx + 1}
+                                  {isTotal && <span style={{ marginLeft: '3px', color: '#92400e', fontSize: '9px' }}>[Total]</span>}
+                                  {isDup && <span style={{ marginLeft: '3px', color: '#be123c', fontSize: '9px' }}>[ซ้ำ]</span>}
+                                </td>
+                                {report.rawColumns.map((col) => {
+                                  const val = row[col];
+                                  const dirty = report.rawIssues.dirtyCellKeys[`${origIdx}::${col}`];
+                                  const isEmpty = val === null || val === undefined || String(val).trim() === '';
+                                  return (
+                                    <td
+                                      key={col}
+                                      title={dirty || undefined}
+                                      style={{
+                                        padding: '6px 9px',
+                                        whiteSpace: 'nowrap',
+                                        background: !isTotal && !isDup ? (piiSet.has(col) ? '#fef2f2' : dirty ? '#ffedd5' : undefined) : undefined,
+                                        color: isTotal ? '#92400e' : isDup ? '#9f1239' : '#334155'
+                                      }}
+                                    >
+                                      {isEmpty ? (
+                                        <span style={{ color: '#dc2626', background: '#fee2e2', padding: '1px 4px', borderRadius: '3px', fontSize: '10px' }}>[ว่าง]</span>
+                                      ) : typeof val === 'number' ? (
+                                        val.toLocaleString()
+                                      ) : (
+                                        String(val)
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* RIGHT: AFTER CLEANSING (READY-TO-USE) */}
+                  <div style={{ border: '1.5px solid #86efac', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                    <div
+                      style={{
+                        background: '#ecfdf5',
+                        padding: '9px 12px',
+                        borderBottom: '1px solid #a7f3d0',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '6px'
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#065f46' }}>
+                        🟢 หลังเตรียมข้อมูล — {report.cleanCsvFileName} ({cleanFiltered.length} แถว)
+                      </span>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={() => downloadRowsAsCsv(report.cleansedRows, report.cleanCsvFileName)}
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#ffffff', color: '#065f46', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadRowsAsXlsx(report.cleansedRows, report.cleanXlsxFileName, 'Cleansed_Master')}
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#ffffff', color: '#065f46', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .XLSX
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ overflowX: 'auto', maxHeight: '340px' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
+                        <thead>
+                          <tr style={{ background: '#f0fdf4', borderBottom: '1.5px solid #bbf7d0', position: 'sticky', top: 0, zIndex: 1 }}>
+                            <th style={{ padding: '7px 9px', color: '#065f46', fontWeight: 800 }}>#</th>
+                            {report.cleansedColumns.map((col) => (
+                              <th key={col} style={{ padding: '7px 9px', color: '#065f46', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                                {col}
+                                {piiSet.has(col) && (
+                                  <span style={{ marginLeft: '4px', fontSize: '9px', background: '#dbeafe', color: '#1d4ed8', padding: '1px 4px', borderRadius: '3px' }}>
+                                    🔒
+                                  </span>
+                                )}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cleanSlice.map(({ row, origIdx }, idx) => (
+                            <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#f0fdf4' }}>
+                              <td style={{ padding: '6px 9px', color: '#059669', fontWeight: 700 }}>{origIdx + 1}</td>
+                              {report.cleansedColumns.map((col) => {
+                                const val = row[col];
+                                return (
+                                  <td key={col} style={{ padding: '6px 9px', whiteSpace: 'nowrap', color: '#0f172a' }}>
+                                    {val === null || val === undefined ? '-' : typeof val === 'number' ? val.toLocaleString() : String(val)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {cmpTotalPages > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: '#64748b' }}>
+                    <span>หน้าเปรียบเทียบ <strong>{cmpPage}</strong> / {cmpTotalPages}</span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        disabled={cmpPage <= 1}
+                        onClick={() => setCurrentPage(Math.max(1, cmpPage - 1))}
+                        style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: cmpPage <= 1 ? '#f1f5f9' : '#ffffff', cursor: cmpPage <= 1 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                      >
+                        ◀ ก่อนหน้า
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cmpPage >= cmpTotalPages}
+                        onClick={() => setCurrentPage(Math.min(cmpTotalPages, cmpPage + 1))}
+                        style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: cmpPage >= cmpTotalPages ? '#f1f5f9' : '#ffffff', cursor: cmpPage >= cmpTotalPages ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                      >
+                        ถัดไป ▶
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 

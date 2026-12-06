@@ -1,6 +1,10 @@
 import { domToCanvas } from 'modern-screenshot';
 import { jsPDF } from 'jspdf';
 import {
+  ensureThaiFontsLoaded,
+  getEmbeddedThaiFontCssText
+} from './thaiPdfFontHelper';
+import {
   Document,
   Packer,
   Paragraph,
@@ -59,14 +63,14 @@ function resolveDashboardContainer(explicitTarget?: HTMLElement | null): HTMLEle
 }
 
 async function captureDashboardCanvas(container: HTMLElement): Promise<HTMLCanvasElement> {
-  // Ensure fonts and layout are settled before capture
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
-  }
+  // Ensure Thai fonts are loaded and embedded via base64 WOFF2 for crisp SVG foreignObject rendering
+  await ensureThaiFontsLoaded();
+  const embeddedFontCss = await getEmbeddedThaiFontCssText({ includeDashboardAliases: true });
 
   const canvas = await domToCanvas(container, {
     scale: 2,
     backgroundColor: '#f8fafc',
+    font: embeddedFontCss ? { cssText: embeddedFontCss } : undefined,
     filter: (node) => {
       if (node instanceof HTMLElement) {
         if (node.dataset.exportIgnore === 'true') {

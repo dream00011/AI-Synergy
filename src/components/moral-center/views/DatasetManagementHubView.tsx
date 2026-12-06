@@ -395,7 +395,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     rawData?: any[];
     cleansedData?: any[];
     activeTab: 'cleansed' | 'raw';
-    activePrepTab?: 'before' | 'after' | 'summary';
+    activePrepTab?: 'before' | 'after' | 'compare' | 'summary';
     rowCount: number;
     colCount: number;
   }>({
@@ -717,7 +717,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
     const filtered = poolDatasets.filter((ds) => {
       if (externalDataFilter === 'ready' && !ds.isReadyForSynergy) return false;
-      if (externalDataFilter === 'raw' && ds.isReadyForSynergy) return false;
+      // Note: When externalDataFilter === 'raw' (🟡 ข้อมูลดิบ / Read-only Raw Backup),
+      // keep ALL datasets with raw source visible even after Cleansing so users can always inspect & compare Before vs After!
 
       const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
 
@@ -778,16 +779,27 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return Object.values(groups)
       .map((g) => ({
         ...g,
-        domains: Array.from(g.domains)
+        domains: Array.from(g.domains),
+        datasets:
+          externalDataFilter === 'raw'
+            ? [...g.datasets].sort((a, b) => Number(Boolean(a.isReadyForSynergy)) - Number(Boolean(b.isReadyForSynergy)))
+            : g.datasets
       }))
-      .sort((a, b) => b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th'));
+      .sort((a, b) => {
+        if (externalDataFilter === 'raw') {
+          const aHasPending = a.datasets.some((d) => !d.isReadyForSynergy) ? 1 : 0;
+          const bHasPending = b.datasets.some((d) => !d.isReadyForSynergy) ? 1 : 0;
+          if (aHasPending !== bHasPending) return bHasPending - aHasPending;
+        }
+        return b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th');
+      });
   }, [poolDatasets, externalDataFilter, externalTopicFilter, externalAgencySearch]);
 
   // Open Inline Table Preview for Internal Table (DuckDB / Master / PostgreSQL) - renders directly inside selected card
   const handleOpenInternalTablePreview = (
     table: { id: string; name: string; rowCount: number; colCount: number; engine: string },
     domainTitle: string,
-    targetPrepTab: 'before' | 'after' | 'summary' = 'after'
+    targetPrepTab: 'before' | 'after' | 'compare' | 'summary' = 'after'
   ) => {
     if (
       previewModal.isOpen &&
@@ -817,10 +829,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Open Inline Table Preview for External Dataset - renders directly inside selected card
   const handleOpenExternalDatasetPreview = (
     ds: any,
-    targetPrepTab?: 'before' | 'after' | 'summary'
+    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary'
   ) => {
-    const desiredTab: 'before' | 'after' | 'summary' =
-      targetPrepTab || (ds.isReadyForSynergy ? 'after' : 'before');
+    const desiredTab: 'before' | 'after' | 'compare' | 'summary' =
+      targetPrepTab ||
+      (externalDataFilter === 'raw' ? 'before' : ds.isReadyForSynergy ? 'after' : 'before');
     if (
       previewModal.isOpen &&
       previewModal.isCustom &&
@@ -847,33 +860,57 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     });
   };
 
-  // On-demand Cleanse for Raw Dataset
+  // On-demand 6-Step Cleanse for Raw Dataset (Preserves Read-only Raw Backup & Opens Side-by-Side Comparison)
   const handleCleanseRawDataset = async (ds: any) => {
     setIsCleansingDatasetId(ds.id);
-    showToast(`⚡ กำลังทำ Cleansing 4 ขั้นตอนสำหรับ "${ds.name}"...`);
+    showToast(`⚡ กำลังทำ Cleansing 6 ขั้นตอนสำหรับ "${ds.name}" (คงข้อมูลดิบต้นทางไว้เปรียบเทียบ)...`);
     try {
+      const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
       let rawRows: Record<string, any>[] = ds.rawDataSnippet || [];
       if (!rawRows || rawRows.length === 0) {
         rawRows = THAILAND_77_PROVINCES.map((prov) => ({
           'จังหวัด': prov,
           'ค่าสถิติ': Math.round(45 + Math.random() * 50),
-          'ปี_พศ': 2567
+          'ปี_พศ': 2568
         }));
       }
-      const result = runFourStepCleansingPipeline(ds.name, rawRows);
+      const report = runSixStepDataPrepPipeline(ds.id, ds.name, rawRows, {
+        sourceAgency: ds.sourceAgency || catalogMeta.primaryAgency,
+        isSyntheticRawBaseline: false
+      });
       const updated = {
         ...ds,
-        rawData: rawRows,
-        cleansedData: result.cleansedData,
+        rawData: report.rawRows, // Preserve original Read-only Raw Backup intact
+        cleansedData: report.cleansedRows,
         isCleansed: true,
-        isReadyForSynergy: result.healthMetrics.completenessRate >= 70,
-        rowCount: result.cleansedData.length,
-        columnCount: Object.keys(result.cleansedData[0] || {}).length
+        isReadyForSynergy: report.healthMetrics.completenessRate >= 70,
+        rowCount: report.cleansedRows.length,
+        columnCount: report.cleansedColumns.length || Object.keys(report.cleansedRows[0] || {}).length
       };
       await saveCentralDatasetToApi(updated);
-      await saveTransformationLogToApi(result.auditRecord);
+      await saveTransformationLogToApi(report.auditRecord);
       await loadPoolData();
-      showToast(`✨ Cleansing "${ds.name}" สำเร็จ! สถานะเปลี่ยนเป็น Ready for Synergy`);
+
+      // Keep the agency card expanded and automatically open Side-by-Side Before vs After comparison inside this card!
+      setExpandedExternalAgencies((prev) => ({ ...prev, [catalogMeta.primaryAgency]: true }));
+      setPreviewModal({
+        isOpen: true,
+        tableName: ds.id,
+        displayName: ds.name,
+        sourceAgency: ds.sourceAgency || catalogMeta.primaryAgency,
+        sourceWebsite: ds.sourceWebsite || catalogMeta.agencyWebsite || '',
+        isCustom: true,
+        rawData: report.rawRows,
+        cleansedData: report.cleansedRows,
+        activeTab: 'cleansed',
+        activePrepTab: 'compare',
+        rowCount: report.cleansedRows.length,
+        colCount: report.cleansedColumns.length
+      });
+
+      showToast(
+        `✨ Cleansing 6 ขั้นตอน "${ds.name}" สำเร็จ! เก็บข้อมูลดิบต้นฉบับไว้ครบและเปิดหน้าเปรียบเทียบก่อน-หลังให้แล้ว`
+      );
     } catch (err: any) {
       alert(`เกิดข้อผิดพลาดในการ Cleansing: ${err.message}`);
     } finally {
@@ -4096,6 +4133,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               </button>
                                               <button
                                                 type="button"
+                                                onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'compare')}
+                                                style={{
+                                                  background: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
+                                                  color: isSelectedTable && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
+                                                  border: '1px solid #ddd6fe',
+                                                  padding: '4px 9px',
+                                                  borderRadius: '7px',
+                                                  fontSize: '11px',
+                                                  fontWeight: 700,
+                                                  cursor: 'pointer'
+                                                }}
+                                              >
+                                                เทียบก่อน-หลัง
+                                              </button>
+                                              <button
+                                                type="button"
                                                 onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'summary')}
                                                 style={{
                                                   background: isSelectedTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
@@ -4247,21 +4300,63 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             borderRadius: '8px',
                             border: 'none',
                             background: externalDataFilter === 'raw' ? '#ffffff' : 'transparent',
-                            color: externalDataFilter === 'raw' ? '#d97706' : '#64748b',
+                            color: externalDataFilter === 'raw' ? '#b45309' : '#64748b',
                             fontSize: '12px',
                             fontWeight: 700,
                             cursor: 'pointer',
                             boxShadow: externalDataFilter === 'raw' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '4px'
+                            gap: '5px'
                           }}
+                          title="คลังสำรองข้อมูลดิบต้นทาง (Raw Backup) ทั้งหมด — เก็บไว้ตรวจสอบและเปรียบเทียบไม่หายหลัง Cleansing"
                         >
                           <AlertTriangle size={13} color="#d97706" />
-                          🟡 ข้อมูลดิบ ({rawCount})
+                          <span>🟡 ข้อมูลดิบ ({poolDatasets.length})</span>
+                          {rawCount > 0 && (
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '1px 6px',
+                                borderRadius: '8px',
+                                background: '#fef3c7',
+                                color: '#b45309'
+                              }}
+                            >
+                              รอคลีน {rawCount}
+                            </span>
+                          )}
                         </button>
                       </div>
                     </div>
+
+                    {/* Read-only Raw Backup Context Banner when viewing 🟡 ข้อมูลดิบ */}
+                    {externalDataFilter === 'raw' && (
+                      <div
+                        style={{
+                          padding: '11px 16px',
+                          borderRadius: '12px',
+                          background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+                          border: '1.5px solid #fcd34d',
+                          marginBottom: '16px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '8px',
+                          fontSize: '12px',
+                          color: '#78350f'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 800 }}>📦 คลังสำรองข้อมูลดิบต้นฉบับแบบอ่านอย่างเดียว (Read-only Raw Backup):</span>
+                          <span>
+                            แสดงครบทั้ง <strong>{poolDatasets.length} ชุด</strong> (รอ Cleansing <strong>{rawCount}</strong> ชุด • คลีนแล้วเก็บต้นฉบับไว้เทียบ <strong>{readyCount}</strong> ชุด) — กด Cleansing แล้วข้อมูลไม่หาย สามารถเปิดดูเทียบก่อน-หลังและ Log 6 ขั้นตอนได้ตลอดเวลา
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {/* 4 SYNERGY MENUS FILTER + AGENCY/TABLE SEARCH BAR */}
                     <div
@@ -4655,8 +4750,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             style={{
                                               fontSize: '11px',
                                               fontWeight: 700,
-                                              color: '#059669',
-                                              background: '#d1fae5',
+                                              color: externalDataFilter === 'raw' ? '#1d4ed8' : '#059669',
+                                              background: externalDataFilter === 'raw' ? '#dbeafe' : '#d1fae5',
                                               padding: '2px 8px',
                                               borderRadius: '12px',
                                               display: 'flex',
@@ -4665,7 +4760,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             }}
                                           >
                                             <CheckCircle2 size={12} />
-                                            Ready for Synergy
+                                            {externalDataFilter === 'raw'
+                                              ? 'คลีนแล้ว • เก็บ Raw Backup ไว้เทียบ'
+                                              : 'Ready for Synergy'}
                                           </span>
                                         ) : (
                                           <span
@@ -4842,6 +4939,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         </button>
                                         <button
                                           type="button"
+                                          onClick={() => handleOpenExternalDatasetPreview(ds, 'compare')}
+                                          style={{
+                                            background: isSelectedExtTable && previewModal.activePrepTab === 'compare' ? '#7c3aed' : '#f5f3ff',
+                                            color: isSelectedExtTable && previewModal.activePrepTab === 'compare' ? '#ffffff' : '#6d28d9',
+                                            border: '1px solid #ddd6fe',
+                                            padding: '4px 8px',
+                                            borderRadius: '6px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          เทียบก่อน-หลัง
+                                        </button>
+                                        <button
+                                          type="button"
                                           onClick={() => handleOpenExternalDatasetPreview(ds, 'summary')}
                                           style={{
                                             background: isSelectedExtTable && previewModal.activePrepTab === 'summary' ? '#1d4ed8' : '#eff6ff',
@@ -4941,7 +5054,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           externalRawRows={ds.rawDataSnippet || []}
                                           externalCleansedRows={ds.cleansedDataSnippet || []}
                                           accentTheme="emerald"
-                                          initialTab={previewModal.activePrepTab || (ds.isReadyForSynergy ? 'after' : 'before')}
+                                          initialTab={
+                                            previewModal.activePrepTab ||
+                                            (externalDataFilter === 'raw' ? 'before' : ds.isReadyForSynergy ? 'after' : 'before')
+                                          }
                                         />
                                       </div>
                                     )}

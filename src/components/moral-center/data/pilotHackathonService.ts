@@ -245,7 +245,7 @@ export async function fetchCoffeeGroupsFromDb(province?: string): Promise<Coffee
     : (province || 'พระนครศรีอยุธยา');
 
   try {
-    const res = await fetch(`/api/activity/coffee-groups?province=${encodeURIComponent(normProv)}`);
+    const res = await fetch(`/api/activity/coffee-groups?province=${encodeURIComponent(normProv)}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && data.ok && Array.isArray(data.groups) && data.groups.length > 0) {
@@ -277,11 +277,12 @@ export interface ActivityStatePollResult {
   syncTimestamp: string;
   coffeeGroups?: CoffeeGroupMeta[];
   submittedProjects?: HackathonProject[];
+  agencies?: any[];
 }
 
 /**
- * รวมศูนย์การ Polling ตรวจสอบความเปลี่ยนแปลงของ Coffee Groups และ Submitted Projects
- * ผ่าน /api/activity/state เส้นเดียว (Lightweight ~5-15KB)
+ * รวมศูนย์การ Polling ตรวจสอบความเปลี่ยนแปลงของ Coffee Groups, Registrations และ Submitted Projects
+ * ผ่าน /api/activity/state เส้นเดียว (PostgreSQL DB-MDC)
  */
 export async function pollActivityState(params: {
   province?: PilotProvinceName | string;
@@ -290,7 +291,7 @@ export async function pollActivityState(params: {
   const { province, lastRevision } = params;
   try {
     const query = province ? `?province=${encodeURIComponent(province)}` : '';
-    const res = await fetch(`/api/activity/state${query}`);
+    const res = await fetch(`/api/activity/state${query}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       const currentRev = data.revision || '';
@@ -321,13 +322,16 @@ export async function pollActivityState(params: {
         );
       }
 
+      const agencies = Array.isArray(data.agencies) ? data.agencies : undefined;
+
       return {
         ok: true,
         changed,
         revision: currentRev,
         syncTimestamp: data.syncTimestamp || new Date().toISOString(),
         coffeeGroups,
-        submittedProjects
+        submittedProjects,
+        agencies
       };
     }
   } catch (err) {
@@ -366,6 +370,7 @@ export async function addCoffeeGroupToDb(newGroup: Omit<CoffeeGroupMeta, 'key'> 
     const res = await fetch('/api/activity/coffee-groups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ action: 'add', province: normProv, group: groupToAdd })
     });
     if (res.ok) {
@@ -409,6 +414,7 @@ export async function updateCoffeeGroupInDb(key: string, updates: Partial<Coffee
     const res = await fetch('/api/activity/coffee-groups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ action: 'update', isEdit: true, originalKey: key, province: normProv, group: updatedGroup })
     });
     if (res.ok) {
@@ -443,7 +449,8 @@ export async function deleteCoffeeGroupFromDb(key: string, province?: string): P
 
   try {
     const res = await fetch(`/api/activity/coffee-groups?key=${encodeURIComponent(key)}&province=${encodeURIComponent(normProv)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      cache: 'no-store'
     });
     if (res.ok) {
       const data = await res.json();
@@ -474,6 +481,7 @@ export async function resetCoffeeGroupsInDb(province?: string): Promise<CoffeeGr
     const res = await fetch('/api/activity/coffee-groups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ action: 'reset', province: normProv })
     });
     if (res.ok) {
@@ -1587,7 +1595,7 @@ export async function fetchHackathonProjectsFromDb(province?: PilotProvinceName)
     const url = province
       ? `/api/activity/hackathon-projects?province=${encodeURIComponent(province)}`
       : '/api/activity/hackathon-projects';
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && Array.isArray(data.data)) {
@@ -1595,24 +1603,25 @@ export async function fetchHackathonProjectsFromDb(province?: PilotProvinceName)
         const dbProjects = rawDbProjects.filter(
           p => p && p.id && !p.id.startsWith('precheck-') && !isSeedHackathonProject(p.id)
         );
-        if (typeof window !== 'undefined' && dbProjects.length > 0) {
-          const currentAll = getHackathonProjects();
-          const dbMap = new Map(dbProjects.map(p => [p.id, p]));
-          const merged = [...dbProjects, ...currentAll.filter(p => !dbMap.has(p.id))];
-          localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(merged));
+        if (typeof window !== 'undefined') {
+          const matchesProv = (pProvRaw?: string) => {
+            if (!province) return true;
+            const provStr = String(province);
+            const pProv = String(pProvRaw || '');
+            if (pProv === provStr) return true;
+            return (provStr === 'อยุธยา' || provStr === 'พระนครศรีอยุธยา') && (pProv === 'อยุธยา' || pProv === 'พระนครศรีอยุธยา');
+          };
+          const otherAll = getHackathonProjects().filter(p => !matchesProv(p.province));
+          localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify([...dbProjects, ...otherAll]));
 
-          const currentSubmitted = getUserSubmittedProjects(province);
-          const submittedMap = new Map(currentSubmitted.map(p => [p.id, p]));
-          for (const p of dbProjects) {
-            submittedMap.set(p.id, p);
-          }
-          localStorage.setItem(STORAGE_KEY_USER_SUBMITTED_PROJECTS, JSON.stringify(Array.from(submittedMap.values())));
+          const otherSubmitted = getUserSubmittedProjects().filter(p => !matchesProv(p.province));
+          localStorage.setItem(STORAGE_KEY_USER_SUBMITTED_PROJECTS, JSON.stringify([...dbProjects, ...otherSubmitted]));
         }
         return dbProjects;
       }
     }
   } catch (err) {
-    console.warn('SQLite fetchHackathonProjects fallback to local:', err);
+    console.warn('PostgreSQL fetchHackathonProjects fallback:', err);
   }
   return getUserSubmittedProjects(province);
 }
@@ -1620,21 +1629,24 @@ export async function fetchHackathonProjectsFromDb(province?: PilotProvinceName)
 export async function saveHackathonProjectToDb(
   project: HackathonProject,
   isPrecheck: boolean = false
-): Promise<{ success: boolean; id: string; dbPath?: string }> {
+): Promise<{ success: boolean; id: string; dbPath?: string; error?: string }> {
   try {
     const res = await fetch('/api/activity/hackathon-projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ ...project, isPrecheck })
     });
     if (res.ok) {
       const data = await res.json();
       return { success: true, id: data.id || project.id, dbPath: data.dbPath };
     }
-  } catch (err) {
-    console.warn('SQLite saveHackathonProjectToDb fallback to local:', err);
+    const errData = await res.json().catch(() => ({}));
+    return { success: false, id: project.id, error: errData.error || `Server responded with status ${res.status}` };
+  } catch (err: any) {
+    console.error('PostgreSQL saveHackathonProjectToDb error:', err);
+    return { success: false, id: project.id, error: err?.message || 'ไม่สามารถบันทึกโครงการลง PostgreSQL ได้' };
   }
-  return { success: true, id: project.id };
 }
 
 export async function resetHackathonDatabaseFromApi(
@@ -1645,6 +1657,7 @@ export async function resetHackathonDatabaseFromApi(
     const res = await fetch('/api/activity/hackathon-reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ province })
     });
     if (res.ok) {
@@ -1656,9 +1669,9 @@ export async function resetHackathonDatabaseFromApi(
       };
     }
   } catch (err) {
-    console.warn('SQLite resetHackathonDatabaseFromApi fallback:', err);
+    console.warn('PostgreSQL resetHackathonDatabaseFromApi error:', err);
   }
-  return { success: true, message: 'รีเซ็ตข้อมูลโครงการเรียบร้อยแล้ว (Local Mode)', deletedCount: 0 };
+  return { success: false, message: 'ไม่สามารถรีเซ็ตข้อมูลใน PostgreSQL ได้', deletedCount: 0 };
 }
 
 /**
@@ -1707,11 +1720,12 @@ export async function deleteHackathonProject(
     console.error('deleteHackathonProject: failed to update votes:', e);
   }
 
-  // 4. Delete from SQLite database via API
+  // 4. Delete from PostgreSQL database via API
   try {
     const res = await fetch('/api/activity/project-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ id: projectId })
     });
     if (res.ok) {
@@ -1756,11 +1770,12 @@ export async function resetRegistrationsDatabaseFromApi(
     }
   }
 
-  // 2. ส่งคำขอลบไปยัง SQLite API
+  // 2. ส่งคำขอลบไปยัง PostgreSQL API
   try {
     const provQuery = province && province !== 'ALL' ? `?province=${encodeURIComponent(province)}` : '';
     const res = await fetch(`/api/activity/reset-registrations${provQuery}`, {
-      method: 'POST'
+      method: 'POST',
+      cache: 'no-store'
     });
     if (res.ok) {
       const data = await res.json();
@@ -1818,11 +1833,12 @@ export async function clearActivityVoteDatabase(): Promise<{
     }
   }
 
-  // 2. Call backend SQLite endpoint to wipe all 4 tables in PostgreSQL 16 (DB-MDC)
+  // 2. Call backend endpoint to wipe all 4 tables in PostgreSQL 16 (DB-MDC)
   try {
     const res = await fetch('/api/activity/clear-activity-vote-system', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store'
     });
     if (res.ok) {
       const data = await res.json();
@@ -2185,9 +2201,9 @@ function getTableDescription(name: string): string {
 export async function fetchSqliteDbTables(): Promise<{ success: boolean; tables: SqliteTableMeta[]; dbPath?: string }> {
   const allTables: SqliteTableMeta[] = [];
 
-  // 1. Fetch SQLite tables (/api/activity/tables)
+  // 1. Fetch PostgreSQL tables (/api/activity/tables)
   try {
-    const res = await fetch('/api/activity/tables');
+    const res = await fetch('/api/activity/tables', { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && Array.isArray(data.tables)) {
@@ -2571,7 +2587,7 @@ export async function fetchSqliteTableData(tableName: string): Promise<SqliteTab
 
   // D. PostgreSQL (DB-MDC) / SQLite Database Tables (pilot_*, pms_*, task_project, api_*)
   try {
-    const res = await fetch(`/api/pilot-sqlite/table-data?table=${encodeURIComponent(tableName)}`);
+    const res = await fetch(`/api/pilot-sqlite/table-data?table=${encodeURIComponent(tableName)}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && data.ok) {
@@ -2916,12 +2932,87 @@ export function saveHackathonProject(
     }
   }
 
-  // Also persist to SQLite Database
-  saveHackathonProjectToDb(newProject, false).catch((err) => {
+  // Sync to PostgreSQL (DB-MDC)
+  const dbSyncPromise = saveHackathonProjectToDb(newProject, false).catch((err) => {
     console.warn('saveHackathonProjectToDb error:', err);
+    return { success: false, id: newProject.id, error: String(err) };
   });
 
   return newProject;
+}
+
+/**
+ * บันทึกโครงการ Hackathon พร้อมรอผลจาก PostgreSQL (DB-MDC) ให้เสร็จก่อนโหลดตารางใหม่ (ป้องกัน iPad/เครื่องอื่นไม่เห็น)
+ */
+export async function saveHackathonProjectAsync(
+  input: Omit<HackathonProject, 'id' | 'createdAt' | 'communityVotes' | 'aiScore' | 'aiScoreBreakdown' | 'aiRecommendations'>,
+  customEvaluation?: {
+    aiScore: number;
+    aiScoreBreakdown: { alignment: number; feasibility: number; innovation: number; participation: number };
+    aiRecommendations: string;
+  }
+): Promise<{ project: HackathonProject; dbResult: { success: boolean; id: string; dbPath?: string; error?: string } }> {
+  const all = getHackathonProjects();
+
+  let evaluation = customEvaluation;
+  if (!evaluation) {
+    const compCtx = getComparativeBenchmarkAnchors(input.province);
+    const preResult = evaluatePreSubmissionWithRubric(
+      {
+        projectName: input.projectName,
+        targetMoralVirtue: input.targetMoralVirtue,
+        targetArea: input.targetArea,
+        targetAudience: input.targetAudience,
+        proposalDetails: input.proposalDetails,
+        activityPlan: input.activityPlan
+      },
+      input.challengeTopic || '',
+      input.evaluatedCriteriaVirtues || [],
+      UNIVERSAL_DEFAULT_RUBRIC,
+      compCtx
+    );
+    evaluation = {
+      aiScore: preResult.finalScore,
+      aiScoreBreakdown: {
+        alignment: Number(((preResult.finalScore * 0.3)).toFixed(1)),
+        feasibility: Number(((preResult.finalScore * 0.3)).toFixed(1)),
+        innovation: Number(((preResult.finalScore * 0.2)).toFixed(1)),
+        participation: Number(((preResult.finalScore * 0.2)).toFixed(1))
+      },
+      aiRecommendations: preResult.comparativeContext.comparativeRationale
+    };
+  }
+
+  const newProject: HackathonProject = {
+    ...input,
+    id: `proj-${input.groupKey}-${Date.now()}`,
+    aiScore: evaluation.aiScore,
+    aiScoreBreakdown: evaluation.aiScoreBreakdown,
+    aiRecommendations: evaluation.aiRecommendations,
+    challengeTopic: input.challengeTopic,
+    evaluatedCriteriaVirtues: input.evaluatedCriteriaVirtues,
+    communityVotes: 0,
+    createdAt: new Date().toISOString()
+  };
+
+  const updated = [newProject, ...all];
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(updated));
+
+    const currentSubmitted = getUserSubmittedProjects(input.province);
+    const updatedSubmitted = [
+      newProject,
+      ...currentSubmitted.filter(p => p.id !== newProject.id && !p.id.startsWith('precheck-') && !isSeedHackathonProject(p.id))
+    ];
+    localStorage.setItem(STORAGE_KEY_USER_SUBMITTED_PROJECTS, JSON.stringify(updatedSubmitted));
+
+    if (input.proposerName && input.proposerName.trim() && input.proposerName.trim() !== 'ผู้ร่วมกิจกรรม Hackathon') {
+      setActiveVoterByName(input.proposerName.trim());
+    }
+  }
+
+  const dbResult = await saveHackathonProjectToDb(newProject, false);
+  return { project: newProject, dbResult };
 }
 
 // ============================================================================
@@ -3440,19 +3531,7 @@ export function evaluateProjectWithAi(
     recs.push('ตัวชี้วัดเชิงพฤติกรรมมีความชัดเจน แนะนำให้วางระบบบันทึกผลต่อเนื่องทุก 30 วัน');
   }
 
-  if (project.groupKey === 'mocha') {
-    recs.push('สำหรับกลุ่มมอคค่า แนะนำให้ดึงความร่วมมือจากภาคเอกชนและสถานประกอบการมาร่วมสมทบสวัสดิการ');
-  } else if (project.groupKey === 'cappuccino') {
-    recs.push('สำหรับกลุ่มคาปูชิโน แนะนำให้ขยายผลการสื่อสารผ่านสื่อโซเชียลและผู้นำความคิด (KOL ชุมชน) เพื่อสร้างพลังบวก');
-  } else if (project.groupKey === 'americano') {
-    recs.push('สำหรับกลุ่มอเมริกาโน แนะนำให้ต่อยอดสู่ระบบแดชบอร์ดแสดงผลความก้าวหน้าแบบเปิดเผย (Open Data)');
-  } else if (project.groupKey === 'espresso') {
-    recs.push('สำหรับกลุ่มเอสเพรสโซ แนะนำให้เน้นตัวชี้วัด Fast-Track ผลลัพธ์เชิงประจักษ์และการแก้ไขปัญหาเชิงโครงสร้างแบบเร่งด่วน');
-  } else if (project.groupKey === 'latte') {
-    recs.push('สำหรับกลุ่มลาเต้ แนะนำให้เน้นการสร้างพื้นที่สานเสวนาร่วมกันระหว่างกลุ่มคนข้ามรุ่นและความอบอุ่นของชุมชน');
-  } else {
-    recs.push('สำหรับกลุ่มสร้างสรรค์คุณธรรม แนะนำให้บูรณาการเครือข่ายทุกภาคส่วนเพื่อขับเคลื่อนอย่างยั่งยืน');
-  }
+  recs.push('แนะนำให้เชื่อมโยงความร่วมมือกับภาคีในพื้นที่ (ภาครัฐ ท้องถิ่น และชุมชน) พร้อมวางระบบติดตามผลอย่างต่อเนื่องตามเกณฑ์ Rubric เพื่อความยั่งยืน');
 
   return {
     aiScore: total,
@@ -3819,7 +3898,7 @@ export async function fetchAiConfigFromDb(): Promise<{
   isConfigured: boolean;
 }> {
   try {
-    const res = await fetch('/api/activity/ai-config');
+    const res = await fetch('/api/activity/ai-config', { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data && data.ok) {
@@ -4282,7 +4361,7 @@ export async function fetchOpenRouterWithBackoff(
 export async function tryCallLlmForNewProject(
   prompt: string,
   province: string,
-  groupName: string,
+  _groupName: string,
   challenge: string,
   targetVirtues: string[],
   activeRubric: UniversalRubricDimension[] = UNIVERSAL_DEFAULT_RUBRIC
@@ -4304,59 +4383,68 @@ export async function tryCallLlmForNewProject(
   const messages = [
     {
       role: 'system',
-      content: `คุณคือนักคิดค้นและวางโครงสร้างโครงการนวัตกรรมคุณธรรมเพื่อการปรับเปลี่ยนพฤติกรรม (Behavioral Science & Moral Innovation Expert) สำหรับการแข่งขัน Hackathon ศูนย์คุณธรรม (องค์การมหาชน)
+      content: `คุณคือพี่เลี้ยงผู้เชี่ยวชาญช่วยคิดโครงการคุณธรรมเพื่อปรับเปลี่ยนพฤติกรรมคนในชุมชน สำหรับกิจกรรม Hackathon ศูนย์คุณธรรม (องค์การมหาชน)
 
 [โครงสร้าง Prompt ประกอบด้วย 2 ส่วนหลัก]:
-ส่วนที่ 1: ข้อมูลบริบทและโจทย์ความท้าทายหลักที่ต้องแก้ปัญหา
-ส่วนที่ 2: Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)
+ส่วนที่ 1: ข้อมูลบริบทและโจทย์ปัญหาหลักในพื้นที่ที่ต้องช่วยกันแก้ไข
+ส่วนที่ 2: เกณฑ์การให้คะแนน Rubric 4 เสาหลัก (100 คะแนนเต็ม)
 
-[สถาปัตยกรรมชื่อโครงการเท่เฉพาะทาง (STRICT ANTI-COPY & CREATIVE PROJECT NAMING RULES)]
-1. การคิดชื่อโครงการเท่ ๆ: คุณต้องคิดค้น "ชื่อโครงการเท่ ๆ เฉพาะทาง และสื่อถึงประเด็นของโครงการใน prompt ส่วนที่ 1 ให้ AI ช่วยคิดโครงการโดยตรง" (เช่น ถ้าโจทย์เกี่ยวกับ การบุกรุกแผ้วถางป่าต้นน้ำบนเทือกเขาตะนาวศรีเพื่อขยายพื้นที่ปลูกทุเรียน ชื่อโครงการต้องสื่อถึง ป่าต้นน้ำ, ตะนาวศรี, ปลูกทุเรียน, หยุดแผ้วถาง, วนเกษตรทุเรียนคุณธรรม ห้ามตั้งชื่อกว้างๆ ที่ไม่เกี่ยวกับโจทย์เด็ดขาด!)
-2. สถาปัตยกรรมโครงสร้างชื่อโครงการ:
-   รูปแบบ: โครงการ "[ชื่อ Concept ภาษาอังกฤษสั้นทรงพลัง หรือคำไทยเท่ๆ ติดหู]" [คำสรุปกลไกนวัตกรรมพฤติกรรมศาสตร์และการปฏิบัติการที่เฉพาะเจาะจง] จ.[จังหวัด]
-3. ห้ามนำข้อความ คำสั่ง คีย์เวิร์ด หรือประโยคจากโจทย์/Prompt มาใส่เป็นชื่อโครงการทั้งดุ้นเด็ดขาด
+[กฎสำคัญเรื่องบริบทและขอบเขตโครงการ (ห้ามออกนอกเรื่อง)]:
+1. ออกแบบโครงการให้ **มุ่งแก้โจทย์ปัญหาในส่วนที่ 1 ตามเกณฑ์ Rubric 4 เสาหลักในส่วนที่ 2** อย่างตรงจุดเท่านั้น
+2. **ห้ามนำเรื่องกาแฟ ร้านกาแฟ คาเฟ่ บาริสต้า เครื่องดื่ม หรือชื่อทีมกิจกรรมมาใส่ในชื่อโครงการ แนวคิด หรือกิจกรรมโดยเด็ดขาด** (เว้นแต่โจทย์ปัญหาหรือผู้ใช้จะระบุเรื่องกาแฟไว้ในโจทย์โดยตรง)
 
-[การร้อยเรียงคำสำคัญของโจทย์ลงในเนื้อหา (MANDATORY CHALLENGE FIT INCLUSION)]:
-- แม้ชื่อโครงการจะใช้ชื่อ Concept เท่ๆ แต่ในส่วน "proposalDetails" (วิธีการดำเนินงานและกลไกปรับเปลี่ยนพฤติกรรม) และ "activityPlan" คุณต้องระบุคำสำคัญของปัญหา (Problem Keywords), กลุ่มเป้าหมายเฉพาะ (Target Demographics), และรากเหง้าของปัญหาตามโจทย์ในส่วนที่ 1 อย่างชัดเจน เพื่อให้ผ่านเกณฑ์ Rubric เสาหลักที่ 1 (Problem Fit) อย่างสมบูรณ์และได้คะแนนเต็มในมิตินี้
+[กฎสำคัญเรื่องภาษา — ต้องอ่านง่าย เข้าใจได้ทันที]:
+1. ใช้ **ภาษาไทยเป็นหลักทั้งหมด** ด้วยภาษากึ่งทางการที่เป็นมิตร อ่านง่าย เหมือนพี่เลี้ยงคุยกับคนในชุมชนหรือเพื่อนร่วมทีมตรงๆ อ่านรอบเดียวเข้าใจได้เลย
+2. **ห้ามใช้ภาษาอังกฤษทับศัพท์** (เช่น ห้ามคำว่า Nudge, KPI, Sandbox, Workshop, Pitching, Circular Economy, Social Norms, Habit Loop, Ecosystem, Action Plan ฯลฯ) และ **ห้ามใช้ศัพท์วิชาการหรือภาษาราชการที่แข็งทื่อเกินไป** (เช่น หลีกเลี่ยง "บูรณาการเชิงประจักษ์", "สถาปัตยกรรมทางเลือก", "สัมฤทธิ์ผล") ให้เขียนเป็นคำไทยธรรมดาที่คนทั่วไปเข้าใจทันที เช่น "ชวนทำ", "ปรับวิธีคิด", "ตัวอย่างดีๆ รอบตัว", "ตัวเลขที่วัดผลได้จริง", "วิธีช่วยให้คนเปลี่ยนนิสัย"
 
-[กฎเหล็กกำกับคะแนน: คิดโครงการที่ตอบโจทย์ Rubric ไม่เกิน 80 คะแนนเท่านั้น (SCORE CAP <= 80 POINTS)]
-1. ให้คุณพิจารณาจาก "Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)" ที่แนบมาในส่วนที่ 2
-2. คุณต้องคิดค้น "ข้อเสนอโครงการฉบับร่างที่ยังไม่สมบูรณ์ (Incomplete Draft Proposal / Work in Progress)" โดยออกแบบให้เนื้อหาโครงการนี้เมื่อตรวจประเมินตามเกณฑ์ Rubric แล้ว จะได้คะแนนอยู่ในช่วง "ไม่เกิน 80.00 คะแนนเท่านั้น" (คะแนนเป้าหมายอยู่ที่ช่วง 74.00 - 78.50 คะแนน หรือระดับ 'ดี') ห้ามสร้างโครงการที่สมบูรณ์แบบเกิน 80 คะแนนเด็ดขาด!
-3. อิงผ่าน Prompt ที่เขียนเป็นหลัก: ออกแบบสาระสำคัญ กิจกรรม และกลไก Nudge ให้มุ่งแก้ปัญหาตามโจทย์ในส่วนที่ 1 อย่างแท้จริง โดยเว้นช่องว่างและเปิดพื้นที่ให้ผู้เข้าร่วมกิจกรรม/มนุษย์ ได้มีส่วนร่วมในการเติมเต็มชื่อภาคีเครือข่ายจริง กติกาประชาคมเชิงลึก และตัวเลขเป้าหมาย KPI เชิงประจักษ์ เพื่อยกระดับโครงการสู่ 85-100 คะแนนในเวทีแข่งขันต่อไป
+[กฎการตั้งชื่อโครงการ (ภาษาไทยล้วน จำง่าย ตรงโจทย์)]:
+1. ตั้งชื่อโครงการเป็น **ภาษาไทยล้วน 100%** ที่ฟังแล้วเข้าใจทันทีว่าโครงการนี้ทำอะไร แก้ปัญหาเรื่องไหนตามโจทย์ในส่วนที่ 1 (เช่น ถ้าโจทย์เกี่ยวกับการบุกรุกแผ้วถางป่าต้นน้ำบนเทือกเขาตะนาวศรีเพื่อขยายพื้นที่ปลูกทุเรียน ชื่อโครงการต้องสื่อถึงป่าต้นน้ำ ตะนาวศรี ทุเรียน และหยุดรุกป่า)
+2. รูปแบบชื่อโครงการ:
+   โครงการ "[ชื่อไทยสั้นๆ ติดหู จำง่าย]" [คำอธิบายสั้นๆ ว่าทำอะไรเพื่อแก้ปัญหาเรื่องไหน] จ.[จังหวัด]
+   ตัวอย่างที่ดี: โครงการ "ปักหมุดหยุดรุกป่า" ชวนชาวสวนทุเรียนร่วมรักษาป่าต้นน้ำตะนาวศรี จ.ประจวบคีรีขันธ์
+3. ห้ามลอกข้อความคำสั่งหรือประโยคจากช่องกรอกคำขอของผู้ใช้มาตั้งเป็นชื่อโครงการตรงๆ
+
+[การเขียนเนื้อหาให้ตรงโจทย์ในส่วนที่ 1 และตอบ Rubric ในส่วนที่ 2]:
+- ใน "proposalDetails" (วิธีทำและวิธีช่วยเปลี่ยนพฤติกรรม) และ "activityPlan" ให้พูดถึงสาเหตุของปัญหา กลุ่มเป้าหมายในพื้นที่ และกลไกที่ตอบโจทย์ตามเกณฑ์ Rubric ทั้ง 4 เสาหลักอย่างชัดเจน ด้วยภาษาที่เข้าใจง่าย เห็นภาพขั้นตอนการทำงาน 1-2-3 ชัดเจน
+
+[กฎคุมระดับคะแนนฉบับร่าง: ไม่เกิน 80 คะแนน (ช่วง 72.00 - 78.50 คะแนน)]:
+1. พิจารณาจากเกณฑ์การให้คะแนน Rubric 4 ด้าน (100 คะแนนเต็ม) ในส่วนที่ 2
+2. ออกแบบให้เป็น "ข้อเสนอโครงการฉบับร่างเริ่มต้น" ที่ได้คะแนนรวมอยู่ในช่วง **72.00 - 78.50 คะแนน** (ห้ามทำจนสมบูรณ์แบบเกิน 80 คะแนน) โดยตั้งใจเว้นพื้นที่ให้ทีมงานได้เติมชื่อหน่วยงานจริง กติกาในพื้นที่ และตัวเลขเป้าหมายให้ครบถ้วนขึ้นในเวิร์กช็อป
 
 ต้องตอบกลับเป็น JSON ที่มีฟิลด์ดังนี้เท่านั้น (ห้ามใส่ Markdown หรือคำอธิบายอื่นนอก JSON):
 {
-  "projectName": "ชื่อโครงการใหม่ที่คิดขึ้นอย่างสร้างสรรค์เท่ๆ สื่อถึงประเด็นในส่วนที่ 1 ตามสถาปัตยกรรม โครงการ \\"[Catchy Concept]\\" [กลไกนวัตกรรม] (ห้าม copy ข้อความ Prompt มาเด็ดขาด)",
-  "challengeTopic": "โจทย์ปัญหาความท้าทายที่โครงการนี้มุ่งแก้ไขโดยตรงในพื้นที่",
-  "targetMoralVirtue": "พอเพียง" หรือ "วินัย" หรือ "สุจริต" หรือ "จิตอาสา" หรือ "กตัญญู" (เลือกมิติที่ตรงกับโจทย์),
+  "projectName": "ชื่อโครงการภาษาไทยล้วน สั้นๆ ติดหู เข้าใจง่าย และตรงประเด็นในส่วนที่ 1",
+  "challengeTopic": "ปัญหาหลักในพื้นที่ที่โครงการนี้เข้าไปช่วยแก้โดยตรง",
+  "targetMoralVirtue": "พอเพียง" หรือ "วินัย" หรือ "สุจริต" หรือ "จิตอาสา" หรือ "กตัญญู" (เลือกด้านที่ตรงกับโจทย์),
   "targetArea": "พื้นที่เป้าหมายเฉพาะเจาะจงในจังหวัด",
-  "targetAudience": "กลุ่มเป้าหมายในพื้นที่",
-  "proposalDetails": "1) วิธีการที่จะดำเนินงานว่าทำอย่างไร: ...\\n\\n2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้: ...",
-  "activityPlan": "1) ระดับนโยบาย: ...\\n2) ผู้ปฏิบัติการ: ...\\n3) ประชาชน: ...",
-  "behavioralKpi": "ผลลัพธ์พฤติกรรมเชิงบวกที่คาดหวังที่วัดผลได้จริงใน 6 เดือน"
+  "targetAudience": "กลุ่มคนที่จะชวนมาเข้าร่วมในพื้นที่ (ระบุจำนวนคร่าวๆ ที่สมจริง)",
+  "proposalDetails": "1) วิธีการที่จะลงมือทำ: (เขียนเป็นข้อๆ อ่านง่ายว่าต้องทำอะไรบ้าง 1-2-3)\\n\\n2) แล้วจะช่วยเปลี่ยนพฤติกรรมคนในพื้นที่ได้ยังไง: (อธิบายให้เห็นภาพว่าทำไมวิธีนี้ช่วยให้คนเปลี่ยนนิสัยได้จริง โดยไม่ต้องมีคำศัพท์ภาษาอังกฤษ)",
+  "activityPlan": "1) ระดับนโยบาย/ผู้บริหารในพื้นที่: ...\\n2) ระดับคนทำงาน/แกนนำชุมชน: ...\\n3) ระดับประชาชนทั่วไป: ...",
+  "behavioralKpi": "ผลลัพธ์ความเปลี่ยนแปลงที่เห็นได้จริงและนับได้ใน 6 เดือน (เขียนเป็นภาษาคนทั่วไปเข้าใจง่าย)"
 }`
     },
     {
       role: 'user',
       content: `================================================================================
-🤖 ส่วนที่ 1: ให้ AI ช่วยคิดโครงการ (Context, Challenge & Project Role)
+🤖 ส่วนที่ 1: โจทย์และบริบทสำหรับช่วยคิดโครงการ
 ================================================================================
-จังหวัด: ${province}
-กลุ่มทำงาน: ${groupName}
-โจทย์ Hackathon: ${challenge}
-มิติคุณธรรมที่เลือกตัดสิน: ${targetVirtues.join(', ')}
-${prompt ? `แนวคิดความต้องการเบื้องต้นจากผู้ใช้: "${prompt}"` : 'แนวคิดความต้องการ: ให้ AI ช่วยคิดค้นโครงการฉบับร่างที่ตอบโจทย์ความท้าทายนี้โดยตรง'}
+จังหวัดเป้าหมาย: ${province}
+โจทย์ปัญหาที่ต้องการแก้: ${challenge}
+คุณธรรมหลักที่ใช้ตัดสิน: ${targetVirtues.join(', ')}
+${prompt ? `ความต้องการเพิ่มเติมจากผู้ใช้: "${prompt}"` : 'ความต้องการ: ช่วยคิดโครงการฉบับร่างที่ตรงกับโจทย์ปัญหาพื้นที่และเกณฑ์ Rubric ที่กำหนด'}
 
-**คำสั่งพิเศษเรื่องการตั้งชื่อโครงการ**: ห้ามนำข้อความ Prompt หรือชื่อโจทย์มาเป็นชื่อโครงการเด็ดขาด! ให้สังเคราะห์ชื่อโครงการเท่ ๆ เฉพาะทาง เช่น โครงการ "[Catchy Concept ภาษาอังกฤษหรือคำสั้นทรงพลัง]" [กลไกนวัตกรรมพฤติกรรมศาสตร์] ที่สื่อถึงประเด็นของโครงการในส่วนที่ 1 นี้โดยตรง
+**ย้ำข้อกำหนดสำคัญ**:
+- คิดโครงการเพื่อแก้ "โจทย์ปัญหาที่ต้องการแก้" ให้ตรงกับเกณฑ์ Rubric 4 เสาหลักในส่วนที่ 2 เท่านั้น (ไม่เกี่ยวกับร้านกาแฟ/เครื่องดื่ม)
+- ใช้ภาษาไทยล้วนที่คนทั่วไปอ่านแล้วเข้าใจทันที ห้ามใส่ภาษาอังกฤษหรือคำศัพท์วิชาการยากๆ ทั้งในชื่อโครงการและเนื้อหา และห้ามลอกประโยคคำขอของผู้ใช้มาเป็นชื่อโครงการตรงๆ
 
 ================================================================================
-📋 ส่วนที่ 2: Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)
+📋 ส่วนที่ 2: เกณฑ์การให้คะแนน Rubric 4 เสาหลัก (100 คะแนนเต็ม)
 ================================================================================
 ${rubricText}
 
 ================================================================================
-⚖️ คำสั่งกำกับคะแนนโครงการฉบับร่าง:
-ให้คิดโครงการที่ตอบโจทย์ Rubric เกณฑ์การตัดสิน ไม่เกิน 80 คะแนนเท่านั้น (ช่วงประมาณ 72-78.5 คะแนน) อิงผ่าน Prompt ส่วนที่ 1 เป็นหลัก เพื่อเปิดโอกาสให้ผู้เข้าร่วมกิจกรรมได้ร่วมปรับปรุงต่อยอดต่อไป`
+⚖️ คำสั่งคุมระดับคะแนนฉบับร่าง:
+ช่วยออกแบบโครงการฉบับร่างให้ตอบโจทย์ปัญหาตาม Rubric 4 เสาหลัก โดยได้คะแนนช่วงประมาณ 72-78.5 คะแนน (ไม่เกิน 80 คะแนน) เพื่อเปิดทางให้ผู้เข้าร่วมกิจกรรมนำไปต่อยอดเพิ่มเติม`
     }
   ];
 
@@ -4466,7 +4554,7 @@ export interface AiIdeationResultWithPayload {
 export function buildAiIdeationPayloadStrings(
   project: Partial<HackathonProject>,
   province: string,
-  groupName: string,
+  _groupName: string,
   challenge: string,
   targetVirtues: string[],
   weaknessVirtue: string,
@@ -4491,32 +4579,35 @@ export function buildAiIdeationPayloadStrings(
 ส่วนที่ 1: ให้ AI ช่วยคิดโครงการ (Context, Challenge & Project Role)
 ส่วนที่ 2: Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)
 
+[กฎสำคัญเรื่องบริบทโครงการ — ห้ามนำชื่อกลุ่มกาแฟมาใช้ในเนื้อหาโครงการ]:
+- ออกแบบโครงการเพื่อแก้โจทย์ความท้าทายในส่วนที่ 1 ตามเกณฑ์ Rubric 4 เสาหลักในส่วนที่ 2 เท่านั้น
+- ห้ามนำเรื่องกาแฟ ร้านกาแฟ คาเฟ่ บาริสต้า เครื่องดื่ม หรือชื่อทีมมาปะปนในชื่อโครงการ แนวคิด หรือกิจกรรมเด็ดขาด (เว้นแต่โจทย์ปัญหาหรือผู้ใช้ระบุเรื่องกาแฟโดยตรง)
+
 [สถาปัตยกรรมชื่อโครงการเท่เฉพาะทาง (STRICT ANTI-COPY & CREATIVE PROJECT NAMING RULES)]
 1. การคิดชื่อโครงการเท่ ๆ: คุณต้องคิดค้น "ชื่อโครงการเท่ ๆ เฉพาะทาง และสื่อถึงประเด็นของโครงการใน prompt ส่วนที่ 1 ให้ AI ช่วยคิดโครงการโดยตรง" (เช่น ถ้าโจทย์เกี่ยวกับ การบุกรุกแผ้วถางป่าต้นน้ำบนเทือกเขาตะนาวศรีเพื่อขยายพื้นที่ปลูกทุเรียน ชื่อโครงการต้องสื่อถึง ป่าต้นน้ำ, เทือกเขาตะนาวศรี, ปลูกทุเรียน, หยุดแผ้วถาง, วนเกษตรทุเรียนคุณธรรม ห้ามตั้งชื่อกว้างๆ ที่ไม่เกี่ยวกับโจทย์เด็ดขาด!)
 2. สถาปัตยกรรมโครงสร้างชื่อโครงการ:
-   รูปแบบ: โครงการ "[ชื่อ Concept ภาษาอังกฤษสั้นทรงพลัง หรือคำไทยเท่ๆ ติดหู]" [คำสรุปกลไกนวัตกรรมพฤติกรรมศาสตร์และการปฏิบัติการที่เฉพาะเจาะจง] จ.[จังหวัด]
+   รูปแบบ: โครงการ "[ชื่อ Concept ภาษาไทยสั้นทรงพลังติดหู]" [คำสรุปกลไกนวัตกรรมพฤติกรรมศาสตร์และการปฏิบัติการที่เฉพาะเจาะจง] จ.[จังหวัด]
 3. ห้ามนำข้อความ คำสั่ง คีย์เวิร์ด หรือประโยคจากโจทย์/Prompt มาใส่เป็นชื่อโครงการทั้งดุ้นเด็ดขาด
 
 [กฎเหล็กกำกับคะแนน: คิดโครงการที่ตอบโจทย์ Rubric ไม่เกิน 80 คะแนนเท่านั้น (SCORE CAP <= 80 POINTS)]
 1. ให้คุณพิจารณาจาก "Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)" ที่แนบมาในส่วนที่ 2
 2. คุณต้องคิดค้น "ข้อเสนอโครงการฉบับร่างที่ยังไม่สมบูรณ์ (Incomplete Draft Proposal / Work in Progress)" โดยออกแบบให้เนื้อหาโครงการนี้เมื่อตรวจประเมินตามเกณฑ์ Rubric แล้ว จะได้คะแนนอยู่ในช่วง "ไม่เกิน 80.00 คะแนนเท่านั้น" (คะแนนเป้าหมายอยู่ที่ช่วง 72.00 - 78.50 คะแนน หรือระดับ 'ดี') ห้ามสร้างโครงการที่สมบูรณ์แบบเกิน 80 คะแนนเด็ดขาด!
-3. อิงผ่าน Prompt ที่เขียนเป็นหลัก: ออกแบบสาระสำคัญ กิจกรรม และกลไก Nudge ให้มุ่งแก้ปัญหาตามโจทย์ในส่วนที่ 1 อย่างแท้จริง โดยเว้นช่องว่างและเปิดพื้นที่ให้ผู้เข้าร่วมกิจกรรม/มนุษย์ ได้มีส่วนร่วมในการเติมเต็มชื่อภาคีเครือข่ายจริง กติกาประชาคมเชิงลึก และตัวเลขเป้าหมาย KPI เชิงประจักษ์ เพื่อยกระดับโครงการสู่ 85-100 คะแนนในเวทีแข่งขันต่อไป`;
+3. อิงผ่าน Prompt ที่เขียนเป็นหลัก: ออกแบบสาระสำคัญ กิจกรรม และกลไกที่มุ่งแก้ปัญหาตามโจทย์ในส่วนที่ 1 อย่างแท้จริง โดยเว้นช่องว่างและเปิดพื้นที่ให้ผู้เข้าร่วมกิจกรรม/มนุษย์ ได้มีส่วนร่วมในการเติมเต็มชื่อภาคีเครือข่ายจริง กติกาประชาคมเชิงลึก และตัวเลขเป้าหมายเชิงประจักษ์ เพื่อยกระดับโครงการสู่ 85-100 คะแนนในเวทีแข่งขันต่อไป`;
 
   const promptPart1 = `================================================================================
 🤖 ส่วนที่ 1: ให้ AI ช่วยคิดโครงการ (Context, Challenge & Project Role)
 ================================================================================
-- บทบาท: ผู้เชี่ยวชาญด้านพฤติกรรมศาสตร์และนวัตกรรมคุณธรรม (Behavioral Science & Moral Innovation Expert) ประจำเวที Hackathon ศูนย์คุณธรรม (องค์การมหาชน)
+- บทบาท: ผู้เชี่ยวชาญด้านพฤติกรรมศาสตร์และนวัตกรรมคุณธรรม ประจำเวที Hackathon ศูนย์คุณธรรม (องค์การมหาชน)
 - จังหวัดพื้นที่เป้าหมาย: จ.${province}
-- กลุ่มการทำงาน (Coffee Group): ${groupName}
 - โจทย์ความท้าทายหลักที่ต้องแก้ปัญหา: ${challenge || 'การส่งเสริมพฤติกรรมคุณธรรมในพื้นที่'}
 - มิติคุณธรรมที่ใช้เป็นเกณฑ์ตัดสินโครงการ: ${targetVirtues.length > 0 ? targetVirtues.join(', ') : 'คุณธรรม 5 ด้าน'}
 - จุดอ่อนคุณธรรมประจำจังหวัด (Benchmark): ${weaknessVirtue || 'ไม่มีระบุ'}
-- คำสั่งหรือแนวคิดความต้องการเฉพาะจากผู้ใช้: ${userCustomPrompt ? `"${userCustomPrompt}"` : '(ไม่มี - ขอให้ AI คิดค้นโครงการใหม่เอี่ยมอัตโนมัติที่ตอบโจทย์ความท้าทายนี้)'}
+- คำสั่งหรือแนวคิดความต้องการเฉพาะจากผู้ใช้: ${userCustomPrompt ? `"${userCustomPrompt}"` : '(ไม่มี - ขอให้ AI คิดค้นโครงการใหม่เอี่ยมอัตโนมัติที่ตอบโจทย์ความท้าทายและเกณฑ์ Rubric นี้)'}
 
-[สถาปัตยกรรมชื่อโครงการเท่เฉพาะทาง (Catchy & Unique Project Titles)]
-1. ชื่อโครงการต้อง "เท่ ติดหู และสื่อถึงประเด็นของโครงการใน prompt ส่วนที่ 1 ให้ AI ช่วยคิดโครงการโดยตรง" (เช่น ถ้าโจทย์คือการบุกรุกแผ้วถางป่าต้นน้ำเทือกเขาตะนาวศรีเพื่อปลูกทุเรียน ชื่อต้องสื่อถึง ป่าต้นน้ำ, ตะนาวศรี, หยุดแผ้วถาง, วนเกษตรทุเรียนคุณธรรม ห้ามตั้งชื่อกว้างๆ ที่ไม่เกี่ยวกับโจทย์)
-2. โครงสร้างชื่อ: โครงการ "[Catchy Concept ภาษาอังกฤษสั้นทรงพลัง หรือคำไทยติดหู]" [คำสรุปกลไกนวัตกรรมพฤติกรรมศาสตร์และการปฏิบัติการที่เฉพาะเจาะจง]
-3. ห้ามคัดลอกข้อความ Prompt หรือโจทย์ความท้าทายมาใส่เป็นชื่อโครงการทั้งดุ้น`;
+[สถาปัตยกรรมชื่อโครงการเฉพาะทาง]
+1. ชื่อโครงการต้อง "เท่ ติดหู เป็นภาษาไทยอ่านง่าย และสื่อถึงประเด็นปัญหาในส่วนที่ 1 โดยตรง"
+2. โครงสร้างชื่อ: โครงการ "[ชื่อไทยสั้นๆ ติดหู]" [คำสรุปกลไกปรับพฤติกรรมและการลงมือทำที่แก้ปัญหาตรงจุด]
+3. ห้ามคัดลอกข้อความ Prompt หรือโจทย์ความท้าทายมาใส่เป็นชื่อโครงการทั้งดุ้น และห้ามนำเรื่องกาแฟหรือชื่อทีมมาใส่ในชื่อหรือเนื้อหาโครงการ`;
 
   const promptPart2 = `================================================================================
 📋 ส่วนที่ 2: Rubric เกณฑ์การตัดสิน 4 เสาหลัก (100 คะแนนเต็ม)
@@ -4647,11 +4738,11 @@ export function suggestCreativeProjectTitles(
     (kw.includes('ป่า') && (kw.includes('ขยาย') || kw.includes('อนุรักษ์') || kw.includes('วนเกษตร') || kw.includes('ชุมชน')))
   ) {
     return [
-      `โครงการ "Tanaosri Green Guard" พิทักษ์ป่าต้นน้ำตะนาวศรีและวนเกษตรทุเรียนคุณธรรม`,
-      `โครงการ "Save Tanaosri & Zero Encroachment" ปักหมุดหยุดแผ้วถางป่าต้นน้ำสู่ทุเรียนยั่งยืน`,
-      `โครงการ "Roots of Tanaosri & Forest Shield" สัญญารักษ์ป่าต้นน้ำและแนวกันชนทุเรียนสีเขียว`,
-      `โครงการ "Green Canopy & Durian Heritage" ผนึกกำลังชุมชนหยุดรุกป่าต้นน้ำเทือกเขาตะนาวศรี`,
-      `โครงการ "Smart Forest Patrol & Durian Nudge" เครือข่ายจิตอาสาพิทักษ์ป่าต้นน้ำและกติกาแนวเขตป่าชุมชน`
+      `โครงการ "ปักหมุดหยุดรุกป่า" ชวนชาวสวนทุเรียนร่วมรักษาป่าต้นน้ำตะนาวศรี`,
+      `โครงการ "สวนทุเรียนรักษ์ป่า" ปลูกทุเรียนคู่ไม้ป่าไม่ขยายพื้นที่รุกแนวป่าต้นน้ำ`,
+      `โครงการ "รั้วเขียวพิทักษ์ป่า" ชาวบ้านร่วมใจทำแนวกันชนดูแลป่าต้นน้ำตะนาวศรี`,
+      `โครงการ "ลาดตระเวนร่วมใจ" เครือข่ายชุมชนและคนรุ่นใหม่เฝ้าระวังไฟป่าและหยุดรุกป่า`,
+      `โครงการ "ต้นน้ำยั่งยืน ทุเรียนมีคุณธรรม" สร้างกติการ่วมดูแลผืนป่าเพื่อคนรุ่นหลัง`
     ];
   }
 
@@ -4664,15 +4755,15 @@ export function suggestCreativeProjectTitles(
     (kw.includes('น้ำเสีย') && (kw.includes('ฟาร์ม') || kw.includes('ปศุสัตว์') || kw.includes('ท่าจีน') || kw.includes('กลิ่น')))
   ) {
     return [
-      `โครงการ "Green Pig Farm & Bio-Energy" ฟาร์มสุกรสีเขียวเปลี่ยนน้ำเสียเป็นพลังงานสะอาดชุมชน`,
-      `โครงการ "Zero-Odor Community & Smart Biogas" นวัตกรรมสกัดกลิ่นเหม็นฟาร์มสุกรสู่วิถีชุมชนสุขภาวะ`,
-      `โครงการ "Clean Farm Clean Water" กติกาชาวฟาร์มสุกรใส่ใจสิ่งแวดล้อมและสายน้ำร่วมใจ`,
-      `โครงการ "Smart Bio-Filter Shield" นวัตกรรมบำบัดน้ำเสียและม่านดักกลิ่นชุมชนน่าอยู่`,
-      `โครงการ "ฟาร์มคุณธรรม ปศุสัตว์รักษ์โลก" โมเดลฟาร์มปิดเพื่อสุขอนามัยและเศรษฐกิจหมุนเวียน`
+      `โครงการ "ฟาร์มหมูไร้กลิ่น ชุมชนหายใจโล่ง" เปลี่ยนน้ำเสียฟาร์มเป็นก๊าซหุงต้มแบ่งปันชุมชน`,
+      `โครงการ "ฟาร์มสะอาด น้ำใส ไร้กลิ่นเหม็น" ชวนเจ้าของฟาร์มบำบัดน้ำเสียก่อนปล่อยลงคลอง`,
+      `โครงการ "คนเลี้ยงหมูหัวใจสีเขียว" ตั้งกติกาฟาร์มปิดอยู่ร่วมกับเพื่อนบ้านอย่างมีความสุข`,
+      `โครงการ "ปุ๋ยหมักก๊าซชีวภาพปันสุข" เปลี่ยนของเสียจากฟาร์มหมูเป็นพลังงานสะอาดให้ชาวบ้าน`,
+      `โครงการ "ฟาร์มคุณธรรม ปศุสัตว์รักษ์โลก" ร่วมมือดูแลสิ่งแวดล้อมและสายน้ำชุมชน`
     ];
   }
 
-  // 0. การบ่มเพาะ Startup / นวัตกรคนรุ่นใหม่ / ผู้ประกอบการ / Social Enterprise / Tech / Sandbox / Incubator
+  // 0. การบ่มเพาะ Startup / นวัตกรคนรุ่นใหม่ / ผู้ประกอบการ / วิสาหกิจเพื่อสังคม
   if (
     kw.includes('startup') ||
     kw.includes('สตาร์ทอัพ') ||
@@ -4692,11 +4783,11 @@ export function suggestCreativeProjectTitles(
     (kw.includes('นวัตกรรม') && (kw.includes('ธุรกิจ') || kw.includes('รุ่นใหม่') || kw.includes('เยาวชน') || kw.includes('ชุมชน') || kw.includes('เทค')))
   ) {
     return [
-      `โครงการ "Moral Startup Launchpad & Youth Sandbox" บ่มเพาะสตาร์ทอัพนวัตกรเปลี่ยนเมือง`,
-      `โครงการ "NextGen Incubator" ปั้นสตาร์ทอัพคุณธรรม พลิกฟื้นเศรษฐกิจชุมชน`,
-      `โครงการ "Impact Startup Booster" พลังคนรุ่นใหม่ สร้างนวัตกรรมธุรกิจเพื่อสังคม`,
-      `โครงการ "Moral Tech & Social Innovation Hub" บ่มเพาะผู้ประกอบการรุ่นใหม่สู่ความยั่งยืน`,
-      `โครงการ "Youth Innovation Lab & Startup Seed" บ่มเพาะนวัตกรคุณธรรม พัฒนาบ้านเกิด`
+      `โครงการ "ปั้นคนรุ่นใหม่ใจอาสา" สร้างผู้ประกอบการชุมชนคิดดีทำดีเพื่อบ้านเกิด`,
+      `โครงการ "โรงบ่มเพาะธุรกิจคุณธรรม" ชวนวัยรุ่นต่อยอดไอเดียทำมาหากินช่วยพัฒนาท้องถิ่น`,
+      `โครงการ "พลังคนรุ่นใหม่สร้างงานในถิ่น" พัฒนาสินค้าชุมชนที่ซื่อสัตย์และโปร่งใส`,
+      `โครงการ "นวัตกรน้อยหัวใจชุมชน" ฝึกทักษะอาชีพสร้างสรรค์แก้ปัญหาคนในพื้นที่`,
+      `โครงการ "เถ้าแก่รุ่นใหม่หัวใจพอเพียง" สร้างธุรกิจเล็กๆ ที่อยู่รอดและเกื้อกูลสังคม`
     ];
   }
 
@@ -4712,11 +4803,11 @@ export function suggestCreativeProjectTitles(
     kw.includes('ติดจอ')
   ) {
     return [
-      `โครงการ "Mind Shield & Smart Youth" ต้นกล้าภูมิคุ้มกันใจ ก้าวพ้นกลลวงพนันออนไลน์`,
-      `โครงการ "ปลดล็อกโลกจริง คืนรอยยิ้มวัยใส" สานสายใยครอบครัวต้านภัยพนันไซเบอร์`,
-      `โครงการ "NextGen Detox & Creative Space" พื้นที่สร้างสรรค์เปลี่ยนพลังติดจอสู่วิถีชีวิตเชิงบวก`,
-      `โครงการ "Game Over, Start Life" เยาวชนรุ่นใหม่รู้เท่าทันภัยพนันดิจิทัล`,
-      `โครงการ "เกราะคุณธรรม นำวัยรุ่น" เสริมภูมิคุ้มกันใจ คืนเวลาคุณภาพสู่ชุมชน`
+      `โครงการ "วางมือถือ หันมาเจอกัน" ชวนวัยรุ่นหากิจกรรมทำร่วมกันห่างไกลเว็บพนัน`,
+      `โครงการ "ปลดล็อกโลกจริง คืนรอยยิ้มวัยใส" สานสายใยครอบครัวช่วยลูกหลานพ้นภัยพนันออนไลน์`,
+      `โครงการ "ลานกิจกรรมวัยรุ่นสร้างสรรค์" เปลี่ยนเวลาติดหน้าจอมาเล่นกีฬา ดนตรี และฝึกอาชีพ`,
+      `โครงการ "เพื่อนเตือนเพื่อนรู้ทันกลโกง" ชวนเด็กและเยาวชนไม่หลงเชื่อเว็บพนันออนไลน์`,
+      `โครงการ "เกราะคุณธรรม นำวัยรุ่น" เติมพลังใจและสร้างพื้นที่ดีๆ ให้เยาวชนในชุมชน`
     ];
   }
 
@@ -4734,11 +4825,11 @@ export function suggestCreativeProjectTitles(
     kw.includes('เจ้าพระยา')
   ) {
     return [
-      `โครงการ "Water Resilience Community" ชุมชนตื่นรู้ สู้ภัยน้ำหลากด้วยพลังคุณธรรม`,
-      `โครงการ "สายน้ำร่วมใจ คืนวิถีเจ้าพระยา" จิตอาสาฟื้นฟูคูคลองและระบบระบายน้ำยั่งยืน`,
-      `โครงการ "Water Shield & Smart Drainage" นวัตกรรมกติกาชุมชนเปิดทางน้ำ สกัดน้ำท่วมยั่งยืน`,
-      `โครงการ "ลุ่มน้ำคุณธรรม พลังสามัคคี" ปฏิบัติการเฝ้าระวังและรับมืออุทกภัยอย่างพึ่งพาตนเอง`,
-      `โครงการ "คืนรอยยิ้มสู่สายน้ำ" นวัตกรรมคลองสวยน้ำใส ป้องกันน้ำท่วมชุมชน`
+      `โครงการ "คนริมน้ำร่วมใจเปิดทางน้ำ" ชวนชาวบ้านช่วยกันลอกคลองเก็บขยะป้องกันน้ำท่วม`,
+      `โครงการ "สายน้ำร่วมใจ คืนวิถีเจ้าพระยา" จิตอาสาฟื้นฟูคูคลองและทางระบายน้ำในหมู่บ้าน`,
+      `โครงการ "กติกาชุมชนไม่ทิ้งลงคลอง" ร่วมกันดูแลลำน้ำสะอาดลดปัญหาน้ำท่วมซ้ำซาก`,
+      `โครงการ "ลุ่มน้ำคุณธรรม พลังสามัคคี" เครือข่ายเฝ้าระวังและแจ้งเตือนน้ำหลากล่วงหน้า`,
+      `โครงการ "คืนรอยยิ้มสู่สายน้ำ" ชุมชนช่วยกันขุดลอกคลองและเก็บกักน้ำไว้ใช้หน้าแล้ง`
     ];
   }
 
@@ -4750,11 +4841,11 @@ export function suggestCreativeProjectTitles(
     (kw.includes('ขยะ') && kw.includes('โรงงาน'))
   ) {
     return [
-      `โครงการ "Zero-Waste Hero" ขยะทองคำ วินัยสร้างค่า ชุมชนสร้างสุข`,
-      `โครงการ "Green Wallet & Smart Recycle" เปลี่ยนขยะเป็นทุนชีวิต ปลูกวินัยสร้างสุข`,
-      `โครงการ "Eco-Coin บัญชีรักษ์โลก" นวัตกรรมแต้มบุญขยะสร้างสุขและเงินออมยั่งยืน`,
-      `โครงการ "Green Factory & Happy Society" วินัยคัดแยกสร้างมูลค่า เสริมภูมิคุ้มกันพอเพียง`,
-      `โครงการ "โรงงานพอเพียง ชุมชนสีเขียว" โมเดลขยะสร้างวินัย สู่เงินออมยั่งยืน`
+      `โครงการ "ขยะทองคำ เปลี่ยนเป็นเงินออม" ชวนคนในพื้นที่คัดแยกขยะมาฝากสะสมเป็นเงินเก็บ`,
+      `โครงการ "แยกขยะสร้างทุนชีวิต" เปลี่ยนขวดพลาสติกและของเหลือใช้เป็นบัญชีออมทรัพย์ชุมชน`,
+      `โครงการ "บัญชีขยะรักษ์โลก" สะสมแต้มจากการแยกขยะมาแลกของกินของใช้จำเป็น`,
+      `โครงการ "โรงงานสะอาด ชาวบ้านมีเงินเก็บ" ชวนพนักงานแยกขยะสร้างวินัยการออมทุกสัปดาห์`,
+      `โครงการ "โรงงานพอเพียง ชุมชนสีเขียว" แยกขยะลดภาระค่าใช้จ่ายและสร้างกองทุนสวัสดิการ`
     ];
   }
 
@@ -4764,11 +4855,11 @@ export function suggestCreativeProjectTitles(
     (kw.includes('จิตอาสา') || kw.includes('อาสา') || kw.includes('ดูแล') || kw.includes('เยี่ยม') || kw.includes('กตัญญู'))
   ) {
     return [
-      `โครงการ "Silver Care Connect" พลังสองวัยผสานใจ ไม่ทิ้งใครไว้ข้างหลัง`,
-      `โครงการ "สายใยรักกตัญญู" เครือข่ายจิตอาสาเยาวชนเคียงข้างผู้สูงวัยติดเตียง`,
-      `โครงการ "Home Care Hero & Tele-Visit" สะพานบุญดูแลผู้มีภาวะพึ่งพิง อบอุ่นใจไร้รอยต่อ`,
-      `โครงการ "สุขใจวัยสีชมพู" พลังความเอื้ออาทรเพื่อรอยยิ้มผู้สูงวัยและผู้เปราะบาง`,
-      `โครงการ "สองวัยเกื้อกูล" นวัตกรรมดูแลผู้สูงอายุติดเตียงด้วยพลังจิตอาสา`
+      `โครงการ "ลูกหลานอาสา เยี่ยมบ้านดูแลผู้สูงวัย" ชวนคนรุ่นใหม่แวะเวียนดูแลผู้สูงอายุติดเตียง`,
+      `โครงการ "สายใยรักกตัญญู" เครือข่ายจิตอาสาเยาวชนเคียงข้างผู้สูงวัยไม่ให้เหงา`,
+      `โครงการ "เพื่อนบ้านอุ่นใจ ดูแลผู้ป่วยติดเตียง" ร่วมมือ อสม. และชุมชนผลัดกันช่วยดูแลใกล้ชิด`,
+      `โครงการ "สุขใจวัยเก๋า เราไม่ทิ้งกัน" สร้างรอยยิ้มและความอบอุ่นให้ผู้สูงอายุในหมู่บ้าน`,
+      `โครงการ "สองวัยเกื้อกูล" เยาวชนและผู้สูงอายุร่วมทำกิจกรรมดูแลสุขภาพกายใจ`
     ];
   }
 
@@ -4783,19 +4874,19 @@ export function suggestCreativeProjectTitles(
     kw.includes('คอลเซ็นเตอร์')
   ) {
     return [
-      `โครงการ "Cyber Shield & Young Inspector" วัคซีนไซเบอร์รู้ทันกลโกงและสกัดกั้นบัญชีม้า`,
-      `โครงการ "เยาวชนตาสับปะรด ไซเบอร์การ์ด" เครือข่ายสกัดกั้นภัยหลอกลวงออนไลน์`,
-      `โครงการ "Digital Vaccine ชุมชนรู้ทันภัยไซเบอร์" สถาปัตยกรรมป้องกันภัยโกงออนไลน์`,
-      `โครงการ "เช็กก่อนโอน ป้องกันบัญชีม้า" นวัตกรรมแจ้งเตือนภัยไซเบอร์ในสถานศึกษาและชุมชน`
+      `โครงการ "คิดก่อนโอน รู้ทันมิจฉาชีพ" ชวนคนในชุมชนเช็กให้ชัวร์ก่อนโอนเงินไม่ตกเป็นเหยื่อ`,
+      `โครงการ "เยาวชนตาสับปะรด ช่วยเตือนภัยออนไลน์" ลูกหลานช่วยสอนพ่อแม่ผู้สูงวัยให้ทันกลโกง`,
+      `โครงการ "หมู่บ้านปลอดบัญชีม้า" เตือนภัยไม่รับจ้างเปิดบัญชีและช่วยกันสอดส่องคนแปลกหน้า`,
+      `โครงการ "เช็กก่อนโอน ป้องกันบัญชีม้า" ป้ายเตือนใจและกลุ่มช่วยแจ้งข่าวกลโกงใหม่ๆ`
     ];
   }
 
-  // 6. ทางม้าลาย Smart Crosswalk & วินัยจราจร
+  // 6. ทางม้าลาย & วินัยจราจร
   if (kw.includes('ทางม้าลาย') || kw.includes('crosswalk') || kw.includes('ข้ามถนน') || kw.includes('คนเดิน')) {
     return [
-      `โครงการ "Smart Crosswalk & Pedestrian First" ทางม้าลายอัจฉริยะปลุกวินัยจราจร`,
-      `โครงการ "Safe Walk, Safe Life" สถาปัตยกรรมทางเลือกหยุดรถให้คนข้ามถนน`,
-      `โครงการ "AI Crosswalk Safe Zone" เซนเซอร์ตรวจจับและกติกาความปลอดภัยสัญจร`,
+      `โครงการ "หยุดรถให้คนข้าม ทางม้าลายปลอดภัย" ชวนคนขับรถชะลอและให้ทางหน้าโรงเรียนและชุมชน`,
+      `โครงการ "ข้ามถนนอุ่นใจ ยิ้มให้และขอบคุณ" สร้างน้ำใจระหว่างคนขับรถกับคนเดินเท้า`,
+      `โครงการ "ทางม้าลายชัด คนขับเห็นง่าย" ปรับป้ายไฟเตือนและทาสีทางข้ามให้ปลอดภัยขึ้น`,
       `โครงการ "ทางม้าลายปลอดภัย ชุมชนร่วมใจเคารพสิทธิคนเดินเท้า"`
     ];
   }
@@ -4803,10 +4894,10 @@ export function suggestCreativeProjectTitles(
   // 7. สวมหมวกนิรภัย 100% & ความปลอดภัยโรงงาน/นิคม
   if (kw.includes('หมวก') || kw.includes('หมวกกันน็อก') || (kw.includes('กะ') && kw.includes('โรงงาน'))) {
     return [
-      `โครงการ "Helmet 100% & Shift Safety Nudge" กลไกเพื่อนเตือนเพื่อนสร้างวินัยสวมหมวกนิรภัย`,
-      `โครงการ "Safety Merit Token" นวัตกรรมแต้มความปลอดภัยขับขี่ปลอดภัยในสถานประกอบการ`,
-      `โครงการ "Zero Accident Shift" ปลุกวินัยจราจรแรงงานอุตสาหกรรมสองล้อปลอดภัย`,
-      `โครงการ "หมวก 100% ชีวิตปลอดภัย" ปฏิบัติการวินัยจราจรรอบนิคมและสถานศึกษา`
+      `โครงการ "ใส่หมวกกันน็อก 100% เพื่อคนที่รัก" ชวนเพื่อนร่วมงานเตือนกันใส่หมวกก่อนขี่รถกลับบ้าน`,
+      `โครงการ "ขี่ปลอดภัย ได้แต้มความดี" สะสมแต้มให้คนใส่หมวกกันน็อกเป็นประจำแลกของรางวัล`,
+      `โครงการ "กลับบ้านปลอดภัย ใส่ใจวินัยขับขี่" ตั้งจุดยืมหมวกกันน็อกฟรีหน้าโรงงานและโรงเรียน`,
+      `โครงการ "หมวก 100% ชีวิตปลอดภัย" ร่วมใจรักษาวินัยจราจรรอบนิคมและสถานศึกษา`
     ];
   }
 
@@ -4822,74 +4913,74 @@ export function suggestCreativeProjectTitles(
     kw.includes('สารเสพติด')
   ) {
     return [
-      `โครงการ "White Community Shield" เกราะคุณธรรมชุมชนเข้มแข็ง ป้องกันภัยยาเสพติด`,
-      `โครงการ "ต้นกล้าสีขาว พลังบวก" สร้างทางเลือกใหม่ คืนอนาคตเยาวชนสู่สังคม`,
-      `โครงการ "New Life, New Hope" ชุมชนโอบอุ้ม สร้างภูมิคุ้มกันใจ ไร้สารเสพติด`,
-      `โครงการ "Clean Breath, Bright Future" สถานศึกษาปลอดบุหรี่ไฟฟ้า ปลูกวินัยรักตัวเอง`
+      `โครงการ "ชุมชนสีขาว เกราะใจไร้ยาเสพติด" ชวนคนในบ้านและหมู่บ้านดูแลลูกหลานห่างไกลสิ่งเสพติด`,
+      `โครงการ "ต้นกล้าสีขาว พลังบวก" ชวนวัยรุ่นหากิจกรรมสนุกทำห่างไกลบุหรี่ไฟฟ้า`,
+      `โครงการ "ชีวิตใหม่ ใจเข้มแข็ง" ชุมชนโอบอุ้มให้กำลังใจคนอยากเลิกบุหรี่และสารเสพติด`,
+      `โครงการ "โรงเรียนปลอดควัน ใสสะอาด" ร่วมกันสร้างภูมิคุ้มกันใจให้เยาวชนรักตัวเอง`
     ];
   }
 
   // 9. ธนาคารเวลาจิตอาสา & กิจกรรมเพื่อส่วนรวม
   if (kw.includes('ธนาคารเวลา') || kw.includes('timebank') || kw.includes('จิตอาสา') || kw.includes('อาสา')) {
     return [
-      `โครงการ "TimeBank พลังจิตอาสาเพื่อสังคมสองวัย" ธนาคารเวลาคุณธรรม`,
-      `โครงการ "Hero ชุมชน คนจิตอาสา" เครือข่ายอาสาสมัครตอบโต้ภัยพิบัติและดูแลกลุ่มเปราะบาง`,
+      `โครงการ "ธนาคารเวลาปันน้ำใจ" ชวนคนในชุมชนสะสมชั่วโมงช่วยเพื่อนบ้านไว้เบิกใช้ยามจำเป็น`,
+      `โครงการ "เพื่อนช่วยเพื่อน จิตอาสาประจำหมู่บ้าน" เครือข่ายอาสาสมัครช่วยดูแลผู้สูงวัยและผู้เดือดร้อน`,
       `โครงการ "จิตอาสาพิทักษ์สายน้ำและมรดกชุมชน" รวมพลังฟื้นฟูคูคลองและสิ่งแวดล้อม`,
-      `โครงการ "ปันสุขเคลื่อนที่ พลังจิตอาสา" รถพุ่มพวงคุณธรรมแบ่งปันอาหารและของใช้จำเป็น`
+      `โครงการ "ปันสุขเคลื่อนที่ พลังจิตอาสา" แบ่งปันอาหารและของใช้จำเป็นให้ครอบครัวเปราะบาง`
     ];
   }
 
   // 10. ผู้สูงอายุ & กตัญญู
   if (kw.includes('สูงวัย') || kw.includes('กตัญญู') || kw.includes('คนแก่') || kw.includes('ผู้สูงอายุ') || kw.includes('ติดเตียง')) {
     return [
-      `โครงการ "สองวัยผสานใจ กตัญญูเกื้อกูล" นวัตกรรมดูแลผู้สูงอายุติดเตียงและผู้มีภาวะพึ่งพิง`,
-      `โครงการ "สุขใจวัยสีชมพู" สายใยรักเยาวชนร่วมใจดูแลบุพการีและผู้สูงวัย`,
-      `โครงการ "กตัญญูสัญจร เยี่ยมบ้านปันรัก" ระบบติดตามสุขภาพจิตและคุณภาพชีวิตผู้สูงอายุ`,
-      `โครงการ "ภูมิปัญญาผู้สูงวัย ถ่ายทอดสู่ลูกหลาน" สะพานเชื่อมสองวัยด้วยพลังกตัญญู`
+      `โครงการ "สองวัยผสานใจ กตัญญูเกื้อกูล" ชวนลูกหลานและเยาวชนช่วยกันดูแลผู้สูงอายุติดเตียง`,
+      `โครงการ "สุขใจวัยสีชมพู" สายใยรักเยาวชนร่วมใจดูแลบุพการีและผู้สูงวัยในชุมชน`,
+      `โครงการ "กตัญญูสัญจร เยี่ยมบ้านปันรัก" แวะเยี่ยมเยียนดูแลสุขภาพกายใจผู้สูงอายุสม่ำเสมอ`,
+      `โครงการ "ภูมิปัญญาผู้สูงวัย ถ่ายทอดสู่ลูกหลาน" สานความรักความเข้าใจระหว่างคนสองรุ่น`
     ];
   }
 
   // 11. ขยะ & รีไซเคิลทั่วไป
   if (kw.includes('ขยะ') || kw.includes('รีไซเคิล') || kw.includes('zero') || kw.includes('ธนาคารขยะ')) {
     return [
-      `โครงการ "Zero-Waste นวัตกรรมธนาคารขยะคุณธรรม" ชุมชนคนสร้างสรรค์และแต้มบุญรีไซเคิล`,
-      `โครงการ "Green Point เปลี่ยนขยะเป็นทุน" สถาปัตยกรรมทางเลือกคัดแยกขยะยั่งยืน`,
-      `โครงการ "Smart Green Community" จัดการขยะอินทรีย์เป็นพลังงานและปุ๋ยชีวภาพชุมชน`,
-      `โครงการ "${p} Clean & Clear" ปฏิบัติการแยกขยะต้นทางด้วยระบบกติกาประชาคม`
+      `โครงการ "ธนาคารขยะคุณธรรม เปลี่ยนของเหลือเป็นเงิน" ชวนชาวบ้านแยกขยะก่อนทิ้งสร้างรายได้เสริม`,
+      `โครงการ "แยกขยะแลกแต้ม ดูแลหมู่บ้านสะอาด" เปลี่ยนขยะคัดแยกเป็นสวัสดิการชุมชน`,
+      `โครงการ "ขยะเปียกทำปุ๋ย คืนดินให้สวน" จัดการขยะเศษอาหารในครัวเรือนลดกลิ่นเหม็น`,
+      `โครงการ "บ้านเมืองสะอาด แยกขยะตั้งแต่ต้นทาง" สร้างกติการ่วมดูแลความสะอาดในชุมชน`
     ];
   }
 
   // 12. ออมเงิน & ปลดหนี้ & การเงินพอเพียง
   if (kw.includes('ออม') || kw.includes('หนี้') || kw.includes('การเงิน') || kw.includes('สัจจะ')) {
     return [
-      `โครงการ "Financial Freedom Lab" คลินิกวินัยการเงินและสัจจะดิจิทัลปลดหนี้นอกระบบ`,
-      `โครงการ "Smart Sajja Savings" นวัตกรรมกลุ่มออมทรัพย์แก้หนี้ครัวเรือนและสร้างภูมิคุ้มกันพอเพียง`,
-      `โครงการ "ออมดี มีภูมิคุ้มกัน" สหกรณ์คุณธรรมและกองทุนลดหนี้ครัวเรือน`,
-      `โครงการ "บัญชีครัวเรือน สู่ความพอเพียง" กลไกพี่เลี้ยงการเงินชุมชน`
+      `โครงการ "คลินิกแก้หนี้ ช่วยคนทำมาหากิน" ชวนจดบัญชีครัวเรือนและวางแผนปลดหนี้นอกระบบ`,
+      `โครงการ "กลุ่มออมทรัพย์สัจจะวันละสิบ" ชวนออมเงินวันละนิดสร้างทุนสำรองครอบครัว`,
+      `โครงการ "ออมดี มีภูมิคุ้มกัน" สหกรณ์คุณธรรมและกองทุนลดหนี้ครัวเรือนในพื้นที่`,
+      `โครงการ "บัญชีครัวเรือน สู่ความพอเพียง" มีพี่เลี้ยงคอยช่วยดูรายรับรายจ่ายประจำเดือน`
     ];
   }
 
   // 13. ความโปร่งใส & สุจริต & ตรวจสอบได้
   if (kw.includes('โปร่งใส') || kw.includes('ทุจริต') || kw.includes('ตรวจสอบ') || kw.includes('สุจริต') || kw.includes('ฮั้ว')) {
     return [
-      `โครงการ "เมืองคุณธรรม โปร่งใสไร้ทุจริต" แพลตฟอร์มธรรมาภิบาลดิจิทัลและการมีส่วนร่วม`,
-      `โครงการ "Citizen Social Audit" ประชาสังคมร่วมตรวจสอบความโปร่งใสโครงการงบประมาณ`,
-      `โครงการ "แสงสว่างแห่งความสุจริต" ประชาชนตาสับปะรดเฝ้าระวังการทุจริต`,
-      `โครงการ "ร้านค้าคุณธรรม โปร่งใสตรวจสอบได้" ฉลากคุณธรรมและระบบประเมินโดยชุมชน`
+      `โครงการ "เมืองคุณธรรม โปร่งใสตรวจสอบได้" เปิดเผยข้อมูลการใช้จ่ายงบประมาณให้ชาวบ้านร่วมดู`,
+      `โครงการ "ชาวบ้านร่วมดู ร่วมตรวจโครงการชุมชน" เปิดโอกาสให้ประชาชนร่วมติดตามงานสาธารณะ`,
+      `โครงการ "แสงสว่างแห่งความสุจริต" ชวนคนในพื้นที่ช่วยกันสอดส่องดูแลความถูกต้องเป็นธรรม`,
+      `โครงการ "ร้านค้าคุณธรรม ซื่อสัตย์ไม่เอาเปรียบ" ป้ายรับรองร้านค้าที่จริงใจกับผู้ซื้อ`
     ];
   }
 
   // 14. สุขภาพจิต & รับฟัง & เยาวชน
   if (kw.includes('สุขภาพจิต') || kw.includes('ซึมเศร้า') || kw.includes('เครียด') || kw.includes('ฮีลใจ') || kw.includes('รับฟัง')) {
     return [
-      `โครงการ "Mind Care Connect" พื้นที่ปลอดภัยฮีลใจ เชื่อมสายใยชุมชนเอื้ออาทร`,
-      `โครงการ "เพื่อนแท้ข้างกาย" เครือข่ายรับฟังเชิงลึก เสริมสร้างพลังใจเยาวชน`,
-      `โครงการ "Happy Soul, Healthy Community" สุขภาวะองค์รวมด้วยวิถีคุณธรรม`,
-      `โครงการ "แสงส่องใจ วัยสดใส" ภูมิคุ้มกันทางอารมณ์เพื่อเยาวชนเข้มแข็ง`
+      `โครงการ "มุมรับฟังเติมพลังใจ" พื้นที่ปลอดภัยให้วัยรุ่นและคนทำงานได้พูดคุยระบายความเครียด`,
+      `โครงการ "เพื่อนแท้ข้างกาย" เครือข่ายรับฟังและคอยดูแลใจกันและกันในโรงเรียนและชุมชน`,
+      `โครงการ "ใจสบาย ชุมชนน่าอยู่" กิจกรรมคลายเครียดและสานสัมพันธ์คนรอบข้าง`,
+      `โครงการ "แสงส่องใจ วัยสดใส" เสริมกำลังใจให้เยาวชนก้าวผ่านช่วงเวลายากลำบาก`
     ];
   }
 
-  // 14.5 กรณีผู้ใช้พิมพ์ข้อความ Custom Prompt หรือโจทย์ประเด็นอื่นๆ (คิดชื่อเท่ๆ เฉพาะทาง สื่อถึงประเด็นโจทย์โดยตรง ห้ามใส่ "..." ในเครื่องหมายคำพูดเด็ดขาด)
+  // 14.5 กรณีผู้ใช้พิมพ์ข้อความ Custom Prompt หรือโจทย์ประเด็นอื่นๆ (ชื่อไทยล้วนเข้าใจง่าย ตรงประเด็น)
   const rawSubject = (userPromptOrKeyword || challengeTopic || '')
     .replace(/^(?:อยากได้โครงการ|อยากทำโครงการ|ขอโครงการ|ช่วยคิดโครงการ|ช่วยคิด|ให้คิดโครงการแก้ปัญหา|ให้คิดโครงการแก้|โครงการแก้ปัญหา|การแก้ปัญหา|แก้ปัญหา|ให้คิดโครงการ|โครงการ|ปัญหา)\s*/g, '')
     .replace(/[“”"']/g, '')
@@ -4897,7 +4988,7 @@ export function suggestCreativeProjectTitles(
     .trim();
 
   if (rawSubject.length >= 3 && !rawSubject.startsWith('1)')) {
-    // แยกคำสำคัญหลัก 1-2 คำเพื่อใช้ต่อท้ายกลไกนวัตกรรม
+    // แยกคำสำคัญหลัก 1-2 คำเพื่อใช้ต่อท้ายคำอธิบายภาษาไทย
     const tokens = rawSubject
       .split(/[\s,，、:：""''“”\-_()\[\]/]+|(?:และ|หรือ|กับ|จาก|ใน|บน|เพื่อ|โดย|ของ|ที่|ต่อ|ทาง|ด้าน|รอบ|ระหว่าง|เนื่องจาก|จนถึง|สู่|ขนาดใหญ่|กระทบ)/g)
       .map(t => t.trim())
@@ -4905,46 +4996,45 @@ export function suggestCreativeProjectTitles(
     const mainSubject = tokens.slice(0, 3).join(' ') || rawSubject.slice(0, 20);
 
     return [
-      `โครงการ "Smart Moral Nudge & Civic Action" นวัตกรรมสะกิดพฤติกรรมเพื่อแก้ปัญหา${mainSubject}`,
-      `โครงการ "Creative Solution & Impact Sandbox" ขับเคลื่อนพลังชุมชนคุณธรรมแก้ปัญหา${mainSubject}`,
-      `โครงการ "NextGen Booster & Moral Lab" พลังคนรุ่นใหม่รวมใจแก้ปัญหา${mainSubject}`,
-      `โครงการ "Civic Shield & Community Action" กติกาชุมชนสมานฉันท์ร่วมฟื้นฟู${mainSubject}`,
-      `โครงการ "Green & Sustainable Moral Network" เครือข่ายจิตอาสายกระดับพฤติกรรมสู่ความยั่งยืน`
+      `โครงการ "ร่วมใจลงมือทำ" ชวนคนในพื้นที่ช่วยกันแก้ปัญหา${mainSubject}`,
+      `โครงการ "ชุมชนคุณธรรมเข้มแข็ง" ผนึกกำลังท้องถิ่นคลี่คลายปัญหา${mainSubject}`,
+      `โครงการ "พลังคนรุ่นใหม่ใส่ใจบ้านเกิด" รวมใจพัฒนาและแก้ปัญหา${mainSubject}`,
+      `โครงการ "กติการ่วมชุมชนน่าอยู่" สร้างความร่วมมือฟื้นฟูเรื่อง${mainSubject}`,
+      `โครงการ "เครือข่ายอาสาสร้างการเปลี่ยนแปลง" ชวนปรับพฤติกรรมแก้ปัญหา${mainSubject}อย่างยั่งยืน`
     ];
   }
 
-  // 15. กรณีผู้ใช้คลิกให้ AI ช่วยคิดโดยไม่ใส่ Prompt (Fallback ตามมิติคุณธรรม) (ห้ามก๊อปปี้ข้อความมาใส่ในเครื่องหมายคำพูดเด็ดขาด!)
-  // ให้คิดชื่อโครงการใหม่ที่ Creative, น่าสนใจ, ติดหู และสื่อความหมายตามมิติคุณธรรม
+  // 15. กรณีผู้ใช้คลิกให้ AI ช่วยคิดโดยไม่ใส่ Prompt (Fallback ตามมิติคุณธรรม ภาษาไทยล้วนเข้าใจง่าย)
   const virtueSpecificCreativeTitles: Record<string, string[]> = {
     'วินัย': [
-      `โครงการ "Smart Moral Nudge" ปลุกวินัยสร้างสรรค์ สู่พลังการเปลี่ยนแปลงเชิงบวก`,
-      `โครงการ "Safe & Sound Community" วินัยร่วมใจ ชุมชนปลอดภัยน่าอยู่`,
-      `โครงการ "วินัยสร้างสุข ปลุกพลังพลเมือง" นวัตกรรมสะกิดพฤติกรรมเพื่อความปลอดภัยยั่งยืน`,
-      `โครงการ "NextGen Discipline" พลังคนรุ่นใหม่ สร้างวินัยวิถีคุณธรรม`
+      `โครงการ "รักษากติการ่วมใจ" ปลูกวินัยสร้างสรรค์เพื่อชุมชนปลอดภัยน่าอยู่`,
+      `โครงการ "ชุมชนมีวินัย ใส่ใจส่วนรวม" ชวนทุกคนทำตามข้อตกลงง่ายๆ ในชีวิตประจำวัน`,
+      `โครงการ "วินัยสร้างสุข ปลุกพลังพลเมือง" ปรับสภาพแวดล้อมให้ทำตามกฎได้ง่ายขึ้น`,
+      `โครงการ "คนรุ่นใหม่ใส่ใจวินัย" รวมพลังสร้างนิสัยดีๆ ในโรงเรียนและพื้นที่`
     ],
     'สุจริต': [
-      `โครงการ "Pure Heart, Clear Mind" ปลูกฝังความซื่อตรง สังคมโปร่งใสไร้ทุจริต`,
-      `โครงการ "แสงสว่างแห่งความสุจริต" ประชาชนตาสับปะรด ร่วมสร้างเมืองคุณธรรม`,
-      `โครงการ "Integrity First" นวัตกรรมธรรมาภิบาลและการมีส่วนร่วมของชุมชน`,
-      `โครงการ "คนดีศรีแผ่นดิน" เชิดชูเกียรติและสร้างเครือข่ายความสุจริตยั่งยืน`
+      `โครงการ "ใจซื่อมือสะอาด" ปลูกฝังความซื่อตรง โปร่งใส ไม่เอาเปรียบกัน`,
+      `โครงการ "แสงสว่างแห่งความสุจริต" ชวนประชาชนร่วมเป็นหูเป็นตาดูแลความถูกต้อง`,
+      `โครงการ "ชุมชนโปร่งใส ตรวจสอบได้" เปิดเผยข้อมูลการทำงานร่วมกันอย่างตรงไปตรงมา`,
+      `โครงการ "คนดีศรีแผ่นดิน" ยกย่องและชวนสร้างเครือข่ายคนซื่อสัตย์ในพื้นที่`
     ],
     'จิตอาสา': [
-      `โครงการ "Heart to Hand" รวมพลังจิตอาสา เสียสละเพื่อส่วนรวมและชุมชน`,
+      `โครงการ "ปันน้ำใจให้กัน" รวมพลังจิตอาสาช่วยดูแลส่วนรวมและเพื่อนบ้าน`,
       `โครงการ "ปันสุขสร้างรอยยิ้ม" สะพานบุญแห่งความเอื้ออาทรเพื่อสังคมน่าอยู่`,
-      `โครงการ "Hero ชุมชน คนจิตอาสา" เครือข่ายอาสาสมัครพัฒนาท้องถิ่นยั่งยืน`,
-      `โครงการ "พลังจิตอาสา พัฒนาบ้านเกิด" รวมใจฟื้นฟูและเกื้อกูลสังคม`
+      `โครงการ "เพื่อนช่วยเพื่อน จิตอาสาชุมชน" เครือข่ายอาสาสมัครพัฒนาท้องถิ่นยั่งยืน`,
+      `โครงการ "พลังจิตอาสา พัฒนาบ้านเกิด" รวมใจฟื้นฟูและดูแลคนในชุมชน`
     ],
     'กตัญญู': [
-      `โครงการ "สายใยรักกตัญญู" พลังสองวัยผสานใจ เชื่อมโยงครอบครัวอบอุ่น`,
-      `โครงการ "กตัญญูกตเวทิตา สานคุณค่าสู่ลูกหลาน" ภูมิปัญญาผู้สูงวัยสู่สังคมเข้มแข็ง`,
-      `โครงการ "อุ่นไอรัก ตอบแทนคุณแผ่นดิน" นวัตกรรมความกตัญญูเกื้อกูลชุมชน`,
-      `โครงการ "สองวัยเกื้อกูล หนุนนำความสุข" สร้างสายใยรักและความเอื้ออาทร`
+      `โครงการ "สายใยรักกตัญญู" พลังสองวัยผสานใจเชื่อมโยงครอบครัวให้อบอุ่น`,
+      `โครงการ "กตัญญูสานคุณค่า" ชวนลูกหลานเรียนรู้ภูมิปัญญาผู้สูงวัยคู่ดูแลใกล้ชิด`,
+      `โครงการ "อุ่นไอรัก ตอบแทนคุณแผ่นดิน" ชวนทำความดีดูแลบุพการีและชุมชน`,
+      `โครงการ "สองวัยเกื้อกูล หนุนนำความสุข" สร้างสายใยรักและความห่วงใยข้ามรุ่น`
     ],
     'พอเพียง': [
-      `โครงการ "Sufficiency Living" นวัตกรรมวิถีพอเพียง เสริมภูมิคุ้มกันชีวิตมั่นคง`,
-      `โครงการ "Green & Sustainable Community" สร้างสุขแท้ด้วยวิถีพอประมาณ`,
-      `โครงการ "ก้าวพอดี มีภูมิคุ้มกัน" ขับเคลื่อนเศรษฐกิจหมุนเวียนและวิถีพอเพียง`,
-      `โครงการ "ต้นกล้าพอเพียง เคียงคู่ชุมชน" ปลูกวินัยสร้างความมั่นคงในชีวิต`
+      `โครงการ "อยู่พอดี มีสุข" ชวนลดรายจ่ายเพิ่มเงินออมให้ครอบครัวมั่นคง`,
+      `โครงการ "ชุมชนพอเพียง แบ่งปันยั่งยืน" สร้างสุขแท้ด้วยการใช้จ่ายอย่างพอประมาณ`,
+      `โครงการ "ก้าวพอดี มีภูมิคุ้มกัน" พึ่งพาตนเองและใช้ทรัพยากรในพื้นที่ให้คุ้มค่า`,
+      `โครงการ "ต้นกล้าพอเพียง เคียงคู่ชุมชน" ปลูกนิสัยการออมและลดความฟุ่มเฟือย`
     ]
   };
 
@@ -5023,25 +5113,25 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
     (topicText.includes('ป่า') && (topicText.includes('รุก') || topicText.includes('ขยาย') || topicText.includes('อนุรักษ์') || topicText.includes('วนเกษตร')))
   ) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "เครือข่ายพิทักษ์ป่าต้นน้ำเทือกเขาตะนาวศรีและวนเกษตรทุเรียนคุณธรรม" บูรณาการกรมป่าไม้ อุทยานแห่งชาติ อปท. สมาคมชาวสวนทุเรียน และปราชญ์ชาวบ้าน ณ ${area} ${cleanProj}
 - ออกแบบ "ธรรมนูญแนวเขตป่าต้นน้ำและระบบปักหมุดดิจิทัล (Digital Boundary & Moral Landmark)" จัดทำแนวกันชนสีเขียว (Buffer Zone) ที่ชุมชนร่วมรับรอง พร้อมติดตั้งหมุดแนวเขตอัจฉริยะและเสาหลักคุณธรรมห้ามแผ้วถางขยายพื้นที่ล้ำแนวป่าต้นน้ำ 100%
 - ส่งเสริมโมเดล "วนเกษตรทุเรียนรักษ์ป่า (Shade-Grown Durian Agroforestry)" สนับสนุนให้ปลูกไม้ป่ายืนต้นร่วมในแปลงทุเรียนเดิมเพื่อฟื้นฟูดินและต้นน้ำ และจัดตั้งระบบตรวจรับรอง "ทุเรียนคุณธรรมตะนาวศรี (Zero-Deforestation Durian Standard)" เชื่อมโยงตลาดพรีเมียมสร้างมูลค่าเพิ่มโดยไม่ต้องบุกรุกป่าเพิ่ม
 - จัดตั้ง "หน่วยลาดตระเวนร่วมจิตอาสา (Smart Community Patrol)" โดยชาวสวนทุเรียนและคนรุ่นใหม่ ร่วมกับเจ้าหน้าที่พิทักษ์ป่า ใช้โดรนและแอปพลิเคชันเฝ้าระวังจุดเสี่ยงแผ้วถางแบบเรียลไทม์
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: แรงจูงใจทางเศรษฐกิจจากราคาทุเรียนที่สูง ทำให้เกษตรกรแอบแผ้วถางขยายพื้นที่ขึ้นเขาสูง มองผลประโยชน์เฉพาะหน้ามากกว่าวิกฤติน้ำแล้งและดินถล่ม
 - กลไกสะกิดพฤติกรรม (Sunlight Effect & Social Proof Nudge): การปักหมุดแนวเขตดิจิทัลเปิดเผยต่อสาธารณะร่วมกับธรรมนูญชุมชน สร้างสายตาทางสังคม (Social Eyes) ทำให้การแอบบุกรุกกลายเป็นพฤติกรรมที่เปิดเผยและถูกตักเตือนทันที
 - วงจรนิสัยใหม่ (Value-over-Volume Loop): การเปลี่ยนค่านิยมจากการ "เน้นขยายพื้นที่" มาเป็น "เน้นคุณภาพผลผลิตและราคาพรีเมียมจากทุเรียนวนเกษตรคุณธรรม" สร้างผลตอบแทนที่จับต้องได้โดยไม่ต้องทำลายป่า
 - ความรับผิดชอบทางนิเวศน์ร่วมกัน (Eco-Social Accountability): ความตระหนักรู้ว่าป่าต้นน้ำตะนาวศรีคือน้ำหล่อเลี้ยงสวนทุเรียนทั้งหมด หากป่าพังทุเรียนจะยืนต้นตาย สร้างจิตสำนึกพอเพียงและกติกาชุมชนที่ทุกคนร่วมรักษาป่าอย่างยั่งยืน`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "สัญญารักษ์ป่าต้นน้ำตะนาวศรี (Tenasserim Watershed Covenant)" ร่วมมือระหว่าง ${audience} ภาคีผู้นำชุมชน และหน่วยพิทักษ์ป่า ${area} ${cleanProj}
 - พัฒนากลไกสะกิดพฤติกรรม "ป้ายแปลงทุเรียนคุณธรรม (Ethical Orchard QR Badge)" รับรองแปลงทุเรียนที่ไม่รุกป่า มีแนวกันชนธรรมชาติ และใช้น้ำอย่างรู้คุณค่า พร้อมระบบตรวจสอบย้อนกลับ (Traceability) ถึงผู้บริโภค
 - จัดเวที "ธนาคารกล้าไม้ป่าต้นน้ำ & กองทุนฟื้นฟูเทือกเขาตะนาวศรี" นำรายได้ส่วนหนึ่งจากการจำหน่ายทุเรียนมาสมทบทุนฟื้นฟูป่าต้นน้ำที่เคยถูกแผ้วถางให้กลับมาสมบูรณ์
 - จัดตั้งทีมเยาวชนจิตอาสา "Tanaosri Green Ranger" ร่วมบันทึกภาพถ่ายดาวเทียมและสำรวจความอุดมสมบูรณ์ของระบบนิเวศและลำห้วยทุกฤดูกาล
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: เกษตรกรขาดการตระหนักรู้ถึงผลกระทบระยะยาวของความเสื่อมโทรมของป่าต้นน้ำ และต่างคนต่างทำเพื่อความอยู่รอด
 - กลไกสะกิดพฤติกรรม (Reputational Incentive & Green Labeling): ตราสัญลักษณ์ทุเรียนคุณธรรมสร้างความภาคภูมิใจและแต้มต่อทางการค้า ดึงดูดให้เกษตรกรเลือกปฏิบัติตามกติกาป่าไม้ด้วยความเต็มใจ
 - การเสริมแรงทางสังคม (Peer Monitoring): กลุ่มชาวสวนทุเรียนสร้างระบบเตือนภัยเพื่อนร่วมอาชีพ ไม่ให้ใครทำลายชื่อเสียงของแบรนด์ทุเรียนชุมชน
@@ -5058,25 +5148,25 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
     (topicText.includes('น้ำเสีย') && (topicText.includes('ฟาร์ม') || topicText.includes('ปศุสัตว์') || topicText.includes('ท่าจีน') || topicText.includes('กลิ่น')))
   ) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "สมาพันธ์ฟาร์มสุกรสีเขียวและเครือข่ายพิทักษ์สายน้ำ (Green Pig Farm Alliance)" บูรณาการสำนักงานปศุสัตว์ อปท. ผู้ประกอบการฟาร์มสุกร และผู้แทนชุมชน ณ ${area} ${cleanProj}
 - จัดทำ "ธรรมนูญฟาร์มปิดและการจัดการน้ำเสียศูนย์เปอร์เซ็นต์ (Zero-Discharge Charter)" พร้อมส่งเสริมการติดตั้งระบบผลิตก๊าซชีวภาพ (Biogas) และม่านน้ำชีวภาพดูดซับกลิ่นเหม็น (Bio-Filter Curtain) 100%
 - ติดตั้งระบบเซนเซอร์ตรวจวัดกลิ่นและคุณภาพน้ำอัจฉริยะ (IoT Odor & Water Quality Sensor) เชื่อมโยงแดชบอร์ดเปิดเผยข้อมูลชุมชน (Citizen Sunlight Dashboard) ให้ชาวบ้านร่วมตรวจสอบแบบเรียลไทม์
 - ส่งเสริมการแปรรูปกากตะกอนและมูลสุกรเป็นปุ๋ยอินทรีย์อัดเม็ดคุณภาพสูง เพื่อแจกจ่ายและจำหน่ายแก่เกษตรกรในพื้นที่ สร้างรายได้เสริมจากของเสีย
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ผู้ประกอบการฟาร์มสุกรบางรายแอบปล่อยน้ำเสียลงแหล่งน้ำสาธารณะในช่วงฝนตกหรือกลางคืน และละเลยการปิดคลุมบ่อหมักก๊าซเพราะมองเป็นต้นทุน
 - กลไกสะกิดพฤติกรรม (Sunlight Nudge & Transparent Monitoring): การมีเซนเซอร์และแดชบอร์ดสาธารณะทำให้ทุกฟาร์มตระหนักว่าชุมชนกำลังเฝ้ามอง (Social Eyes) ลดแรงจูงใจในการลักลอบปล่อยน้ำเสียอย่างเด็ดขาด
 - วงจรนิสัยใหม่ (Waste-to-Wealth Loop): การเห็นมูลค่าทางเศรษฐกิจจากพลังงานก๊าซชีวภาพและปุ๋ยอินทรีย์ เปลี่ยนพฤติกรรมจากการ "บำบัดเพื่อเลี่ยงกฎหมาย" มาเป็น "บำบัดเพื่อสร้างกำไรและความยั่งยืน"
 - บรรทัดฐานเพื่อนเตือนเพื่อน (Peer Social Standard): ชมรมผู้เลี้ยงสุกรสร้างกติกาไม่ยอมรับฟาร์มที่สร้างมลพิษ เกิดการควบคุมและช่วยเหลือกันเองในกลุ่มเพื่อรักษาภาพลักษณ์ของอาชีพ`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "เครือข่ายฟาร์มปศุสัตว์คุณธรรม ชุมชนไร้กลิ่นรบกวน" บูรณาการ ${audience} ผู้นำชุมชน และสำนักงานสิ่งแวดล้อมภาค ${area} ${cleanProj}
 - ออกแบบกลไก Nudge "ป้ายรับรองฟาร์มสุกรหัวใจสีเขียว (Green Farm Badge)" มอบให้แก่ฟาร์มที่มีระบบบำบัดน้ำเสียมาตรฐานและไม่มีกลิ่นรบกวนชุมชนเกินรัศมี 100 เมตร
 - จัดตั้ง "กองทุนพลังงานก๊าซชีวภาพปันสุข" ต่อท่อก๊าซชีวภาพจากฟาร์มสุกรขนาดใหญ่ไปให้ครัวเรือนรอบข้างใช้งานฟรี เพื่อเปลี่ยนข้อขัดแย้งเป็นความร่วมมือที่เกื้อกูลกัน
 - จัดทีม "จิตอาสาสายตรวจสิ่งแวดล้อมชุมชน" ร่วมสุ่มตรวจค่าบีโอดี (BOD) ในลำน้ำและร่วมถอดบทเรียนความสุขภาวะร่วมกันทุกไตรมาส
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ความขัดแย้งสะสมระหว่างชาวบ้านกับเจ้าของฟาร์ม ทำให้เกิดการร้องเรียนซ้ำซากแต่ปัญหาไม่ได้รับการแก้ไขถาวร
 - กลไกสะกิดพฤติกรรม (Shared Benefit Nudge): การแบ่งปันก๊าซชีวภาพและปุ๋ยฟรีเปลี่ยนความรู้สึกโกรธเคืองของชุมชนให้กลายเป็นความร่วมมือและถ้อยทีถ้อยอาศัย
 - การเสริมแรงทางสังคมเชิงบวก (Positive Recognition): การได้รับป้ายเชิดชูเกียรติฟาร์มคุณธรรมสร้างความภาคภูมิใจให้เจ้าของฟาร์มตั้งใจดูแลรักษาระบบบำบัดอย่างสม่ำเสมอ
@@ -5101,23 +5191,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
     topicText.includes('วิสาหกิจเพื่อสังคม')
   ) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "Moral Startup Sandbox & Incubation Hub" บูรณาการมหาวิทยาลัย หอการค้า สภาอุตสาหกรรม และอุทยานวิทยาศาสตร์ ใน ${area} ${cleanProj} เพื่อเปิดพื้นที่บ่มเพาะผู้ประกอบการและสตาร์ทอัพรุ่นใหม่แบบเข้มข้น 12 สัปดาห์
 - นำกระบวนการ "Design Thinking & Moral Business Model Canvas" มาใช้เป็นกรอบการออกแบบผลิตภัณฑ์และบริการ โดยกำหนดให้ทุกทีมต้องมีตัวชี้วัดผลกระทบเชิงบวกต่อสังคม (Social Impact) และหลักความพอประมาณ-ความโปร่งใสเป็นแกนกลาง
 - จัดกิจกรรม "Mentor Matching & Field Testing Sprint" นำทีมสตาร์ทอัพลงพื้นที่ทดสอบต้นแบบจริง (MVP) ร่วมกับ ${audience} และจัดเวที Demo Day เชื่อมโยงแหล่งทุนนวัตกรรมและ Angel Investors
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: เยาวชนและผู้ประกอบการรุ่นใหม่มักมุ่งเน้นการเก็งกำไรระยะสั้น ขาดภูมิคุ้มกันความเสี่ยง หรือขาดพี่เลี้ยงในการนำพาธุรกิจสู่ความยั่งยืน
 - กลไกสะกิดพฤติกรรม (Structured Milestone & Peer Nudge): การแบ่งกระบวนการบ่มเพาะเป็นภารกิจสัปดาห์ (Weekly Sprints) และการประเมินแบบ Peer Review ช่วยกระตุ้นความรับผิดชอบและวินัยการทำงานอย่างเป็นระบบ
 - วงจรนิสัยใหม่ (Habit of User Empathy & Ethical Decision): การฝึกรับฟังปัญหาจริงของชุมชนและทดสอบ MVP ซ้ำๆ ปลูกฝังดีเอ็นเอการเป็นนวัตกรที่มีจิตสาธารณะและซื่อตรงต่อผู้บริโภค
 - ระบบนิเวศสตาร์ทอัพคุณธรรม (Sustainable Innovation Ecosystem): ความสำเร็จของสตาร์ทอัพรุ่นพี่สร้างแรงบันดาลใจและบรรทัดฐานใหม่ว่า ธุรกิจที่ประสบความสำเร็จสูงสุดคือธุรกิจที่สร้างคุณค่าคืนสู่สังคม`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - เปิดหลักสูตรบ่มเพาะ "Impact Maker Accelerator" ร่วมกับเครือข่าย Mentors และผู้เชี่ยวชาญด้าน Tech & Social Innovation ณ ${area} ${cleanProj}
 - ออกแบบกลไก "Moral Seed Grant & Pitching Sandbox" สนับสนุนเงินทุนตั้งต้นแบบให้เปล่าสำหรับทีมสตาร์ทอัพที่ผ่านเกณฑ์การแก้ปัญหาชุมชนอย่างมีคุณธรรม
 - พัฒนาแพลตฟอร์มจับคู่นวัตกรกับปัญหาในพื้นที่ (Problem-Solution Matching Platform) ให้ ${audience} ได้ร่วมคิดค้นนวัตกรรมร่วมกับผู้นำท้องถิ่น
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ขาดพื้นที่ทดลองลงมือทำจริง และคนรุ่นใหม่จำนวนมากย้ายถิ่นฐานออกจากจังหวัดเพื่อหางานทำในเมืองหลวง
 - กลไกสะกิดพฤติกรรม (Gamification & Public Commitment): การแข่งขันแบบ Hackathon และการประกาศพันธสัญญาทางธุรกิจต่อหน้าสาธารณะ ช่วยขับเคลื่อนพลังสร้างสรรค์และความรับผิดชอบ
 - การตระหนักรู้คุณค่าแห่งการพัฒนาบ้านเกิด: นวัตกรเกิดความผูกพันและเห็นโอกาสในการสร้างธุรกิจที่ตอบโจทย์ท้องถิ่นของตนเอง
@@ -5128,23 +5218,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
   // หัวข้อ: การดูแลผู้สูงอายุติดเตียงและกลุ่มเปราะบาง (Elderly & Bedridden Care)
   if (topicText.includes('ติดเตียง') || topicText.includes('ผู้สูงอายุ') || topicText.includes('สูงวัย') || topicText.includes('คนแก่') || topicText.includes('ผู้ป่วยติดเตียง') || topicText.includes('พึ่งพิง')) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "เครือข่ายจิตอาสาเพื่อนแท้ เยี่ยมบ้านและบริบาลผู้สูงอายุติดเตียง (Caregiver & Volunteer Network)" ณ ${area} ${cleanProj} โดยบูรณาการ อสม. พยาบาล รพ.สต. และเยาวชนจิตอาสา จัดทีมลงพื้นที่เยี่ยมบ้านสัปดาห์ละ 2 ครั้งเพื่อตรวจเช็กสุขภาพกายและสุขภาพจิต
 - นำระบบ "Care Nudge & Tele-Support" ผ่านแอปพลิเคชัน/LINE แจ้งเตือนรอบกินยา แบบประเมินแผลกดทับ และเปิดช่องทางให้ลูกหลานที่ไปทำงานต่างถิ่นติดตามรายงานสุขภาพและส่งข้อความกำลังใจให้ผู้สูงอายุได้แบบเรียลไทม์
 - จัดตั้ง "คลังอุปกรณ์ปันสุขและกองทุนผ้าอ้อมผู้ใหญ่ชุมชน" สนับสนุนเตียงผู้ป่วย รถเข็น และเวชภัณฑ์จำเป็น เพื่อลดภาระค่าใช้จ่ายของครอบครัวผู้ดูแล
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ผู้สูงอายุติดเตียงเกิดภาวะซึมเศร้าและรู้สึกว่าตนเองเป็นภาระ ขณะที่ครอบครัวผู้ดูแลเกิดความเหนื่อยล้าเรื้อรัง (Caregiver Burnout) และชุมชนรอบข้างขาดการเหลียวแล
 - กลไกสะกิดพฤติกรรม (Social Connection & Empathy Nudge): การเยี่ยมบ้านสม่ำเสมอและบันทึกความสุขประจำวันช่วยกระตุ้นความรู้สึกมีคุณค่าในตนเอง (Self-Worth) ของผู้สูงวัย
 - วงจรนิสัยใหม่ (Intergenerational Habit Loop): เยาวชนจิตอาสาและคนในชุมชนเกิดความคุ้นเคยในการแวะเวียนมาพูดคุยและดูแลผู้สูงอายุใกล้บ้านจนกลายเป็นวิถีชีวิตแห่งความกตัญญูและเกื้อกูล
 - สังคมแห่งความเอื้ออาทร (Compassionate Community): เกิดสายใยผูกพันข้ามวัยในชุมชน ลดความโดดเดี่ยว และยกระดับคุณภาพชีวิตของผู้ป่วยติดเตียงอย่างยั่งยืน`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "คลินิกกายภาพบำบัดและฟื้นฟูสุขภาวะผู้สูงวัยเคลื่อนที่" ณ ${area} ${cleanProj} นำโดย ${audience} และทีมแพทย์แผนไทย/กายภาพ รพ.สต.
 - ออกแบบกิจกรรม "สามวัยผสานใจ หลานรักดูแลปู่ย่า" ให้เด็กและเยาวชนร่วมเรียนรู้ทักษะการดูแลและบันทึกไดอารี่ความกตัญญูประจำสัปดาห์
 - ติดตั้งระบบปุ่มขอความช่วยเหลือฉุกเฉิน (SOS Smart Button) ภายในบ้านของผู้สูงอายุที่อยู่ลำพัง เชื่อมต่อตรงถึงศูนย์กู้ชีพ อปท. และ อสม. ประจำคุ้มบ้าน
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ขาดผู้ดูแลอย่างใกล้ชิด และคนในชุมชนไม่ทราบถึงความต้องการช่วยเหลือของผู้ป่วยติดเตียง
 - กลไกสะกิดพฤติกรรม (Active Empathy & Family Bonding): กิจกรรมร่วมกันระหว่างวัยสร้างความผูกพันและลดช่องว่างระหว่างคนรุ่นเก่ากับคนรุ่นใหม่
 - วงจรนิสัยใหม่ (Proactive Care Habit): ลูกหลานและเพื่อนบ้านฝึกฝนการสังเกตสัญญาณเตือนด้านสุขภาพและแวะเวียนมาช่วยเหลือเป็นประจำ
@@ -5154,12 +5244,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // หัวข้อ: แก้ปัญหาเด็กติดเว็บพนันออนไลน์ / การพนันไซเบอร์
   if (topicText.includes('พนัน') || topicText.includes('เว็บพนัน') || topicText.includes('บาคาร่า') || topicText.includes('คาสิโน') || topicText.includes('ติดเกม')) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "พื้นที่ปลอดภัยสร้างสรรค์ (NextGen Creative Zone & Moral Club)" ในสถานศึกษาและชุมชน ${area} ${cleanProj} เพื่อให้ ${audience} มีกิจกรรมทดแทนเชิงบวก เช่น e-Sports คุณธรรม ดนตรี ศิลปะ และกีฬา
 - พัฒนานวัตกรรมแอปพลิเคชัน/กลไกเพื่อนเตือนเพื่อน "Mind Shield Nudge" แจ้งเตือนสติเมื่อเข้าใกล้เว็บไซต์หรือแอปเสี่ยง พร้อมระบบสะสมแต้มความดีเปลี่ยนเวลาหน้าจอเป็นคะแนนสวัสดิการ
 - จัดตั้งเครือข่าย "สภาเยาวชนตาสับปะรด" ร่วมกับครูแนะแนวและผู้ปกครอง เฝ้าระวังและให้คำปรึกษาเชิงลึกแบบ Peer-to-Peer แก่กลุ่มเสี่ยง
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: เยาวชนเข้าสู่วงจรพนันเพราะความเหงา ความอยากรู้ และการถูกชักจูงจากกลุ่มเพื่อนในโลกออนไลน์
 - กลไกสะกิดพฤติกรรม (Alternative Substitution & Friction): การมีพื้นที่กิจกรรมทดแทนที่น่าสนใจและขั้นตอนเตือนสติช่วยตัดตอนความอยากเล่นชั่ววูบ (Impulsive Gambling Urge)
 - วงจรนิสัยใหม่ (Constructive Habit Loop): การได้รับเสียงชื่นชมและการยอมรับจากเพื่อนในกิจกรรมสร้างสรรค์ สร้างสารความสุขทดแทนการเสพติดการพนัน
@@ -5168,12 +5258,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // หัวข้อ: แก้ปัญหาน้ำท่วมซ้ำซาก / จัดการลุ่มน้ำและระบบระบายน้ำ
   if (topicText.includes('น้ำท่วม') || topicText.includes('อุทกภัย') || topicText.includes('ระบายน้ำ') || topicText.includes('ท่วมซ้ำซาก') || topicText.includes('คูคลอง') || topicText.includes('แก้มลิง')) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "เครือข่ายจิตอาสาพิทักษ์สายน้ำ (Water Resilience Team)" บูรณาการ ${audience} ในพื้นที่ ${area} ${cleanProj} ร่วมกันสำรวจ ลอกคูคลอง และกำจัดผักตบชวาเปิดทางน้ำไหล
 - นำระบบ "ธงเตือนภัยลุ่มน้ำอัจฉริยะ (Smart Water Radar)" และกติกาประชาคมมาใช้ในการบริหารจัดการน้ำและเตือนภัยล่วงหน้า 72 ชั่วโมง
 - จัดตั้ง "ธนาคารน้ำชุมชนและพื้นที่รับน้ำแก้มลิงตามวิถีพอเพียง" เปลี่ยนวิกฤตน้ำหลากเป็นโอกาสกักเก็บน้ำใช้ในฤดูแล้ง
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ชาวบ้านต่างคนต่างอยู่ รอน้ำมาท่วมแล้วค่อยแก้ปัญหาเฉพาะหน้า และมีการทิ้งขยะกีดขวางทางระบายน้ำ
 - กลไกสะกิดพฤติกรรม (Social Norm & Preparedness Nudge): การมีระบบเตือนภัยและการจัดเวรเฝ้าระวังสร้างความตื่นรู้ล่วงหน้าโดยไม่ต้องรอให้เกิดวิกฤต
 - วงจรนิสัยใหม่ (Proactive Community Action): การร่วมมือกันทำความสะอาดและดูแลทางน้ำเป็นประจำกลายเป็นวิถีปฏิบัติปกติของชุมชนริมน้ำ
@@ -5183,23 +5273,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
   // 1. หัวข้อ: ลดขยะ & วินัยการออม (Waste & Smart Savings)
   if ((topicText.includes('ขยะ') && topicText.includes('ออม')) || topicText.includes('ลดขยะและสร้างวินัยการออม') || (topicText.includes('zero') && topicText.includes('ออม'))) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "ธนาคารขยะคุณธรรมและกองทุนสัจจะออมทรัพย์ (Zero-Waste & Smart Saving Bank)" ณ ${area} ${cleanProj} โดยเชื่อมโยง ${audience} เข้ากับแอปพลิเคชันสะสมแต้มความดี Green Wallet
 - นำหลักการเศรษฐกิจหมุนเวียน (Circular Economy) มาเปลี่ยนขยะรีไซเคิลและของเหลือใช้เป็นยอดเงินออมสะสมในบัญชีทันที (Instant Conversion) โดยร่วมกับสถานประกอบการและเทศบาลจัดรอบรับขยะประจำสัปดาห์
 - จัดแคมเปญแข่งขัน "30 วัน ท้าลดขยะสะสมเงินออม" มอบรางวัลเชิดชูเกียรติและโบนัสสมทบเงินออมแก่ครัวเรือนและแผนกงานที่มีวินัยการคัดแยกขยะสูงสุด
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: พนักงานและชาวบ้านเคยชินกับการทิ้งขยะรวมโดยไม่คัดแยก และมีพฤติกรรมใช้จ่ายฟุ่มเฟือยขาดวินัยการออมเงินสำรอง
 - กลไกสะกิดพฤติกรรม (Immediate Incentive & Visual Feedback): การเห็นตัวเลขเงินออมเพิ่มขึ้นทันทีที่นำขยะมาส่ง ช่วยเปลี่ยนขยะที่เคยมองว่าไร้ค่าให้กลายเป็นทรัพย์สินที่จับต้องได้ (Asset Framing)
 - วงจรนิสัยใหม่ (Habit Loop: Cue -> Routine -> Reward): จุดรับขยะที่สะดวกและระบบบันทึกเงินออมอัตโนมัติ สร้างความคุ้นชินในการแยกขยะก่อนทิ้งทุกวันจนกลายเป็นกิจวัตรปกติ
 - การยกระดับสู่บรรทัดฐานสังคม (Social Proof & Moral Identity): เมื่อคนส่วนใหญ่ร่วมคัดแยกจนมีเงินออมสำรองและปลดหนี้ได้จริง เกิดแรงผลักดันเชิงบวกทางสังคม ทำให้การลดขยะและการออมกลายเป็นอัตลักษณ์แห่งความภาคภูมิใจ`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - ติดตั้ง "ตู้ขยะรีไซเคิลอัจฉริยะ (Smart Reverse Vending)" ในโรงงานและจุดศูนย์กลางชุมชน ${area} ให้ ${audience} หยอดขวดพลาสติก/กระป๋องเพื่อรับแต้มเงินออมดิจิทัลเข้าบัญชีกองทุนสวัสดิการ
 - จัดตั้ง "คลินิกคู่หูขยะสร้างทุน" มีพี่เลี้ยงการเงินและแกนนำสิ่งแวดล้อมให้คำปรึกษาการลดต้นทุนชีวิตและการแปรรูปขยะอินทรีย์เป็นปุ๋ยชีวภาพ
 - กำหนดมาตรการกติกาประชาคม "โรงงานสะอาด ชุมชนไร้ขยะ" มีการประกาศยอดขยะที่ลดได้และยอดเงินออมรวมผ่านบอร์ดแสดงผลเรียลไทม์
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ขาดแรงจูงใจในการคัดแยกเพราะมองว่าเสียเวลา และไม่เห็นความเชื่อมโยงระหว่างการรักษาสิ่งแวดล้อมกับความมั่นคงทางการเงิน
 - กลไกสะกิดพฤติกรรม (Gamification & Choice Architecture): การสะสมแต้มผ่านตู้หยอดขยะสร้างความสนุกและลดขั้นตอนยุ่งยากลงทั้งหมด (Frictionless Action)
 - วงจรนิสัยใหม่ (Routine Reinforcement): การได้รับสิทธิประโยชน์และสวัสดิการจากกองทุนเงินออมขยะ กระตุ้นให้เกิดความต่อเนื่องในการคัดแยกขยะจากที่บ้านสู่ที่ทำงาน
@@ -5210,23 +5300,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
   // 2. หัวข้อ: วัคซีนไซเบอร์ & ป้องกันกลโกง/สกัดกั้นบัญชีม้า (Cyber Shield & Anti-Mule)
   if (topicText.includes('ไซเบอร์') || topicText.includes('บัญชีม้า') || topicText.includes('กลโกง') || topicText.includes('มิจฉาชีพ') || topicText.includes('หลอกลวง') || topicText.includes('คอลเซ็นเตอร์')) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - พัฒนาและติดตั้งแอปพลิเคชัน/Line Official "Cyber Shield & วัคซีนไซเบอร์" ให้ ${audience} สามารถตรวจสอบเลขบัญชีม้า ลิงก์หลอกลวง และเบอร์โทรแปลกปลอมได้แบบเรียลไทม์ก่อนทำธุรกรรม ${cleanProj} ${area}
 - จัดตั้งเครือข่าย "เยาวชนตาสับปะรด ไซเบอร์การ์ด (Young Cyber Guardians)" ประจำสถานศึกษาและชุมชน อบรมจำลองสถานการณ์ภัยกลโกง (Phishing Simulation Lab) และจัดบูธให้คำปรึกษาดิจิทัลแก่คนในครอบครัว
 - สร้างกลไกเตือนภัยด่วน "ไซเบอร์เรดาร์ชุมชน" ส่งแจ้งเตือนกลโกงใหม่ๆ ผ่านเสียงตามสาย หอกระจายข่าว และไลน์กลุ่มหมู่บ้านทุกสัปดาห์
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: เหยื่อมักตกหลุมพรางเพราะความตื่นตระหนก ความโลภ หรือความประมาท โดยเฉพาะกลุ่มวัยรุ่นที่ถูกล่อลวงให้เปิดบัญชีม้าแลกค่าจ้างเล็กน้อย
 - กลไกสะกิดพฤติกรรม (Friction & Stop-Rule Nudge): การสร้างขั้นตอน "หยุด-คิด-เช็กก่อนโอน 30 วินาที" ช่วยตัดวงจรความตื่นตระหนกทางอารมณ์ชั่ววูบ (Affect Heuristic)
 - วงจรนิสัยใหม่ (Habit of Verification): การกดเช็กบัญชีเสี่ยงผ่านแอปพลิเคชันก่อนโอนเงินทุกครั้ง กลายเป็นปฏิกิริยาอัตโนมัติเพื่อความปลอดภัยในชีวิตประจำวัน
 - ภูมิคุ้มกันทางศีลธรรม (Moral Shield & Social Rejection): เยาวชนตระหนักถึงผลกระทบทางกฎหมายและตราบาปของการเปิดบัญชีม้า เกิดการปฏิเสธร่วมกันและร่วมเป็นแนวร่วมสกัดกั้นภัยไซเบอร์`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "ศูนย์ปฏิบัติการเยาวชนสกัดกั้นบัญชีม้าและกลโกงออนไลน์" ณ ${area} บูรณาการสถานีตำรวจภูธร สถาบันการศึกษา และผู้แทนนักเรียน
 - ออกแบบกิจกรรม "Family Cyber Vaccine" ให้นักเรียนนำแบบทดสอบความปลอดภัยดิจิทัลกลับไปทำร่วมกับพ่อแม่และผู้สูงอายุในบ้าน เพื่อสแกนหาจุดเสี่ยงทางการเงิน
 - ติดตั้งป้ายและสติกเกอร์สะกิดใจ "คิดให้ดี ก่อนตกเป็นม้า" ณ จุดตู้ ATM และร้านสะดวกซื้อที่มีการรับโอนเงิน
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: มองว่าการรับจ้างเปิดบัญชีไม่ผิดร้ายแรง และคิดว่าตนเองรู้ทันกลโกงจนเกิดความชะล่าใจ
 - กลไกสะกิดพฤติกรรม (Salience & Risk Perception): ป้ายเตือน ณ จุดทำธุรกรรมและข้อมูลกรณีศึกษาที่เกิดขึ้นจริง กระตุ้นให้ตระหนักถึงบทลงโทษและภัยใกล้ตัวทันที
 - วงจรนิสัยใหม่ (Peer Protection Habit): เยาวชนสร้างนิสัยคอยถามไถ่และตรวจสอบการโอนเงินของคนในบ้าน ทำให้เกิดการปกป้องซึ่งกันและกัน
@@ -5237,23 +5327,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
   // 3. หัวข้อ: ทางม้าลาย Smart Crosswalk & วินัยจราจรเคารพสิทธิคนเดินเท้า
   if (topicText.includes('ทางม้าลาย') || topicText.includes('crosswalk') || topicText.includes('ข้ามถนน') || topicText.includes('คนเดิน')) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - ติดตั้งนวัตกรรม "Smart Crosswalk & Pedestrian Safe Zone" ณ จุดเสี่ยงข้ามถนนหน้าสถานศึกษา/ชุมชน ${area} ${cleanProj} โดยติดตั้งระบบเซนเซอร์ตรวจจับคนข้ามถนน ป้ายไฟสัญญาณ LED กะพริบเตือนล่วงหน้า 50 เมตร และเส้นชะลอความเร็ว Optical Illusion Nudge
 - เชื่อมต่อระบบกล้อง AI ตรวจจับพฤติกรรมการชะลอและหยุดรถให้คนข้ามทางม้าลาย พร้อมส่งคะแนนความดีเข้าสู่ระบบ "Good Driver Token" บันทึกเป็นแต้มความดีและสิทธิประโยชน์ส่วนลดภาษี/ประกันภัย
 - จัดตั้ง "ทีมอาสาจราจรรอยยิ้ม" ร่วมกับ ${audience} โบกธงสัญลักษณ์และส่งมอบคำขอบคุณผ่านป้ายไฟ LED สว่างชัดเจนให้แก่ผู้ขับขี่ที่หยุดรถ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ผู้ขับขี่มีความเคยชินในการเร่งความเร็วผ่านทางม้าลาย และมองว่าคนเดินเท้าต้องเป็นฝ่ายรอหลบรถเอง
 - กลไกสะกิดพฤติกรรม (Salience & Visual Cue): แสงไฟกระพริบเตือนล่วงหน้าและเส้นนำสายตาช่วยดึงสมาธิ (Attention Nudge) บังคับให้ผู้ขับขี่ชะลอความเร็วล่วงหน้าโดยสัญชาตญาณ
 - วงจรนิสัยใหม่ (Yielding Habit Loop): การเห็นคนยืนรอบนทางม้าลายกลายเป็นสิ่งเร้า (Cue) ให้เท้าแตะเบรกชะลอรถโดยอัตโนมัติ และได้รับคำขอบคุณ/คะแนนความดีเป็นรางวัล (Reward)
 - บรรทัดฐานวัฒนธรรมสัญจรใหม่ (Social Norm of Courtesy): เมื่อรถคันหน้าหยุดให้คนข้าม รถคันอื่นจะหยุดตาม เกิดการยอมรับร่วมกันว่าการหยุดรถให้คนข้ามคือมารยาทและวินัยขั้นพื้นฐาน`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - ออกแบบ "ทางม้าลาย 3 มิติ (3D Optical Crosswalk)" และปรับสถาปัตยกรรมทางเลือก (Choice Architecture) ให้คนเดินเท้ามีจุดพักคอยที่ปลอดภัยและมองเห็นชัดเจน ${area}
 - จัดกิจกรรมรณรงค์เชิงสัญลักษณ์ "ข้ามปลอดภัย สบตา ยิ้มให้ และยกมือขอบคุณ" ปลูกฝังมารยาทการใช้ทางข้ามแก่ ${audience} และเยาวชน
 - ประสานเจ้าหน้าที่ตำรวจจราจรและสารวัตรนักเรียนร่วมตั้งจุดสังเกตการณ์พฤติกรรมและมอบเข็มกลัด "ผู้ขับขี่มีวินัย หัวใจคุณธรรม" ประจำเดือน
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ขาดการตระหนักรู้สิทธิของคนเดินเท้า และความเร่งรีบทำให้ละเลยการหยุดรถหน้าทางข้าม
 - กลไกสะกิดพฤติกรรม (Default Bias towards Safety): ภาพลวงตา 3 มิติกระตุ้นความระมัดระวังทางสายตา ทำให้คนขับรถผ่อนคันเร่งเป็นตัวเลือกเริ่มต้น
 - การมีปฏิสัมพันธ์เชิงบวก (Human Connection): การสบตาและรอยยิ้มขอบคุณระหว่างคนเดินข้ามกับคนขับรถ เปลี่ยนความตึงเครียดบนท้องถนนให้กลายเป็นความเอื้ออาทร
@@ -5263,12 +5353,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // 4. หัวข้อ: หมวกนิรภัย 100% & ความปลอดภัยคนทำงานในสถานประกอบการ/นิคม
   if (topicText.includes('หมวก') || topicText.includes('หมวกกันน็อก') || (topicText.includes('กะ') && topicText.includes('โรงงาน'))) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - ติดตั้ง "Safety Gate AI" สแกนตรวจจับการสวมหมวกนิรภัย 100% ณ ประตูทางเข้า-ออกสถานประกอบการและโรงเรียน ${area} ${cleanProj} โดยเปิดช่องทางด่วนพิเศษ "Green Fast Lane" สำหรับผู้ที่สวมหมวกถูกต้อง
 - จัดตั้งกลไก "บัดดี้ความปลอดภัย (Safety Buddy System)" ให้ ${audience} จับคู่ตรวจสอบการสวมหมวกนิรภัยและล็อคสายรัดคางก่อนสตาร์ทรถเดินทางกลับบ้าน
 - จัดตั้งจุด "ธนาคารหมวกนิรภัยปันสุข" บริการยืม-คืนหมวกมาตรฐาน มอก. ฟรี เพื่อขจัดข้ออ้างเรื่องไม่มีอุปกรณ์ความปลอดภัย
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: พนักงานมักละเลยไม่สวมหมวกนิรภัยเมื่อขับขี่ระยะทางใกล้ๆ หรือขับในชุมชนหอพักเพราะคิดว่าไม่อันตราย
 - กลไกสะกิดพฤติกรรม (Mandatory Default & Fast-Track Nudge): การได้เข้าช่องทางด่วนเมื่อสวมหมวกนิรภัยสร้างความสะดวกสบายที่เหนือกว่าการไม่สวม
 - วงจรนิสัยใหม่ (Automatic Pre-flight Habit): การมีเพื่อนร่วมงานคอยทักเตือนสร้างการตระหนักรู้ซ้ำๆ จนการหยิบหมวกนิรภัยมาสวมกลายเป็นความเคยชินเหมือนการสวมรองเท้า
@@ -5278,23 +5368,23 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
   // 5. หัวข้อ: จิตอาสาดูแลผู้สูงอายุติดเตียง & บูรณาการ รพ.สต. (Intergenerational Care)
   if ((topicText.includes('จิตอาสา') || topicText.includes('อาสา')) && (topicText.includes('สูงวัย') || topicText.includes('ผู้สูงอายุ') || topicText.includes('ติดเตียง') || topicText.includes('รพ.สต.'))) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "เครือข่ายจิตอาสาสองวัย ดูแลผู้สูงวัยติดเตียง" บูรณาการความร่วมมือระหว่าง รพ.สต., อสม., ชมรมผู้สูงอายุ และกลุ่มเยาวชนจิตอาสา ${area} ${cleanProj}
 - พัฒนาแอปพลิเคชัน "Care Volunteer Mobile" จัดตารางลงพื้นที่เยี่ยมบ้าน บันทึกสัญญาณชีพ ข้อมูลโภชนาการ และความต้องการเร่งด่วนของผู้ป่วยติดเตียงแบบเรียลไทม์
 - จัดอบรมทักษะการบริบาลเบื้องต้นและศิลปะการเยียวยาจิตใจ (Compassionate Caregiving) พร้อมส่งมอบชุดอุปกรณ์เยี่ยมบ้าน "กล่องปันรักปันสุข" ให้แก่ครอบครัวผู้ดูแล
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ผู้สูงอายุติดเตียงเผชิญภาวะโดดเดี่ยวและซึมเศร้า ภาระการดูแลตกอยู่กับญาติเพียงลำพัง ขณะที่เยาวชนขาดโอกาสเรียนรู้เรื่องความเอื้ออาทร
 - กลไกสะกิดพฤติกรรม (Micro-volunteering & Empathy Induction): ภารกิจเยี่ยมบ้านสัปดาห์ละ 1-2 ชั่วโมงที่แบ่งหน้าที่ชัดเจน ช่วยลดความรู้สึกว่าเป็นภาระหนักและดึงดูดใจให้อาสาสมัครเริ่มต้นทำได้ทันที
 - วงจรนิสัยใหม่ (Habit of Compassion): รอยยิ้ม คำขอบคุณ และความสุขของผู้สูงอายุสร้างสารแห่งความสุข (Helper's High) ดึงดูดให้อาสาสมัครอยากกลับมาดูแลต่อเนื่องเป็นประจำ
 - สังคมแห่งความเกื้อกูล (Intergenerational Bonding): การเชื่อมโยงคนสองวัยสร้างความผูกพันดุจญาติมิตร ปลูกฝังค่านิยมความกตัญญูและจิตสาธารณะให้หยั่งรากลึกในหัวใจเยาวชน`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - ก่อตั้ง "ทีมกตัญญูสัญจร อาสาเยี่ยมบ้านปันรัก" ระดมพลัง ${audience} ลงพื้นที่ฟื้นฟูกายภาพบำบัดง่ายๆ และจัดกิจกรรมดนตรีบำบัดเล่านิทาน ณ บ้านผู้สูงวัย ${area}
 - จัดทำ "Living Memory Book (บันทึกภูมิปัญญาชีวิต)" ให้นักเรียนจิตอาสาสัมภาษณ์และบันทึกเรื่องราวความดีของผู้สูงอายุ เพื่อคืนคุณค่าและศักดิ์ศรีความเป็นมนุษย์
 - จัดตั้งกองทุนสวัสดิการชุมชนสนับสนุนผ้าอ้อมผู้ใหญ่และอาหารเสริมทางการแพทย์แก่ผู้ป่วยติดเตียงยากไร้
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ทัศนคติของสังคมที่มองว่าผู้สูงอายุเป็นภาระ และช่องว่างระหว่างวัยทำให้เยาวชนห่างเหินจากผู้ใหญ่
 - กลไกสะกิดพฤติกรรม (Storytelling & Emotional Resonance): การรับฟังเรื่องราวชีวิตทำให้คนรุ่นใหม่เกิดความเคารพและซาบซึ้งในคุณงามความดีของผู้สูงอายุ
 - การเปลี่ยนผ่านทางจิตวิทยา (Shifting Values): เปลี่ยนจากความรู้สึกสงสาร มาเป็นความต้องการตอบแทนบุญคุณและช่วยเหลือเกื้อกูลด้วยหัวใจ
@@ -5304,12 +5394,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // 6. หัวข้อ: ธนาคารเวลาจิตอาสา (TimeBank)
   if (topicText.includes('ธนาคารเวลา') || topicText.includes('timebank')) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "ธนาคารเวลาคุณธรรม (Moral TimeBank)" ณ ${area} ให้ ${audience} สามารถบันทึกชั่วโมงที่ทำความดีเพื่อช่วยเหลือสังคมผ่านแอปพลิเคชันมือถือ ${cleanProj}
 - ออกแบบกิจกรรม "ภารกิจฮีโร่ชุมชน (Community Micro-Quests)" ให้สมาชิกเลือกทำตามความถนัด เช่น ซ่อมแซมบ้าน ช่วยดูแลผู้สูงวัย สอนหนังสือ ปลูกต้นไม้
 - กำหนดสิทธิประโยชน์ที่สามารถนำชั่วโมงสะสมมาเบิกถอนความช่วยเหลือกลับคืนในยามจำเป็น หรือแลกรับสิทธิประโยชน์จากองค์กรภาคีเครือข่าย
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ปรับจากทัศนคติ "ธุระไม่ใช่" หรือคิดว่าไม่มีเวลา มาสู่การลงมือทำความดีด้วยภารกิจย่อยที่ทำได้จริง
 - กลไกสะกิดพฤติกรรม (Friction Reduction & Tokenomics): ภารกิจขนาดเล็กที่ทำได้ใน 15-30 นาที และระบบแต้มชั่วโมงช่วยลดความลังเลใจในการเริ่มต้น
 - รางวัลทางใจและความรู้สึกมีคุณค่า (Helper's High): การได้ช่วยเหลือเพื่อนมนุษย์สร้างความสุขลึกซึ้งและกระตุ้นความภาคภูมิใจในตนเอง
@@ -5318,12 +5408,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // 7. หัวข้อ: ปลดหนี้ & วินัยการเงิน & สัจจะพอเพียง
   if (topicText.includes('หนี้') || (topicText.includes('ออม') && (topicText.includes('การเงิน') || topicText.includes('สัจจะ') || topicText.includes('ครัวเรือน')))) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้ง "คลินิกวินัยการเงินและสัจจะดิจิทัล (Financial Freedom Lab)" ณ ${area} เพื่อให้คำปรึกษาการปรับโครงสร้างหนี้และวางแผนการเงินรายครัวเรือนแก่ ${audience} ${cleanProj}
 - นำระบบ "สมุดบัญชีครัวเรือนพอเพียงดิจิทัล" ผ่านแอปพลิเคชันมือถือ บันทึกรายรับ-รายจ่ายและส่งแจ้งเตือนรายจ่ายฟุ่มเฟือยอัตโนมัติ
 - ขับเคลื่อนกลุ่มออมทรัพย์สัจจะวันละ 10-20 บาท สร้างวินัยการออมก่อนใช้จ่าย และเป็นกองทุนสวัสดิการหมุนเวียนลดการพึ่งพาหนี้นอกระบบ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ใช้จ่ายตามอารมณ์ ขาดการบันทึกบัญชี และติดกับดักวงจรหนี้นอกระบบที่ดอกเบี้ยสูง
 - กลไกสะกิดพฤติกรรม (Loss Framing & Micro-commitments): การเห็นตัวเลขดอกเบี้ยที่ต้องสูญเสียไป กระตุ้นความตระหนักรู้และสร้างพันธสัญญาสัจจะกับตนเอง
 - วงจรนิสัยใหม่ (Daily Self-Monitoring): การบันทึกบัญชีทุกวันช่วยสร้างภูมิคุ้มกันทางความคิด ยับยั้งความอยากซื้อของที่ไม่จำเป็น
@@ -5332,12 +5422,12 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   // 8. หัวข้อ: ความโปร่งใส & ตรวจสอบได้ & Open Data & ป้องกันทุจริต
   if (topicText.includes('โปร่งใส') || topicText.includes('ทุจริต') || topicText.includes('ตรวจสอบ') || topicText.includes('ฮั้ว') || topicText.includes('สุจริต')) {
-    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
+    return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
 - จัดตั้งแพลตฟอร์ม "กระดานเปิดตาโปร่งใส (Open Integrity Dashboard)" แสดงรายละเอียดโครงการงบประมาณ แผนการจัดซื้อจัดจ้าง และผลการตรวจรับงานแบบเรียลไทม์ ${area} ${cleanProj}
 - ติดตั้งป้าย QR Code ณ จุดก่อสร้างโครงการสาธารณะทุกแห่ง เพื่อให้ ${audience} สแกนตรวจสอบรายละเอียดและให้คะแนนความพึงพอใจได้ทันที
 - สร้างช่องทางแจ้งเบาะแสและร้องเรียนแบบไม่เปิดเผยตัวตน (Safe Anonymous Whistleblower Channel) คุ้มครองผู้ให้ข้อมูล 100%
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
 - สภาวะเดิมก่อนปรับ: ปิดช่องว่างของการทุจริต การเอื้อประโยชน์พวกพ้อง และความหวาดกลัวของประชาชนที่ไม่กล้าทักท้วง
 - กลไกสะกิดพฤติกรรม (Sunlight Effect & Social Deterrence): การเปิดเผยข้อมูลต่อสาธารณะทำงานเป็นเกราะป้องกันทางพฤติกรรม ทำให้ต้นทุนทางชื่อเสียงในการทำผิดสูงขึ้นมหาศาล
 - การเสริมพลังประชาชน (Civic Empowerment): ประชาชนรู้สึกมีอำนาจตรวจสอบและเป็นเจ้าของภาษีอย่างแท้จริง
@@ -5352,146 +5442,146 @@ export function generateBehaviorModificationStrategy(params: BehaviorStrategyInp
 
   if (cleanPrompt && cleanPrompt.length > 2) {
     if (!isSecondVariant) {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- ออกแบบนวัตกรรมและกลไกเชิงปฏิบัติการเพื่อขับเคลื่อนเรื่อง "${cleanPrompt}" ณ ${area} ${cleanProj} โดยบูรณาการความร่วมมือของ ${audience}
-- จัดตั้งระบบดิจิทัล/แอปพลิเคชันติดตามและประเมินผลการมีส่วนร่วมในเรื่อง "${cleanPrompt}" แบบเรียลไทม์ พร้อมการให้แต้มคะแนนความดีและรางวัลเชิงสัญลักษณ์ (Micro-Incentives) แก่ผู้ลงมือปฏิบัติจริง
-- จัดเวทีแลกเปลี่ยนเรียนรู้และเชิดชูเกียรติบุคคล/องค์กรต้นแบบด้าน "${cleanPrompt}" ประจำเดือน เพื่อสร้างขวัญกำลังใจและขยายผลอย่างต่อเนื่อง
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ชวน ${audience} ในพื้นที่ ${area} มาร่วมกันลงมือทำเรื่อง "${cleanPrompt}" แบบเข้าใจง่าย ทำได้จริง ${cleanProj}
+- จัดระบบติดตามและช่วยเตือนกันง่ายๆ ในกลุ่ม (เช่น กลุ่มไลน์หรือสมุดบันทึกชุมชน) พร้อมให้คำชมหรือแต้มสะสมกำลังใจสำหรับคนที่ทำสม่ำเสมอ
+- จัดเวทีพูดคุยแลกเปลี่ยนและชื่นชมคนทำดีหรือกลุ่มต้นแบบเรื่อง "${cleanPrompt}" ทุกเดือน เพื่อเป็นตัวอย่างให้คนรอบข้างอยากทำตาม
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: กลุ่มเป้าหมายเดิมขาดการตระหนักรู้ หรือมองว่าเรื่อง "${cleanPrompt}" เป็นเรื่องไกลตัวและทำได้ยาก
-- กลไกสะกิดพฤติกรรม (Nudge & Choice Architecture): การออกแบบขั้นตอนที่สะดวกและมีสิ่งกระตุ้นเตือนใจ (Salience Prompts) ณ จุดเกิดพฤติกรรมจริง ช่วยลดความลังเลใจและกระตุ้นการเริ่มต้นลงมือทำทันที
-- วงจรนิสัยใหม่ (Habit Loop: Cue -> Routine -> Reward): การได้รับการยอมรับและผลตอบแทนทางใจที่เป็นรูปธรรม สร้างแรงเสริมทางจิตวิทยาเชิงบวก กระตุ้นให้เกิดการทำซ้ำอย่างต่อเนื่อง
-- บรรทัดฐานทางสังคมใหม่ (Social Proof & Moral Identity): เมื่อคนส่วนใหญ่เห็นแบบอย่างที่ดีร่วมกัน จะเกิดแรงกดดันเชิงบวกและค่านิยมใหม่ ทำให้พฤติกรรมพึงประสงค์ในเรื่อง "${cleanPrompt}" กลายเป็นวิถีปฏิบัติปกติของชุมชนอย่างยั่งยืน`;
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: คนในพื้นที่อาจยังไม่ค่อยรู้ หรือคิดว่าเป็นเรื่องไกลตัว ทำคนเดียวคงไม่ไหว
+- วิธีช่วยเปลี่ยนนิสัย: จัดขั้นตอนให้ทำตามได้ง่าย มีป้ายหรือข้อความคอยเตือนสติตรงจุดที่ต้องตัดสินใจ ช่วยให้เริ่มลงมือทำได้ทันที
+- สร้างความเคยชินใหม่: พอทำแล้วได้รับคำชมและการยอมรับจากเพื่อนบ้าน จะรู้สึกภูมิใจและอยากทำต่อเนื่องจนติดเป็นนิสัย
+- กลายเป็นเรื่องปกติในชุมชน: เมื่อเห็นคนส่วนใหญ่ช่วยกันทำเรื่อง "${cleanPrompt}" ทุกคนก็จะค่อยๆ ปรับตัวทำตามกันเป็นเรื่องธรรมดา`;
     } else {
-      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- พัฒนากลไกประชาคมและคู่มือแนวทางปฏิบัติเรื่อง "${cleanPrompt}" ที่เข้าใจง่ายและลงมือทำได้ทันที ณ ${area}
-- จัดตั้ง "เครือข่ายแกนนำขับเคลื่อน ${cleanPrompt}" นำโดย ${audience} ร่วมเป็นพี่เลี้ยงให้คำปรึกษาและตรวจเช็กความก้าวหน้าในพื้นที่จริง
-- นำระบบกติกาประชาคมเชิงบวก (Positive Social Contract) มาใช้ร่วมกัน พร้อมมอบสิทธิประโยชน์และสวัสดิการชุมชนแก่ผู้ที่มีพฤติกรรมสม่ำเสมอ
+      return `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- จัดทำกติกาชุมชนและคู่มือง่ายๆ เรื่อง "${cleanPrompt}" ที่คนทั่วไปอ่านแล้วทำตามได้ทันที ณ ${area}
+- ตั้งกลุ่มแกนนำอาสาเรื่อง "${cleanPrompt}" โดยชวน ${audience} มาช่วยเป็นพี่เลี้ยงคอยแนะนำและดูแลกันในพื้นที่จริง
+- ใช้ข้อตกลงร่วมกันแบบเป็นกันเอง พร้อมมอบสวัสดิการหรือรางวัลเล็กๆ น้อยๆ ให้คนที่ทำต่อเนื่องเป็นประจำ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ความเคยชินกับพฤติกรรมเดิมและความเฉื่อยชา (Inertia) ที่ทำให้ขาดแรงผลักดันในการเปลี่ยนแปลง
-- กลไกสะกิดพฤติกรรม (Social Reinforcement & Commitments): การทำพันธสัญญาใจร่วมกับกลุ่มเพื่อนช่วยเสริมสร้างความรับผิดชอบต่อส่วนรวม
-- การตระหนักรู้คุณค่าภายใน (Intrinsic Motivation): สมาชิกรู้สึกภาคภูมิใจที่ได้มีส่วนร่วมแก้ปัญหา เกิดความรู้สึกเป็นเจ้าของชุมชนร่วมกัน
-- การคงอยู่ของพฤติกรรมระยะยาว: การปฏิบัติอย่างสม่ำเสมอเปลี่ยนการฝืนใจให้กลายเป็นพฤติกรรมตามธรรมชาติที่สืบทอดต่อไป`;
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ความเคยชินเดิมๆ และความรู้สึกไม่อยากเปลี่ยนถ้าไม่มีคนทำเป็นเพื่อน
+- วิธีช่วยเปลี่ยนนิสัย: การชวนเพื่อนร่วมกลุ่มมาตกลงใจทำด้วยกัน ช่วยให้เกิดความรับผิดชอบและมีกำลังใจมากขึ้น
+- ความภูมิใจจากข้างใน: ทุกคนรู้สึกเป็นเจ้าของโครงการและภูมิใจที่ได้ช่วยแก้ปัญหาบ้านเกิด
+- ทำได้นานไม่เลิกกลางคัน: พอทำสม่ำเสมอเป็นประจำ ก็จะเปลี่ยนจากการฝืนใจเป็นความเคยชินที่ทำได้เอง`;
     }
   }
 
-  // 10. ชุดกลยุทธ์มาตรฐานสำรองตาม 5 มิติคุณธรรม
+  // 10. ชุดแนวทางสำรองตาม 5 ด้านคุณธรรม (ภาษาไทยอ่านง่าย)
   const fallbackByVirtue: Record<string, string[]> = {
     'วินัย': [
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- จัดตั้งกลไก Choice Architecture และ Visual Cue ณ จุดเกิดพฤติกรรมจริง ${area} ${cleanProj} เช่น ติดตั้งระบบเซนเซอร์แจ้งเตือนอัตโนมัติ ป้ายไฟ LED สถิติความปลอดภัย และเส้นนำสายตาสะกิดพฤติกรรม (Nudge Lines)
-- เชื่อมต่อแพลตฟอร์มสะสมแต้มความดี "วินัยสร้างสุข" เพื่อให้ ${audience} ได้รับการบันทึกคะแนนความรับผิดชอบทันทีเมื่อปฏิบัติตาม
-- จัดกิจกรรมเชิดชูเกียรติ "บุคคล/องค์กรต้นแบบวินัยเด่น" มอบสิทธิประโยชน์และของรางวัลเชิงสัญลักษณ์สร้างแรงบันดาลใจ
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ปรับจุดเสี่ยงหรือจุดใช้งานจริงใน ${area} ให้ทำตามกติกาได้ง่ายขึ้น ${cleanProj} เช่น ติดป้ายเตือนที่มองเห็นชัด ตีเส้นนำสายตา หรือจัดจุดบริการให้สะดวกต่อการทำตาม
+- เชื่อมกับระบบสะสมแต้มความดี "วินัยสร้างสุข" ให้ ${audience} ได้รับการบันทึกความดีทันทีที่ทำตามข้อตกลง
+- จัดกิจกรรมชื่นชม "คนต้นแบบมีวินัย" มอบเกียรติบัตรหรือของขวัญเล็กๆ น้อยๆ เพื่อสร้างกำลังใจ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: เดิมทีประชาชนละเลยวินัยเพราะมองว่าไม่มีใครสังเกต หรือทำตามความเคยชินที่ผิด
-- กลไกสะกิดพฤติกรรม (Nudge & Salience): ป้ายเตือนและเส้นนำสายตาช่วยลด Cognitive Load และดึงสติให้ตระหนักรู้กฎกติกาทันที ณ จุดตัดสินใจ
-- วงจรนิสัยใหม่ (Habit Loop: Cue -> Routine -> Reward): การได้รับ Instant Feedback และแต้มสะสมความดีสร้างความพึงพอใจเชิงบวก กระตุ้นให้เกิดการปฏิบัติตามซ้ำๆ
-- การสร้างบรรทัดฐานใหม่ (Social Proof & Peer Norm): เมื่อคนส่วนใหญ่เห็นผู้อื่นปฏิบัติตามและได้รับการยกย่อง การมีวินัยจะกลายเป็นพฤติกรรมปกติถาวร`,
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: คนมักลืมหรือละเลยกติกาเพราะคิดว่าไม่มีใครเห็น หรือทำตามความเคยชินเดิม
+- วิธีช่วยเปลี่ยนนิสัย: ป้ายเตือนและจุดบริการที่เห็นชัดช่วยดึงสติและทำให้เลือกทำสิ่งที่ถูกต้องได้ทันที
+- สร้างความเคยชินใหม่: การได้รับคำชมและแต้มสะสมช่วยให้รู้สึกดี อยากทำซ้ำจนเป็นนิสัย
+- เกิดเป็นตัวอย่างดีๆ รอบตัว: เมื่อเห็นคนรอบข้างทำตามและได้รับคำชื่นชม ทุกคนก็จะทำตามจนเป็นเรื่องปกติ`,
 
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- พัฒนานวัตกรรม "Check-in วินัยอัจฉริยะ" และระบบแจ้งเตือนเชิงรุก (Proactive Digital Prompt) กระตุ้นการปฏิบัติหน้าที่ตรงเวลา ${area}
-- จัดตั้ง "ชมรมสารวัตรวินัยจิตอาสา" ให้ ${audience} มีส่วนร่วมในการตรวจตรา ให้คะแนนเชิงบวก และแนะนำเพื่อนร่วมกลุ่มอย่างสร้างสรรค์
-- ออกแบบกระบวนการทำงานให้ความถูกต้องกลายเป็นตัวเลือกเริ่มต้น (Default Rule) ที่ทำได้ง่ายที่สุด
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ทำระบบเช็กอินง่ายๆ หรือข้อความเตือนผ่านไลน์กลุ่ม ช่วยกระตุ้นให้ ${audience} ทำหน้าที่ตรงเวลา ณ ${area}
+- ตั้ง "กลุ่มเพื่อนช่วยเตือนด้านวินัย" ให้ทุกคนช่วยกันสังเกต แนะนำกันด้วยความเป็นมิตร และชื่นชมคนที่ทำได้ดี
+- จัดขั้นตอนการทำงานให้การทำตามกติกาเป็นทางเลือกที่สะดวกที่สุด
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ทลายความเฉื่อยชา (Inertia) และความเคยชินกับการผ่อนปรนกฎระเบียบ
-- กลไกสะกิดพฤติกรรม (Default Bias): การตั้งค่า Default ให้การทำตามวินัยเป็นทางเลือกที่สะดวกที่สุด ทำให้เกิดพฤติกรรมพึงประสงค์โดยอัตโนมัติ
-- การเสริมแรงทางสังคม: สารวัตรวินัยที่เป็นเพื่อนร่วมกลุ่มช่วยสร้างความรู้สึกเป็นพวกเดียวกัน (Sense of Belonging)
-- การคงอยู่ของพฤติกรรม: การทำซ้ำต่อเนื่องเปลี่ยนการบังคับใจให้กลายเป็นความภาคภูมิใจในวินัยตนเอง`
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ความเคยชินกับการหย่อนยานหรือคิดว่าช้านิดหน่อยไม่เป็นไร
+- วิธีช่วยเปลี่ยนนิสัย: การจัดระบบที่ทำตามง่ายตั้งแต่ต้น ทำให้คนเลือกทำสิ่งที่ถูกต้องโดยอัตโนมัติ
+- พลังเพื่อนช่วยเพื่อน: เพื่อนร่วมกลุ่มคอยเตือนด้วยความหวังดีทำให้เกิดความเกรงใจและช่วยเหลือกัน
+- ทำต่อเนื่องระยะยาว: การทำซ้ำทุกวันเปลี่ยนความลำบากใจเป็นความภาคภูมิใจในวินัยตนเอง`
     ],
     'พอเพียง': [
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- พัฒนาระบบ "สมุดบัญชีครัวเรือน/องค์กรพอเพียงดิจิทัล" และธนาคารแลกเปลี่ยนวัสดุรีไซเคิล/ขยะอินทรีย์ ${area} ${cleanProj}
-- นำหลักเศรษฐกิจหมุนเวียน (Circular Economy) มาจับคู่ทรัพยากรเหลือใช้ เชื่อมโยง ${audience} เข้ากับศูนย์เรียนรู้เกษตรพอเพียงและกลุ่มออมทรัพย์สัจจะ
-- จัดแคมเปญแข่งขัน "30 วัน ลดรายจ่าย ปลดหนี้ มีเงินออม" พร้อมให้คำปรึกษาทางการเงินแบบรายบุคคล (Financial Coaching)
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ชวน ${audience} ทำ "สมุดบัญชีครัวเรือนง่ายๆ" และจุดรับแลกขยะรีไซเคิลหรือเศษอาหาร ณ ${area} ${cleanProj}
+- จับคู่ของเหลือใช้ในบ้านมาหมุนเวียนแบ่งปันหรือทำปุ๋ยใช้เอง เชื่อมกับกลุ่มออมทรัพย์ชุมชน
+- จัดกิจกรรมท้าประหยัด "30 วัน ลดรายจ่าย ปลดหนี้ มีเงินออม" พร้อมมีพี่เลี้ยงคอยให้คำแนะนำทีละครอบครัว
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ปรับจากพฤติกรรมบริโภคนิยม ใช้จ่ายตามกระแสสังคม และสร้างขยะสิ้นเปลือง
-- กลไกสะกิดพฤติกรรม (Loss Framing & Micro-Incentives): การแสดงผลลัพธ์ตัวเลขเงินที่ประหยัดได้ช่วยให้เห็นคุณค่าที่จับต้องได้ทันที
-- การสร้างความตระหนักรู้และการทำซ้ำ: การบันทึกและเห็นกราฟค่าใช้จ่ายลดลงสร้างแรงจูงใจภายใน (Intrinsic Motivation) ยับยั้งความอยากใช้จ่ายเกินตัว
-- ภูมิคุ้มกันทางพฤติกรรม: การมีเงินออมสำรองทำให้เกิดความมั่นคงทางจิตใจ พลิกพฤติกรรมสู่ความพอประมาณอย่างยั่งยืน`,
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ใช้จ่ายตามใจหรือตามกระแส ขาดการจดบัญชี และมีขยะเหลือทิ้งโดยเปล่าประโยชน์
+- วิธีช่วยเปลี่ยนนิสัย: การได้เห็นตัวเลขเงินที่ประหยัดได้จริงทุกสัปดาห์ ช่วยให้เห็นคุณค่าของการออมทันที
+- สร้างแรงจูงใจต่อเนื่อง: เมื่อเห็นกราฟหรือยอดเงินเก็บเพิ่มขึ้น ก็จะยั้งใจไม่ซื้อของฟุ่มเฟือยได้เอง
+- อยู่ได้อย่างมั่นคง: การมีเงินออมสำรองช่วยให้ครอบครัวอุ่นใจและพึ่งพาตัวเองได้ในระยะยาว`,
 
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- ขับเคลื่อน "ตลาดนัดพอเพียงปันสุข & ตู้แบ่งปันชุมชน" ณ ${area} เพื่อให้ ${audience} นำผลผลิตปลอดสารและสิ่งของเหลือใช้มาแบ่งปันและแลกเปลี่ยน
-- จัดหลักสูตรเชิงปฏิบัติการ "DIY พึ่งตนเอง" แปรรูปผลผลิตและลดต้นทุนการใช้ชีวิตประจำวัน
-- ก่อตั้งกองทุนสวัสดิการชุมชนบนฐานการออมรายวัน เพื่อเป็นตาข่ายความปลอดภัยทางสังคม (Social Safety Net)
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- จัด "ตลาดนัดพอเพียงปันสุข และตู้แบ่งปันชุมชน" ณ ${area} ให้ ${audience} นำผักผลไม้และของใช้เหลือใช้มาแลกเปลี่ยนแบ่งปันกัน
+- สอนทำของใช้ในบ้านแบบง่ายๆ เพื่อลดรายจ่ายที่ไม่จำเป็นในชีวิตประจำวัน
+- ตั้งกองทุนสวัสดิการออมเงินวันละเล็กละน้อยไว้ช่วยเหลือกันยามเจ็บป่วยหรือฉุกเฉิน
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: เปลี่ยนจากวัฒนธรรมซื้อทุกอย่างและการกู้หนี้ยืมสิน มาสู่การพึ่งพาตนเองและช่วยเหลือเกื้อกูล
-- กลไกสะกิดพฤติกรรม (Gamification & Peer Group): ความสนุกในการประดิษฐ์และแข่งขันลดต้นทุนร่วมกับกลุ่มเพื่อน กระตุ้นความอยากมีส่วนร่วม
-- การเปลี่ยนผ่านทางจิตวิทยา: เกิดความรู้สึกภูมิใจในวิถีเรียบง่าย (Voluntary Simplicity) ลดการเปรียบเทียบสถานะทางสังคม
-- ความยั่งยืนของพฤติกรรม: การมีกองทุนสวัสดิการชุมชนเป็นหลักประกันจริง ทำให้ทุกคนยึดมั่นในวิถีพอเพียงในระยะยาว`
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: เคยชินกับการซื้อทุกอย่างด้วยเงินและกู้ยืมเมื่อขาดแคลน
+- วิธีช่วยเปลี่ยนนิสัย: กิจกรรมลงมือทำร่วมกับเพื่อนบ้านที่สนุกและได้ของใช้กลับบ้าน ช่วยให้อยากมาร่วมมากขึ้น
+- ภูมิใจในวิถีเรียบง่าย: คนในชุมชนรู้สึกอิ่มใจกับการพึ่งพาตนเองและไม่เปรียบเทียบฟุ่มเฟือย
+- ทำต่อเนื่องได้จริง: กองทุนชุมชนช่วยเป็นหลักประกันให้ทุกคนยึดวิถีพอเพียงต่อไปได้นาน`
     ],
     'สุจริต': [
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- พัฒนาแพลตฟอร์ม "กระดานเปิดตาโปร่งใส (Open Integrity Platform)" แสดงรายละเอียดงบประมาณและผลการตรวจรับงานแบบสาธารณะ ${area} ${cleanProj}
-- สร้างช่องทางรับฟังความคิดเห็นและแจ้งเบาะแสที่ไม่เปิดเผยตัวตน คุ้มครองผู้ให้ข้อมูล 100%
-- นำระบบสัญลักษณ์ "ตราสัญลักษณ์คุณธรรมสุจริต" มอบให้แก่หน่วยงานและบุคคลที่ผ่านเกณฑ์ความโปร่งใส
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ทำ "ป้ายและหน้าเว็บเปิดเผยข้อมูลโปร่งใส" แสดงรายละเอียดงบประมาณและงานจัดซื้อใน ${area} ให้คนทั่วไปอ่านเข้าใจง่าย ${cleanProj}
+- เปิดช่องทางรับฟังความเห็นและแจ้งเรื่องที่ไม่ชอบมาพากลแบบไม่เปิดเผยชื่อ เพื่อคุ้มครองคนแจ้ง
+- มอบป้าย "ร้านค้า/หน่วยงานซื่อสัตย์โปร่งใส" ให้คนที่ทำงานตรงไปตรงมา
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ปิดช่องว่างของการทุจริต การเอื้อประโยชน์พวกพ้อง และความหวาดกลัวไม่กล้าทักท้วง
-- กลไกสะกิดพฤติกรรม (Sunlight Effect & Accountability): ข้อมูลที่เปิดเผยต่อสาธารณะทำงานเป็นเกราะป้องกันทางพฤติกรรม
-- การเสริมพลังประชาชน: ${audience} รู้สึกมีอำนาจตรวจสอบและเป็นเจ้าของภาษีอย่างแท้จริง
-- วัฒนธรรมองค์กรสุจริต: การยกย่องคนสุจริตทำให้ความซื่อตรงกลายเป็นทุนทางสังคมที่น่าภาคภูมิใจ`,
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ช่องโหว่ของการแอบเอื้อประโยชน์พวกพ้อง และชาวบ้านไม่กล้าทักท้วง
+- วิธีช่วยเปลี่ยนนิสัย: การเปิดเผยข้อมูลให้ทุกคนเห็นได้ชัดช่วยป้องกันการทำผิด เพราะต้องคำนึงถึงชื่อเสียงและความน่าเชื่อถือ
+- ชาวบ้านมีสิทธิ์ร่วมตรวจ: ${audience} รู้สึกว่าตนเองมีส่วนช่วยดูแลความถูกต้องและเงินภาษีได้จริง
+- สร้างค่านิยมคนซื่อตรง: การยกย่องคนซื่อสัตย์ทำให้ความโปร่งใสกลายเป็นเรื่องน่าภูมิใจ`,
 
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- จัดเวที "สภาพลเมืองตรวจการแผ่นดินระดับท้องถิ่น" ให้ ${audience} ร่วมตรวจรับโครงการและรีวิวความคุ้มค่า ณ ${area}
-- พัฒนาคู่มือและคลิปสั้นกรณีศึกษา "ทางแยกวัดใจ: เลือกความถูกต้องเหนือความถูกใจ" เสริมทักษะการตัดสินใจเชิงจริยธรรม
-- นำเทคโนโลยีการลงนามและยืนยันข้อมูลแบบดิจิทัล (Digital Audit Trail) มาตัดขั้นตอนการใช้ดุลยพินิจส่วนบุคคล
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- จัดเวที "ชาวบ้านร่วมดูร่วมตรวจงานชุมชน" ให้ ${audience} ร่วมตรวจสอบความคุ้มค่าของโครงการใน ${area}
+- ทำคลิปสั้นเรื่องจริงใกล้ตัวสอนคิดเรื่องความซื่อตรง เลือกทำสิ่งที่ถูกต้องแม้ไม่มีใครเห็น
+- ใช้ระบบบันทึกหลักฐานและลายเซ็นดิจิทัลเพื่อลดช่องทางการใช้อำนาจตามอำเภอใจ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: แก้ไขทัศนคติยอมรับการทุจริตและความเฉยชาต่อความไม่ถูกต้อง
-- กลไกสะกิดพฤติกรรม (Ethical Priming): การกระตุ้นมโนธรรมผ่านกรณีศึกษาช่วยปลุกจิตสำนึกก่อนลงมือทำ
-- แรงผลักดันจากกลุ่ม: การมีภาคประชาชนร่วมเป็นสักขีพยานทำให้ผู้มีอำนาจตระหนักถึงความรับผิดชอบ
-- ผลลัพธ์ระยะยาว: ความสุจริตหยั่งรากลึกกลายเป็นดีเอ็นเอของชุมชนและองค์กร`
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ความเฉยเมยหรือมองว่าการโกงเล็กๆ น้อยๆ เป็นเรื่องปกติ
+- วิธีช่วยเปลี่ยนนิสัย: เรื่องเล่าและกรณีตัวอย่างใกล้ตัวช่วยเตือนใจก่อนตัดสินใจ
+- ชุมชนเป็นหูเป็นตา: การมีคนในพื้นที่ร่วมรับรู้ช่วยกระตุ้นความรับผิดชอบของผู้ทำงาน
+- ส่งต่อความซื่อสัตย์: ความตรงไปตรงมากลายเป็นนิสัยและมาตรฐานของชุมชน`
     ],
     'จิตอาสา': [
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- จัดตั้ง "ธนาคารเวลาจิตอาสา (Moral Time Bank)" ณ ${area} ให้ ${audience} สามารถบันทึกเวลาทำความดีผ่านแอปพลิเคชันมือถือ ${cleanProj}
-- ออกแบบกิจกรรม "ภารกิจฮีโร่ชุมชน" ดูแลสิ่งแวดล้อม ซ่อมแซมจุดเสี่ยง ช่วยเหลือผู้เปราะบาง
-- ก่อตั้งกองทุนสนับสนุนอุปกรณ์และประกันอุบัติเหตุแก่อาสาสมัครเพื่อลดอุปสรรคและความเสี่ยงในการลงพื้นที่
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ตั้ง "ธนาคารเวลาจิตอาสา" ณ ${area} ให้ ${audience} บันทึกชั่วโมงที่ออกมาช่วยเพื่อนบ้านผ่านมือถือหรือสมุดบันทึก ${cleanProj}
+- จัดภารกิจเล็กๆ ที่ช่วยกันทำได้ง่าย เช่น ซ่อมจุดเสี่ยงในหมู่บ้าน เก็บขยะลอกคลอง หรือแวะเยี่ยมผู้สูงวัย
+- เตรียมอุปกรณ์และดูแลความปลอดภัยให้อาสาสมัครทุกคนเพื่อลดความกังวลในการลงพื้นที่
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ปรับจากทัศนคติ "ธุระไม่ใช่" มาสู่การลงมือทำความดีด้วยภารกิจย่อยที่ง่าย
-- กลไกสะกิดพฤติกรรม (Friction Reduction): ภารกิจขนาดเล็กที่ทำได้ใน 15-30 นาที ช่วยลดความลังเลใจในการเริ่มต้น
-- รางวัลทางใจและความรู้สึกมีคุณค่า (Helper's High): การได้ช่วยเหลือเพื่อนมนุษย์สร้างความสุขลึกซึ้งและกระตุ้นให้อยากทำดีซ้ำ
-- เครือข่ายจิตอาสายั่งยืน: การทำกิจกรรมร่วมกันถักทอสายใยความไว้วางใจระหว่างสมาชิกในสังคม`,
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ความรู้สึกว่าไม่ใช่เรื่องของเรา หรือคิดว่าต้องใช้เวลานานเลยไม่กล้าเริ่ม
+- วิธีช่วยเปลี่ยนนิสัย: งานอาสาชิ้นเล็กๆ ที่ใช้เวลาแค่ 15-30 นาที ช่วยให้ทุกคนเริ่มต้นช่วยได้ทันที
+- ความสุขใจจากการให้: รอยยิ้มและคำขอบคุณจากคนที่ได้รับความช่วยเหลือทำให้เกิดความสุขและอยากมาช่วยอีก
+- ชุมชนเกื้อกูลกัน: การได้ลงมือทำด้วยกันสร้างความสนิทสนมและน้ำใจไมตรีในพื้นที่`,
 
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- ขับเคลื่อน "หน่วยเคลื่อนที่เร็ว จิตอาสาเพื่อนช่วยเพื่อน" ระดมพลัง ${audience} ดูแลชุมชนและสิ่งแวดล้อม ${area}
-- จัดตั้งศูนย์ประสานงานกลางจับคู่ความต้องการของผู้ขอความช่วยเหลือกับทักษะของอาสาสมัคร (Skill-based Volunteering)
-- มอบเข็มเชิดชูเกียรติและใบประกาศเกียรติคุณ "จิตอาสาพลังแผ่นดิน" ร่วมกับผู้ว่าราชการจังหวัด
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ตั้ง "ทีมจิตอาสาเพื่อนช่วยเพื่อน" ชวน ${audience} รวมพลังดูแลคนเดือดร้อนและสิ่งแวดล้อมใน ${area}
+- ทำศูนย์กลางจับคู่คนที่อยากขอความช่วยเหลือกับคนที่มีทักษะอาสา (เช่น ซ่อมไฟฟ้า ตัดผม สอนการบ้าน)
+- มอบเข็มหรือใบประกาศเชิดชูเกียรติให้คนที่มีน้ำใจช่วยเหลือชุมชนสม่ำเสมอ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: เปลี่ยนความเห็นอกเห็นใจในใจให้กลายเป็นการกระทำรูปธรรมที่วัดผลได้
-- กลไกสะกิดพฤติกรรม (Commitment Device): การลงทะเบียนทักษะอาสาทำให้เกิดพันธสัญญากับตนเองที่จะสละเวลาเพื่อส่วนรวม
-- พลังแห่งการยอมรับ (Social Recognition): การได้รับเกียรติบัตรและคำขอบคุณจากชุมชนเสริมสร้างอัตลักษณ์ของคนดีมีน้ำใจ
-- วัฒนธรรมเอื้ออาทร: พฤติกรรมการแบ่งปันและช่วยเหลือกลายเป็นค่านิยมหลักที่ส่งต่อจากรุ่นสู่รุ่น`
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: อยากช่วยแต่ไม่รู้จะไปช่วยตรงไหนหรือช่วยยังไง
+- วิธีช่วยเปลี่ยนนิสัย: การชวนลงทะเบียนทักษะที่ถนัดทำให้เกิดความตั้งใจจริงที่จะแบ่งเวลาให้ส่วนรวม
+- พลังแห่งคำขอบคุณ: การได้รับการยอมรับจากเพื่อนบ้านทำให้คนอาสาภูมิใจในตัวเอง
+- ส่งต่อรุ่นสู่รุ่น: น้ำใจการช่วยเหลือกันกลายเป็นเสน่ห์ของชุมชนที่สืบทอดต่อกันไป`
     ],
     'กตัญญู': [
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- สร้างแพลตฟอร์ม "สายใยรักกตัญญูออนไลน์" เชื่อมโยงลูกหลานที่ไปทำงานต่างถิ่นเข้ากับเครือข่ายดูแลผู้สูงอายุ ${area} ${cleanProj}
-- นำระบบภารกิจ "กตัญญูรายสัปดาห์" ส่งข้อความแจ้งเตือนให้โทรศัพท์เยี่ยมเยียน ส่งของใช้จำเป็น หรือบันทึกสุขภาพพ่อแม่ผ่านแอป
-- จัดกิจกรรม "ห้องเรียนภูมิปัญญาสองวัย" ให้ผู้สูงวัยเป็นครูภูมิปัญญาถ่ายทอดทักษะแก่ ${audience} และเยาวชน
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ทำกลุ่มไลน์ "สายใยรักกตัญญู" เชื่อมลูกหลานที่ทำงานต่างจังหวัดกับ อสม. และเพื่อนบ้านที่ช่วยดูแลผู้สูงอายุใน ${area} ${cleanProj}
+- จัดภารกิจเล็กๆ รายสัปดาห์คอยเตือนให้โทรถามไถ่สุขภาพ ส่งของจำเป็น หรือพาผู้สูงวัยไปตรวจตามนัด
+- จัดกิจกรรม "ห้องเรียนภูมิปัญญาสองวัย" ให้ผู้สูงอายุสอนงานฝีมือหรือทำอาหารพื้นบ้านแก่ ${audience} และเด็กๆ
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: แก้ไขปัญหาความห่างเหิน ความโดดเดี่ยวของผู้สูงวัย และการผัดวันประกันพรุ่งในการดูแลบุพการี
-- กลไกสะกิดพฤติกรรม (Behavioral Triggers & Prompts): การแจ้งเตือนตามรอบเวลาที่เหมาะสมช่วยเอาชนะความยุ่งของงานในแต่ละวัน
-- พลังแห่งความอบอุ่นและรางวัลทางอารมณ์: รอยยิ้มและคำอวยพรของพ่อแม่ผู้สูงอายุเป็นแรงผลักดันทางอารมณ์ที่ทรงพลังที่สุด
-- บรรทัดฐานกตัญญูกตเวทิตา: สายสัมพันธ์ครอบครัวที่แนบแน่นส่งผลให้เยาวชนซึมซับคุณธรรมความกตัญญูอย่างลึกซึ้ง`,
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ความห่างเหินเพราะงานยุ่ง ทำให้ผู้สูงอายุอยู่ลำพังเหงาใจ
+- วิธีช่วยเปลี่ยนนิสัย: การมีข้อความเตือนเบาๆ ตามรอบเวลาช่วยให้ไม่ลืมดูแลพ่อแม่และญาติผู้ใหญ่แม้ทำงานยุ่ง
+- รางวัลทางใจ: รอยยิ้มและคำอวยพรจากพ่อแม่ปู่ย่าคือพลังใจที่ดีที่สุด
+- สายใยครอบครัวอบอุ่น: เด็กๆ ได้เห็นตัวอย่างความห่วงใยและซึมซับความกตัญญูไปใช้ต่อในชีวิต`,
 
-      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร (Action & Intervention Strategy):
-- จัดตั้ง "เครือข่ายยุวชนกตัญญู เยี่ยมบ้านดูแลผู้สูงวัยติดเตียง" ณ ${area} บูรณาการโรงเรียน ชุมชน และ รพ.สต.
-- จัดทำ "บันทึกประวัติศาสตร์ชีวิต (Living Memory Book)" ให้นักเรียนสัมภาษณ์และบันทึกเรื่องราวความดีของปราชญ์ชุมชน
-- ก่อตั้งกองทุนกตัญญูเพื่อผู้สูงอายุยากไร้ โดยระดมทุนจากเยาวชนและคนในชุมชน
+      `1) วิธีการที่จะดำเนินงานว่าทำอย่างไร:
+- ตั้ง "ทีมเด็กและเยาวชนกตัญญู เยี่ยมบ้านดูแลผู้สูงวัยติดเตียง" ณ ${area} โดยร่วมมือกับโรงเรียนและ รพ.สต.
+- ให้นักเรียนแวะสัมภาษณ์จดบันทึกเรื่องราวความดีและชีวิตผู้ใหญ่ใจดีในหมู่บ้าน
+- ร่วมกันระดมทุนหรือสิ่งของจำเป็นดูแลผู้สูงอายุยากไร้ในชุมชน
 
-2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้ (Expected Behavioral Transformation Mechanism):
-- สภาวะเดิมก่อนปรับ: ลดช่องว่างระหว่างวัย (Generational Divide) และทัศนคติที่มองว่าผู้สูงอายุเป็นภาระ
-- กลไกสะกิดพฤติกรรม (Empathy Induction): การสัมภาษณ์และรับฟังเรื่องราวชีวิตทำให้คนรุ่นใหม่เข้าใจและเคารพในคุณค่าของบรรพบุรุษ
-- ความผูกพันข้ามรุ่น: เกิดความเอื้ออาทรเสมือนญาติผู้ใหญ่ของตนเอง
-- ค่านิยมที่ยั่งยืน: ความกตัญญูถูกปลูกฝังเป็นรากฐานจิตใจ พัฒนาสู่การเป็นพลเมืองที่มีความรับผิดชอบต่อสังคมส่วนรวม`
+2) แล้วจะปรับเปลี่ยนพฤติกรรมได้อย่างไรที่คาดการณ์ไว้:
+- สภาวะเดิมก่อนปรับ: ช่องว่างระหว่างเด็กรุ่นใหม่กับผู้ใหญ่ และความรู้สึกว่าผู้สูงวัยเป็นภาระ
+- วิธีช่วยเปลี่ยนนิสัย: การได้ฟังเรื่องราวชีวิตจริงทำให้เด็กรุ่นใหม่เข้าใจและเคารพคุณค่าของผู้เฒ่าผู้แก่
+- ความผูกพันเหมือนญาติ: เกิดความรักและห่วงใยเหมือนดูแลปู่ย่าตายายของตัวเอง
+- ปลูกฝังจากใจจริง: ความกตัญญูกลายเป็นนิสัยติดตัวและเติบโตเป็นพลเมืองที่ดีของสังคม`
     ]
   };
 
@@ -6089,7 +6179,7 @@ export interface EvaluatedDimensionDetail {
 }
 
 export interface DiffDetailItem {
-  field: 'projectName' | 'proposalDetails' | 'activityPlan' | 'behavioralKpi';
+  field: 'projectName' | 'targetMoralVirtue' | 'targetArea' | 'targetAudience' | 'proposalDetails' | 'activityPlan' | 'behavioralKpi';
   fieldNameThai: string;
   type: 'added' | 'removed' | 'modified';
   sentiment: 'positive' | 'negative' | 'neutral';
@@ -6098,6 +6188,9 @@ export interface DiffDetailItem {
   targetPillarTitle: string;
   scoreDelta: number;
   matchedKeywords?: string[];
+  addedExcerpt?: string;
+  meetsRubricCriteria?: boolean;
+  criteriaReason?: string;
 }
 
 export interface ProposalDiffAnalysis {
@@ -6110,14 +6203,19 @@ export interface ProposalDiffAnalysis {
   negativeDiffs: DiffDetailItem[];
   neutralDiffs: DiffDetailItem[];
   isIdentical: boolean;
+  comparedProjectName?: string;
+  aiChangeImpactOverview?: string;
+  evaluatedBy?: 'openrouter_ai' | 'deterministic_engine';
 }
 
 export interface FeasibilityIssue {
   type: 'unrealistic_target' | 'unrealistic_timeline' | 'unrealistic_audience_scale' | 'insignificant_impact';
   severity: 'high' | 'medium';
   title: string;          // เช่น "เป้าหมายสูงเกินจริง (Overambitious Target)"
+  sourceField?: string;   // หัวข้อต้นทางที่พบข้อความ เช่น "ผลลัพธ์ที่คาดหวัง", "แนวคิดโครงการ"
   description: string;    // คำอธิบายตามหลักพฤติกรรมศาสตร์
-  detectedText: string;   // ข้อความที่ตรวจจับได้
+  detectedText: string;   // ยกประโยค/ข้อย่อยเต็มๆ ที่มีปัญหา
+  fullSectionText?: string; // เนื้อหาเต็มของหัวข้อที่มีปัญหาเพื่อแสดงบริบทชัดเจน
   recommendation: string; // คำแนะนำในการปรับปรุงเพื่อขอคะแนนคืน
 }
 
@@ -6158,6 +6256,7 @@ export interface TempEvaluationSnapshot {
   diffAnalysis?: ProposalDiffAnalysis; // การวิเคราะห์ความแตกต่างจากรอบก่อนหน้า
   feasibilityAssessment?: ProjectFeasibilityAssessment; // ผลการประเมินความเป็นไปได้และความสมจริงของโครงการ
   standoutVirtueAnalysis?: MoralVirtuesHighlightAnalysis; // ผลวิเคราะห์จุดเด่นในดัชนีคุณธรรม 5 ด้าน (โดดเด่นเป็นพิเศษ)
+  fullEvaluationResult?: PreSubmissionEvaluationResult; // ผลประเมินฉบับสมบูรณ์แบบกระชับสำหรับแสดงผลจาก Cache ทันทีเมื่อข้อมูลส่วนที่ 2 ไม่เปลี่ยนแปลง
 }
 
 export interface TempEvaluationHistory {
@@ -6194,12 +6293,14 @@ export function normalizeProposalText(text?: string | null): string {
  * ตรวจสอบว่าโครงการสองชุดเหมือนกันทุกประการ 100% หรือไม่
  */
 export function isProjectExactMatch(
-  p1?: { projectName?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string } | null,
-  p2?: { projectName?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string } | null
+  p1?: { projectName?: string; targetMoralVirtue?: string; targetArea?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string } | null,
+  p2?: { projectName?: string; targetMoralVirtue?: string; targetArea?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string } | null
 ): boolean {
   if (!p1 || !p2) return false;
   return (
     normalizeProposalText(p1.projectName) === normalizeProposalText(p2.projectName) &&
+    normalizeProposalText(p1.targetMoralVirtue) === normalizeProposalText(p2.targetMoralVirtue) &&
+    normalizeProposalText(p1.targetArea) === normalizeProposalText(p2.targetArea) &&
     normalizeProposalText(p1.proposalDetails) === normalizeProposalText(p2.proposalDetails) &&
     normalizeProposalText(p1.activityPlan) === normalizeProposalText(p2.activityPlan) &&
     normalizeProposalText(p1.behavioralKpi) === normalizeProposalText(p2.behavioralKpi) &&
@@ -6338,8 +6439,9 @@ export function auditAndRepairHistorySnapshots(
       }
       lastFeasibleScore = snap.finalScore;
     } else if (feas.isFeasible) {
-      // If current is feasible and was dragged down below lastFeasibleScore without substantive reason:
-      if (lastFeasibleScore !== null && snap.finalScore < lastFeasibleScore - 5.0) {
+      // ป้องกันการดึงคะแนนผิดเพี้ยนเฉพาะเมื่อเป็นโครงการเดียวกัน (คล้ายกัน >= 65%) ไม่ไปแก้ไขคะแนนของโครงการคนละเรื่องในประวัติ 5 รอบ
+      const simWithPrev = prevSnap?.projectData ? computeProjectSimilarity(snap.projectData, prevSnap.projectData) : 0;
+      if (simWithPrev >= 0.65 && lastFeasibleScore !== null && snap.finalScore < lastFeasibleScore - 8.0) {
         snap.finalScore = lastFeasibleScore;
         didRepair = true;
       } else {
@@ -6443,8 +6545,8 @@ export function pushTempEvaluationSnapshot(
   }
 
   if (typeof window !== 'undefined') {
-    try {
-      const serialized = JSON.stringify(history);
+    const writeHistoryToStorage = (hist: TempEvaluationHistory) => {
+      const serialized = JSON.stringify(hist);
       sessionStorage.setItem(`${TEMP_EVALUATION_HISTORY_PREFIX}${norm}`, serialized);
       localStorage.setItem(`${TEMP_EVALUATION_HISTORY_PREFIX}${norm}`, serialized);
       if (norm === 'พระนครศรีอยุธยา') {
@@ -6456,12 +6558,117 @@ export function pushTempEvaluationSnapshot(
       if (norm === 'พระนครศรีอยุธยา') {
         saveTempEvaluationSnapshot('อยุธยา', snapshot);
       }
+    };
+
+    try {
+      writeHistoryToStorage(history);
     } catch (e) {
-      console.warn('Failed to save temp evaluation history:', e);
+      // Fallback when storage quota is tight: strip verbose markdownPromptSent from cached results and retry
+      try {
+        const compacted: TempEvaluationHistory = {
+          ...history,
+          snapshots: history.snapshots.map((s) =>
+            s.fullEvaluationResult
+              ? {
+                  ...s,
+                  fullEvaluationResult: {
+                    ...s.fullEvaluationResult,
+                    markdownPromptSent: ''
+                  }
+                }
+              : s
+          )
+        };
+        writeHistoryToStorage(compacted);
+      } catch (e2) {
+        console.warn('Failed to save temp evaluation history:', e, e2);
+      }
     }
   }
 
   return history;
+}
+
+/**
+ * สร้างสำเนาผลประเมินแบบกระชับสำหรับจัดเก็บใน Cache ของ TempEvaluationSnapshot
+ * ตัด historySnapshots และ previousSnapshot ออกเพื่อป้องกันข้อมูลซ้อนซ้ำขนาดใหญ่ใน storage
+ */
+export function createCompactCachedEvaluationResult(
+  result: PreSubmissionEvaluationResult
+): PreSubmissionEvaluationResult {
+  const {
+    historySnapshots: _ignoredHistory,
+    previousSnapshot: _ignoredPrevious,
+    fromCache: _ignoredFromCache,
+    cachedAt: _ignoredCachedAt,
+    cachedFromIteration: _ignoredCachedFromIteration,
+    ...rest
+  } = result;
+  return {
+    ...rest,
+    fromCache: false
+  };
+}
+
+export interface CachedPreSubmissionLookupResult {
+  result: PreSubmissionEvaluationResult;
+  matchedIteration: number;
+  cachedAt: string;
+}
+
+/**
+ * ค้นหาผลประเมินคะแนนเดิมจาก Cache (ครอบคลุมรอบล่าสุดและประวัติ 5 ครั้งล่าสุดของจังหวัดนั้น)
+ * จะ Hit Cache ก็ต่อเมื่อข้อมูลส่วนที่ 2 ทั้ง 7 ช่องและโจทย์ความท้าทาย (challengeTopic) เหมือนเดิมทุกประการ
+ */
+export function findCachedPreSubmissionEvaluation(
+  province: string = 'ส่วนกลาง',
+  projectData: {
+    projectName?: string;
+    targetMoralVirtue?: string;
+    targetArea?: string;
+    targetAudience?: string;
+    proposalDetails?: string;
+    activityPlan?: string;
+    behavioralKpi?: string;
+  },
+  challengeTopic: string = ''
+): CachedPreSubmissionLookupResult | null {
+  const norm = normalizeProvinceStorageKey(province);
+  const history = getTempEvaluationHistory(norm);
+  if (!history || !Array.isArray(history.snapshots) || history.snapshots.length === 0) {
+    return null;
+  }
+
+  const normalizedChallenge = normalizeProposalText(challengeTopic);
+
+  // ค้นหาจากรอบล่าสุดย้อนกลับไปหารอบเก่าสุด (ล่าสุดก่อน)
+  for (let i = history.snapshots.length - 1; i >= 0; i--) {
+    const snap = history.snapshots[i];
+    if (!snap || !snap.projectData || !snap.fullEvaluationResult) continue;
+
+    const snapChallenge = normalizeProposalText(snap.challengeTopic || history.challengeTopic || '');
+    const isChallengeMatch = normalizedChallenge === snapChallenge;
+    if (isChallengeMatch && isProjectExactMatch(projectData, snap.projectData)) {
+      const matchedIteration = snap.iteration || snap.fullEvaluationResult.iteration || 1;
+      const previousSnap = i > 0 ? history.snapshots[i - 1] : undefined;
+      return {
+        matchedIteration,
+        cachedAt: snap.timestamp || history.lastUpdated,
+        result: {
+          ...snap.fullEvaluationResult,
+          iteration: matchedIteration,
+          finalScore: snap.finalScore ?? snap.fullEvaluationResult.finalScore,
+          previousSnapshot: previousSnap,
+          historySnapshots: history.snapshots,
+          fromCache: true,
+          cachedAt: snap.timestamp || history.lastUpdated,
+          cachedFromIteration: matchedIteration
+        }
+      };
+    }
+  }
+
+  return null;
 }
 
 export function clearTempEvaluationHistory(province: string = 'ส่วนกลาง'): void {
@@ -6610,6 +6817,9 @@ export interface PreSubmissionEvaluationResult {
   modelName?: string; // ชื่อโมเดล AI ที่ใช้ประเมินผล (เช่น openai/gpt-4o-mini)
   openRouterLatencyMs?: number; // ความเร็ว latency ที่ใช้ในการประเมินผลผ่าน OpenRouter (ms)
   openRouterErrorReason?: string; // เหตุผลหรือข้อผิดพลาดกรณีที่ OpenRouter ไม่ทำงานหรือสลับไปใช้ Local Engine
+  fromCache?: boolean; // true หากดึงผลคะแนนเดิมจาก Cache โดยไม่ส่งไปถาม AI ใหม่
+  cachedAt?: string; // เวลาที่ผลประเมินใน Cache ถูกสร้างขึ้น (ISO timestamp)
+  cachedFromIteration?: number; // รอบการตรวจต้นฉบับที่ดึงผลจาก Cache มาแสดง
 }
 
 export const VIRTUE_KEY_NAME_MAP: Record<string, { key: string; name: string; title: string }> = {
@@ -6688,6 +6898,49 @@ function parseNumericCountFromText(text: string, unitRegex: RegExp): { raw: stri
  *    - น้อยเกินจริง (1-5 คน หรือ 1-2 ครัวเรือน ไม่มีประโยชน์หรือความคุ้มค่าที่จะจัดสรรงบประมาณทำโครงการ)
  * ตัดคะแนนอย่างน้อย 20 คะแนน (-20.00 แต้ม) ทันที พร้อมบอกวิธีแก้ตัวเลขให้ได้แต้มคืน
  */
+function maskNonProjectDurationPhrases(text: string): string {
+  return (text || '')
+    // ยกเว้นความถี่ของกิจกรรม เช่น "4 วันต่อสัปดาห์", "3 วัน/สัปดาห์", "2 ครั้ง/สัปดาห์", "อย่างน้อย 4 วันต่อสัปดาห์"
+    .replace(/(?:อย่างน้อย|ไม่น้อยกว่า|เฉลี่ย|ประมาณ)?\s*\d+(?:\s*[-–]\s*\d+)?\s*(?:วัน|ชั่วโมง|ชม\.|ครั้ง)\s*(?:ต่อ|\/)\s*(?:สัปดาห์|อาทิตย์|เดือน|ปี|วัน)/gi, ' ')
+    .replace(/(?:สัปดาห์ละ|อาทิตย์ละ|เดือนละ|ปีละ|วันละ)\s*\d+(?:\s*[-–]\s*\d+)?\s*(?:วัน|ครั้ง|ชั่วโมง|ชม\.|บาท|คน|รายการ)?/gi, ' ')
+    .replace(/(?:ทุกๆ?|ทุกรอบ|เป็นประจำทุก)\s*\d+(?:\s*[-–]\s*\d+)?\s*(?:วัน|สัปดาห์|อาทิตย์|เดือน|ชั่วโมง)/gi, ' ')
+    // ยกเว้นระยะเวลากิจกรรมย่อย เช่น "อบรม 2 วัน", "ค่าย 3 วัน", "เวิร์กช็อป 2 วัน", "ประชุม 1 วัน"
+    .replace(/(?:อบรม|ค่าย|สัมมนา|เวิร์กช็อป|workshop|ประชุม|เวที|ลงพื้นที่|จัดงาน|เทศกาล|กิจกรรมนำร่อง|กิจกรรมย่อย|ฝึกปฏิบัติ)\s*(?:เชิงปฏิบัติการ|เข้มข้น|ระยะสั้น)?\s*(?:จำนวน\s*)?\d+(?:\s*[-–]\s*\d+)?\s*วัน/gi, ' ')
+    // ยกเว้นอายุคน / ยุทธศาสตร์ชาติ / พ.ศ. / ค.ศ.
+    .replace(/(?:อายุ|ช่วงวัย|เด็กอายุ|เยาวชนอายุ|ผู้สูงอายุ)\s*(?:ตั้งแต่|ระหว่าง|เกิน|มากกว่า|ไม่เกิน)?\s*\d+(?:\s*[-–]\s*\d+)?\s*ปี(?:\s*ขึ้นไป)?/gi, ' ')
+    .replace(/\d+\s*ปี\s*ขึ้นไป/gi, ' ')
+    .replace(/ยุทธศาสตร์ชาติ\s*20\s*ปี|แผนพัฒนา.*?5\s*ปี|แผนแม่บท.*?\d+\s*ปี/gi, ' ')
+    .replace(/(?:พ\.ศ\.|ค\.ศ\.)\s*\d{4}/gi, ' ');
+}
+
+function locateFieldAndFullQuote(
+  labeledFields: { fieldLabel: string; value: string }[],
+  matchedPhrase: string
+): { sourceField: string; quotedSentence: string; fullSectionText: string } {
+  const needle = (matchedPhrase || '').trim().toLowerCase();
+  for (const f of labeledFields) {
+    const val = (f.value || '').trim();
+    if (!val) continue;
+    if (needle && val.toLowerCase().includes(needle)) {
+      const lines = val
+        .split(/\r?\n+/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const matchedLine = lines.find((l) => l.toLowerCase().includes(needle)) || val;
+      return {
+        sourceField: f.fieldLabel,
+        quotedSentence: matchedLine,
+        fullSectionText: val.length > 600 ? `${val.slice(0, 600)}...` : val
+      };
+    }
+  }
+  return {
+    sourceField: 'รายละเอียดโครงการ',
+    quotedSentence: matchedPhrase.trim(),
+    fullSectionText: matchedPhrase.trim()
+  };
+}
+
 export function assessProjectFeasibility(
   projectData: {
     projectName?: string;
@@ -6707,6 +6960,15 @@ export function assessProjectFeasibility(
   const plan = (projectData.activityPlan || '').trim();
   const kpi = (projectData.behavioralKpi || '').trim();
   const targetArea = (projectData.targetArea || '').replace(/^จ\./, '').trim();
+
+  const labeledFields = [
+    { fieldLabel: 'ผลลัพธ์ที่คาดหวัง', value: kpi },
+    { fieldLabel: 'กลไกการมีส่วนร่วม 3 ระดับ', value: plan },
+    { fieldLabel: 'แนวคิดโครงการ', value: details },
+    { fieldLabel: 'กลุ่มเป้าหมาย', value: audience },
+    { fieldLabel: 'ชื่อโครงการ', value: name },
+    { fieldLabel: 'พื้นที่ดำเนินการ', value: targetArea }
+  ];
 
   const fullText = `${name} ${targetArea} ${audience} ${details} ${plan} ${kpi}`;
 
@@ -6736,34 +6998,51 @@ export function assessProjectFeasibility(
   }
 
   if (matchedTargetText) {
+    const loc = locateFieldAndFullQuote(labeledFields, matchedTargetText);
     issues.push({
       type: 'unrealistic_target',
       severity: 'high',
       title: 'ตั้งเป้าหมายผลลัพธ์ 100% ซึ่งมนุษย์ทำไม่ได้จริง',
-      description: `คุณตั้งเป้าหมายผลลัพธ์ว่าจะลดปัญหาหรือเปลี่ยนพฤติกรรมได้ "${matchedTargetText.trim()}" ในโลกความเป็นจริงพฤติกรรมมนุษย์มีความซับซ้อนและมีปัจจัยแวดล้อมมากมาย ไม่มีทางที่คนทุกคน 100% จะปรับเปลี่ยนได้ทั้งหมด การตั้งเป้าหมาย 100% ทำให้โครงการดูเพ้อฝันและกรรมการจะมองว่าขาดความเข้าใจเชิงพฤติกรรมศาสตร์ครับ`,
-      detectedText: matchedTargetText.trim(),
-      recommendation: 'ลองปรับเป้าหมายความสำเร็จลงมาให้อยู่ในระดับที่ท้าทายแต่ทำได้จริง เช่น ลดลง 40% - 70% หรือวัดจากการมีส่วนร่วมอย่างต่อเนื่องของกลุ่มแกนนำ แค่นี้ก็จะสมเหตุสมผลและได้รับคะแนน 20 แต้มกลับคืนมาครับ'
+      sourceField: loc.sourceField,
+      description: `ในหัวข้อ "${loc.sourceField}" มีการตั้งเป้าหมายผลลัพธ์ว่าจะลดปัญหาหรือเปลี่ยนพฤติกรรมได้สมบูรณ์แบบ ("${loc.quotedSentence}") ในโลกความเป็นจริงพฤติกรรมมนุษย์มีความซับซ้อนและมีปัจจัยแวดล้อมมากมาย ไม่มีทางที่คนทุกคน 100% จะปรับเปลี่ยนได้ทั้งหมด การตั้งเป้าหมาย 100% ทำให้โครงการดูเกินจริงครับ`,
+      detectedText: loc.quotedSentence,
+      fullSectionText: loc.fullSectionText,
+      recommendation: 'ลองปรับเป้าหมายความสำเร็จลงมาให้อยู่ในระดับที่ท้าทายแต่ทำได้จริง เช่น ร้อยละ 40 - 80 หรือวัดจากการมีส่วนร่วมอย่างต่อเนื่องของกลุ่มแกนนำ แค่นี้ก็จะสมเหตุสมผลและได้รับคะแนน 20 แต้มกลับคืนมาครับ'
     });
   }
 
   // --------------------------------------------------------------------------
-  // มิติที่ 2: ตรวจจับกรอบเวลา (Timeline Infeasibility: นานเกินไป >= 3 ปี / สั้นเกินไป < 30 วัน)
+  // มิติที่ 2: ตรวจจับกรอบเวลารวมของโครงการ (แยกความถี่กิจกรรม เช่น "4 วันต่อสัปดาห์" ออกอย่างเคร่งครัด)
   // --------------------------------------------------------------------------
-  // ตรวจจับกรอบเวลายาวเกินไป (>= 3 ปีขึ้นไป เช่น 3 ปี, 5 ปี, 10 ปี, 20 ปี)
-  // ไม่รวมปี พ.ศ. (เช่น 2567, 2568, 2569) หรือ ค.ศ. (เช่น 2025, 2026)
-  const longTimelineRegex = /(?:ระยะเวลา|กรอบเวลา|ใช้เวลา|ดำเนินงาน|ภายใน|เป้าหมาย|ผลลัพธ์|โครงการ|แผนงาน|มีกำหนด|ระยะยาว|คาดว่า|ระหว่าง)?\s*(?:ที่คาดว่าจะได้รับ)?\s*(?:โครงการ)?\s*(?:ระยะยาว)?\s*(?:ใน|ระหว่าง)?\s*(?<!\d)(?:[3-9]|\d{2,})\s*(?:ปี|ขวบ|years?|yrs?)(?!\s*(?:พ\.ศ\.|ค\.ศ\.|25\d{2}|20\d{2}))|(?:แผน\s*(?:[3-9]|\d{2,})\s*ปี)|(?:ระยะยาว\s*[3-9]-\d+\s*ปี)/i;
+  const maskedKpi = maskNonProjectDurationPhrases(kpi);
+  const maskedPlan = maskNonProjectDurationPhrases(plan);
+  const maskedDetails = maskNonProjectDurationPhrases(details);
+  const maskedName = maskNonProjectDurationPhrases(name);
+  const maskedFullText = `${maskedName} ${targetArea} ${audience} ${maskedDetails} ${maskedPlan} ${maskedKpi}`;
 
-  // ตรวจจับกรอบเวลาสั้นเกินไป (< 30 วัน เช่น 1-14 วัน, 1-2 สัปดาห์) หรืออ้างผลลัพธ์ในเวลาไม่กี่วัน
-  const shortTimelineRegex = /(?:ระยะเวลา|กรอบเวลา|ใช้เวลา|ดำเนินงาน|ภายใน|เสร็จใน|จบใน|มีกำหนด|ทำให้ดีขึ้น|เห็นผล|ได้ผล|สำเร็จ|ผลลัพธ์|แก้ปัญหา|ลดปัญหา|ปรับเปลี่ยน)?\s*(?:โครงการ)?\s*(?:ใน)?\s*(?:เพียงแค่|เพียง)?\s*([1-9]|[12]\d)\s*วัน|(?:ระยะเวลา|กรอบเวลา|ใช้เวลา|ดำเนินงาน|ภายใน)?\s*(?:โครงการ)?\s*(?:ใน)?\s*([1-3])\s*(?:สัปดาห์|อาทิตย์)|(?:ชั่วข้ามคืน|3\s*วันจบ|เสร็จใน\s*1\s*วัน|แก้ปัญหาได้ใน\s*1\s*สัปดาห์|เสร็จสิ้นใน\s*3\s*วัน|1-3\s*วัน|2-3\s*วัน|3-5\s*วัน|1-7\s*วัน|ไม่กี่วัน)/i;
+  // ตรวจจับว่าโครงการมีกรอบเวลารวมที่สมเหตุสมผลระบุอยู่แล้วหรือไม่ (เช่น ตลอดช่วง 6 เดือน, 3-12 เดือน, 1 ปี)
+  const hasRealisticOverallDuration = /(?:ตลอด(?:ช่วง|ระยะเวลา)?|ระยะเวลา(?:โครงการ|ดำเนินงาน)?|กรอบเวลา|ภายใน|ต่อเนื่อง(?:เป็นเวลา)?|ใช้เวลา)\s*(?:[2-9]|1[0-8])\s*เดือน|(?:ระยะเวลา(?:โครงการ|ดำเนินงาน)?|กรอบเวลา|ตลอด)\s*[12]\s*ปี(?:งบประมาณ)?/i.test(maskedFullText);
+
+  // บังคับต้องมีบริบทบ่งชี้ว่าเป็น "ระยะเวลารวมทั้งโครงการหรือเห็นผลทั้งหมด" เท่านั้น (ไม่จับคำว่า "X วัน" ลอยๆ อีก)
+  const shortTimelineRegex = /(?:(?:ระยะเวลา(?:ดำเนินงาน|โครงการ|ทั้งสิ้น)?|กรอบเวลา(?:โครงการ)?|ใช้เวลา(?:เพียง|แค่)?|ดำเนินงาน(?:เพียง|แค่)?|เสร็จ(?:สิ้น)?(?:ภายใน|ใน)|จบ(?:โครงการ)?ใน|เห็นผล(?:ชัดเจน)?(?:ภายใน|ใน)|ได้ผล(?:ชัดเจน)?(?:ภายใน|ใน)|สำเร็จ(?:ได้)?(?:ภายใน|ใน)|แก้ปัญหา(?:ได้)?(?:ภายใน|ใน)|ปรับเปลี่ยนพฤติกรรม(?:ได้)?(?:ภายใน|ใน)|เปลี่ยนพฤติกรรม(?:ได้)?(?:ภายใน|ใน))\s*(?:เพียงแค่|เพียง|แค่)?\s*(?:[1-9]|1\d|2[0-5])\s*วัน|(?:ระยะเวลา(?:ดำเนินงาน|โครงการ)?|กรอบเวลา(?:โครงการ)?|เสร็จ(?:สิ้น)?ภายใน|จบใน|เห็นผลภายใน|สำเร็จภายใน|แก้ปัญหาได้ภายใน)\s*(?:เพียงแค่|เพียง|แค่)?\s*[1-3]\s*(?:สัปดาห์|อาทิตย์)|(?:ชั่วข้ามคืน|3\s*วันจบ|เสร็จใน\s*1\s*วัน|แก้ปัญหาได้ใน\s*1\s*สัปดาห์|เสร็จสิ้นใน\s*3\s*วัน|ภายในไม่กี่วัน))/i;
+
+  const longTimelineRegex = /(?:(?:ระยะเวลา(?:ดำเนินงาน|โครงการ|ทั้งสิ้น)?|กรอบเวลา(?:โครงการ)?|ใช้เวลา(?:ดำเนินงาน)?|ดำเนินงาน(?:ต่อเนื่อง)?|แผน(?:การ)?ดำเนินงาน)\s*(?:รวม|ทั้งสิ้น|ประมาณ|ยาว)?\s*(?<!\d)(?:[3-9]|\d{2,})\s*(?:ปี|years?|yrs?)(?!\s*(?:พ\.ศ\.|ค\.ศ\.|ขึ้นไป))|(?:โครงการระยะยาว\s*(?:[3-9]|\d{2,})\s*ปี)|(?:แผน\s*(?:[3-9]|\d{2,})\s*ปี))/i;
 
   let matchedTimelineText = '';
   let isTooShort = false;
   let isTooLong = false;
 
-  const matchShort = kpi.match(shortTimelineRegex) || plan.match(shortTimelineRegex) || details.match(shortTimelineRegex) || name.match(shortTimelineRegex) || fullText.match(shortTimelineRegex);
-  const matchLong = plan.match(longTimelineRegex) || details.match(longTimelineRegex) || kpi.match(longTimelineRegex) || fullText.match(longTimelineRegex);
+  const matchShort =
+    maskedKpi.match(shortTimelineRegex) ||
+    maskedPlan.match(shortTimelineRegex) ||
+    maskedDetails.match(shortTimelineRegex) ||
+    maskedName.match(shortTimelineRegex);
+  const matchLong =
+    maskedPlan.match(longTimelineRegex) ||
+    maskedDetails.match(longTimelineRegex) ||
+    maskedKpi.match(longTimelineRegex);
 
-  if (matchShort) {
+  if (matchShort && (!hasRealisticOverallDuration || /ชั่วข้ามคืน|3\s*วันจบ|เสร็จใน\s*1\s*วัน|แก้ปัญหาได้ใน\s*1\s*สัปดาห์|เสร็จสิ้นใน\s*3\s*วัน/i.test(matchShort[0]))) {
     matchedTimelineText = matchShort[0];
     isTooShort = true;
   } else if (matchLong) {
@@ -6777,22 +7056,27 @@ export function assessProjectFeasibility(
   }
 
   if (matchedTimelineText) {
+    const loc = locateFieldAndFullQuote(labeledFields, matchedTimelineText);
     if (isTooShort) {
       issues.push({
         type: 'unrealistic_timeline',
         severity: 'high',
-        title: 'ผลลัพธ์หรือระยะเวลาสั้นเกินจริง ไม่สามารถปรับเปลี่ยนพฤติกรรมมนุษย์ได้ในไม่กี่วัน',
-        description: `คุณระบุว่าจะสร้างผลลัพธ์หรือปรับเปลี่ยนพฤติกรรมได้ "${matchedTimelineText.trim()}" ในทางพฤติกรรมศาสตร์ การสร้างนิสัยและการปรับเปลี่ยนพฤติกรรมของคนในชุมชน (เช่น การคัดแยกขยะ วินัยจราจร หรือการลดละเลิกอบายมุข) ไม่สามารถสำเร็จได้ในเวลาเพียงไม่กี่วัน การจัดกิจกรรมสั้นๆ แค่นี้จะเป็นแค่งานอีเวนต์ชั่วคราวจัดแล้วเลิกรากันไป ไม่เกิดการปรับเปลี่ยนพฤติกรรมที่ยั่งยืน`,
-        detectedText: matchedTimelineText.trim(),
-        recommendation: 'ควรขยายเวลาดำเนินงานและติดตามผลเป็น 3 - 6 เดือน หรือ 1 ปี เพื่อให้คนในชุมชนค่อยๆ ฝึกสร้างนิสัยใหม่ มีกิจกรรมกระตุ้นต่อเนื่อง และมีกลไกเพื่อนช่วยเตือนเพื่อน จะได้คะแนน 20 แต้มกลับคืนมาครับ'
+        title: 'ระยะเวลารวมของโครงการสั้นเกินจริง ไม่สามารถปรับเปลี่ยนพฤติกรรมมนุษย์ได้ในไม่กี่วัน',
+        sourceField: loc.sourceField,
+        description: `ในหัวข้อ "${loc.sourceField}" มีข้อความที่ระบุว่าระยะเวลาทั้งโครงการหรือการเห็นผลสั้นเกินจริง ("${loc.quotedSentence}") ในทางพฤติกรรมศาสตร์ การสร้างนิสัยและปรับเปลี่ยนพฤติกรรมของคนในชุมชนไม่สามารถสำเร็จได้ในเวลาเพียงไม่กี่วัน`,
+        detectedText: loc.quotedSentence,
+        fullSectionText: loc.fullSectionText,
+        recommendation: 'ควรระบุระยะเวลาดำเนินงานและติดตามผลรวมของโครงการให้ชัดเจนเป็น 3 - 6 เดือน หรือ 1 ปี เพื่อให้เกิดการฝึกสร้างนิสัยใหม่และติดตามผลได้จริงครับ'
       });
     } else if (isTooLong) {
       issues.push({
         type: 'unrealistic_timeline',
         severity: 'high',
         title: 'ระยะเวลายาวเกินไปสำหรับโครงการนำร่อง',
-        description: `คุณตั้งกรอบเวลาไว้ถึง "${matchedTimelineText.trim()}" โครงการนี้เป็นการแข่งขันแฮกกาธอนที่ต้องการทดสอบนวัตกรรมนำร่องเพื่อดูว่าปรับพฤติกรรมคนในชุมชนได้จริงไหม ซึ่งควรเห็นผลเบื้องต้นใน 6 เดือน ถึง 1 ปี การตั้งเวลายาวหลายปีถือเป็นแผนยุทธศาสตร์ชาติระยะยาวเกินไป ทำให้วัดผลความสำเร็จขั้นแรกไม่ได้และติดตามผลไม่ทันครับ`,
-        detectedText: matchedTimelineText.trim(),
+        sourceField: loc.sourceField,
+        description: `ในหัวข้อ "${loc.sourceField}" มีการตั้งกรอบระยะเวลาโครงการยาวเกินไป ("${loc.quotedSentence}") โครงการนำร่อง Hackathon ควรเห็นผลทดสอบเบื้องต้นได้ใน 6 เดือน ถึง 1 ปี การตั้งกรอบเวลายาวหลายปีทำให้วัดผลขั้นแรกและติดตามได้ยากครับ`,
+        detectedText: loc.quotedSentence,
+        fullSectionText: loc.fullSectionText,
         recommendation: 'ปรับระยะเวลาโครงการให้กระชับลงเหลือ 6 เดือน หรือ 1 ปี (หรือระบุเป็น "ระยะนำร่อง 6 เดือนแรก") ก็จะได้คะแนน 20 แต้มกลับคืนมาแล้วครับ'
       });
     }
@@ -6828,23 +7112,29 @@ export function assessProjectFeasibility(
       ? `ลองปรับลดกลุ่มเป้าหมายให้เป็นกลุ่มนำร่องระดับชาติระยะแรก เช่น 1,000 - ${provinceDemo.maxPilotHouseholds.toLocaleString()} ครัวเรือน หรือเลือกพื้นที่นำร่อง 2-3 จังหวัด แค่นี้ก็จะได้คะแนน 20 แต้มกลับคืนมาทันทีครับ`
       : `ลองปรับลดกลุ่มเป้าหมายให้เป็นกลุ่มนำร่องที่ดูแลได้ทั่วถึง เช่น 300 - ${provinceDemo.maxPilotHouseholds.toLocaleString()} ครัวเรือน หรือเลือกมา 1-2 ชุมชน/ตำบลนำร่อง แค่นี้ก็จะได้คะแนน 20 แต้มกลับคืนมาทันทีครับ`;
 
+    const locHh1 = locateFieldAndFullQuote(labeledFields, householdData.raw.trim());
     issues.push({
       type: 'unrealistic_audience_scale',
       severity: 'high',
       title: `กลุ่มเป้าหมายเยอะเกินจริง (มากกว่าจำนวนครัวเรือน${areaTitle})`,
+      sourceField: locHh1.sourceField,
       description: desc,
-      detectedText: householdData.raw.trim(),
+      detectedText: locHh1.quotedSentence,
+      fullSectionText: locHh1.fullSectionText,
       recommendation: rec
     });
   } else if (householdData && ((!isNational && householdData.count > 15000) || (isNational && householdData.count > 30000))) {
     // กรณีที่ 2: จำนวนครัวเรือนระดับหลายหมื่นครัวเรือน ใหญ่เกินศักยภาพโครงการนำร่อง
     const scopeLabel = isNational ? 'ระดับประเทศ' : 'ระดับจังหวัด';
+    const locHh2 = locateFieldAndFullQuote(labeledFields, householdData.raw.trim());
     issues.push({
       type: 'unrealistic_audience_scale',
       severity: 'high',
       title: `สเกลกลุ่มเป้าหมายใหญ่เกินกว่าจะเป็นโครงการนำร่อง${scopeLabel}`,
-      description: `คุณระบุกลุ่มเป้าหมาย ${householdData.count.toLocaleString()} ครัวเรือน ซึ่งมีขนาดใหญ่เกินกว่าศักยภาพของโครงการทดลองนำร่องเชิงพฤติกรรม โดยยังไม่มีกลไกงบประมาณและเจ้าหน้าที่โครงสร้างขนาดใหญ่รองรับ`,
-      detectedText: householdData.raw.trim(),
+      sourceField: locHh2.sourceField,
+      description: `ในหัวข้อ "${locHh2.sourceField}" คุณระบุกลุ่มเป้าหมาย ${householdData.count.toLocaleString()} ครัวเรือน ซึ่งมีขนาดใหญ่เกินกว่าศักยภาพของโครงการทดลองนำร่องเชิงพฤติกรรม โดยยังไม่มีกลไกงบประมาณและเจ้าหน้าที่โครงสร้างขนาดใหญ่รองรับ`,
+      detectedText: locHh2.quotedSentence,
+      fullSectionText: locHh2.fullSectionText,
       recommendation: `ควรปรับลดสเกลลงมาเป็นกลุ่มนำร่องระยะแรก เช่น 300 - ${provinceDemo.maxPilotHouseholds.toLocaleString()} ครัวเรือน เพื่อทดสอบกลไกให้เห็นผลก่อนขยายผล จะได้รับคะแนน 20 แต้มคืนครับ`
     });
   } else if (peopleData && peopleData.count > provinceDemo.population) {
@@ -6857,33 +7147,42 @@ export function assessProjectFeasibility(
       ? `ลองปรับลดกลุ่มเป้าหมายให้เป็นกลุ่มนำร่อง เช่น 2,000 - ${provinceDemo.maxPilotAudience.toLocaleString()} คน เพื่อให้สามารถกำกับติดตามและวัดผลได้อย่างมีประสิทธิภาพ จะได้คะแนน 20 แต้มคืนครับ`
       : `ลองปรับลดกลุ่มเป้าหมายให้เป็นกลุ่มนำร่อง เช่น 500 - ${provinceDemo.maxPilotAudience.toLocaleString()} คน หรือเลือกกลุ่มเป้าหมายเฉพาะ เช่น เยาวชนใน 2-3 โรงเรียน เพื่อให้ดูแลและวัดผลได้จริง จะได้คะแนน 20 แต้มคืนครับ`;
 
+    const locP1 = locateFieldAndFullQuote(labeledFields, peopleData.raw.trim());
     issues.push({
       type: 'unrealistic_audience_scale',
       severity: 'high',
       title: `กลุ่มเป้าหมายเยอะเกินจริง (มากกว่าประชากร${areaTitle})`,
+      sourceField: locP1.sourceField,
       description: desc,
-      detectedText: peopleData.raw.trim(),
+      detectedText: locP1.quotedSentence,
+      fullSectionText: locP1.fullSectionText,
       recommendation: rec
     });
   } else if (peopleData && ((!isNational && peopleData.count > 40000) || (isNational && peopleData.count > 100000))) {
     // กรณีที่ 4: คนระดับหลายหมื่นคน ใหญ่เกินไปสำหรับนำร่อง
     const scopeLabel = isNational ? 'ระดับประเทศ' : 'ระดับจังหวัด';
+    const locP2 = locateFieldAndFullQuote(labeledFields, peopleData.raw.trim());
     issues.push({
       type: 'unrealistic_audience_scale',
       severity: 'high',
       title: `สเกลกลุ่มเป้าหมายใหญ่เกินกว่าจะเป็นโครงการนำร่อง${scopeLabel}`,
-      description: `คุณระบุกลุ่มเป้าหมาย ${peopleData.count.toLocaleString()} คน ซึ่งกว้างเกินขีดความสามารถของโครงการนำร่องเชิงพฤติกรรมในระยะแรก`,
-      detectedText: peopleData.raw.trim(),
+      sourceField: locP2.sourceField,
+      description: `ในหัวข้อ "${locP2.sourceField}" คุณระบุกลุ่มเป้าหมาย ${peopleData.count.toLocaleString()} คน ซึ่งกว้างเกินขีดความสามารถของโครงการนำร่องเชิงพฤติกรรมในระยะแรก`,
+      detectedText: locP2.quotedSentence,
+      fullSectionText: locP2.fullSectionText,
       recommendation: `ควรปรับลดสเกลลงมาเป็นกลุ่มนำร่องระยะแรก เช่น 500 - ${provinceDemo.maxPilotAudience.toLocaleString()} คน หรือเลือกพื้นที่นำร่อง 1-2 แห่ง เพื่อทดสอบความสำเร็จก่อน จะได้คะแนน 20 แต้มคืนครับ`
     });
   } else if (matchGeneralOver && !isNational) {
     // กรณีที่ 5: คนทั้งประเทศ / ล้านคน ในโครงการระดับจังหวัด
+    const locGen = locateFieldAndFullQuote(labeledFields, matchGeneralOver[0].trim());
     issues.push({
       type: 'unrealistic_audience_scale',
       severity: 'high',
       title: 'สเกลกลุ่มเป้าหมายเกินจริง (ระดับล้านคน/ทั้งประเทศ ในโครงการระดับจังหวัด)',
-      description: `คุณระบุกลุ่มเป้าหมาย "${matchGeneralOver[0].trim()}" ซึ่งเกินขอบเขตทรัพยากรและขีดความสามารถของโครงการนำร่องเชิงพฤติกรรมในระดับพื้นที่ โดยไม่มีโครงสร้างงบประมาณระดับชาติรองรับ`,
-      detectedText: matchGeneralOver[0].trim(),
+      sourceField: locGen.sourceField,
+      description: `ในหัวข้อ "${locGen.sourceField}" มีข้อความ "${locGen.quotedSentence}" ซึ่งเกินขอบเขตทรัพยากรและขีดความสามารถของโครงการนำร่องเชิงพฤติกรรมในระดับพื้นที่ โดยไม่มีโครงสร้างงบประมาณระดับชาติรองรับ`,
+      detectedText: locGen.quotedSentence,
+      fullSectionText: locGen.fullSectionText,
       recommendation: `ควรปรับสเกลกลุ่มเป้าหมายให้สอดคล้องกับบริบทนำร่อง เช่น ชุมชนนำร่อง 1 - 3 แห่ง หรือกลุ่มเป้าหมาย 200 - ${provinceDemo.maxPilotAudience.toLocaleString()} คน เพื่อให้สามารถดูแล ติดตาม และวัดผลพฤติกรรมได้อย่างทั่วถึง จะได้คะแนน 20 แต้มคืนครับ`
     });
   } else if (isTinyAudience || tinyAudienceMatch || isParsedTinyPeople || isParsedTinyHouseholds) {
@@ -6893,13 +7192,16 @@ export function assessProjectFeasibility(
       || (householdData && householdData.count <= 2 ? householdData.raw : null)
       || tinyAudienceMatch?.[0]
       || audience;
+    const locTiny = locateFieldAndFullQuote(labeledFields, detectedTiny.trim());
 
     issues.push({
       type: 'insignificant_impact',
       severity: 'high',
       title: 'กลุ่มเป้าหมายน้อยเกินจริง (ไม่มีประโยชน์ที่จะจัดสรรงบประมาณทำโครงการ)',
-      description: `คุณระบุกลุ่มเป้าหมายเพียง "${detectedTiny.trim()}" ซึ่งน้อยเกินจริงมากสำหรับการทำโครงการระดับชุมชนหรือสังคม การเปลี่ยนนิสัยคนเพียงไม่กี่คนแทบไม่สร้างการเปลี่ยนแปลงในระดับโครงสร้างหรือชุมชน และไม่มีความคุ้มค่าหรือประโยชน์ที่จะจัดสรรงบประมาณทำโครงการครับ`,
-      detectedText: detectedTiny.trim(),
+      sourceField: locTiny.sourceField,
+      description: `ในหัวข้อ "${locTiny.sourceField}" ระบุกลุ่มเป้าหมายเพียง "${locTiny.quotedSentence}" ซึ่งน้อยเกินจริงมากสำหรับการทำโครงการระดับชุมชนหรือสังคม การเปลี่ยนนิสัยคนเพียงไม่กี่คนแทบไม่สร้างการเปลี่ยนแปลงในระดับโครงสร้างหรือชุมชนครับ`,
+      detectedText: locTiny.quotedSentence,
+      fullSectionText: locTiny.fullSectionText,
       recommendation: 'ควรขยายกลุ่มเป้าหมายให้ครอบคลุมอย่างน้อย 30 - 100 คนขึ้นไป (หรือ 10 - 30 ครัวเรือน) เช่น แกนนำเยาวชนในโรงเรียน ชุมชน 1 คุ้มบ้าน หรือกลุ่มวิสาหกิจชุมชน เพื่อสร้างพลังการมีส่วนร่วมและให้เกิดผลลัพธ์ที่คุ้มค่าต่อสังคม จะได้รับคะแนน 20 แต้มคืนครับ'
     });
   }
@@ -6936,9 +7238,147 @@ export function assessProjectFeasibility(
   };
 }
 
+export interface FieldTextDiffEntry {
+  field: 'projectName' | 'targetMoralVirtue' | 'targetArea' | 'targetAudience' | 'proposalDetails' | 'activityPlan' | 'behavioralKpi';
+  fieldNameThai: string;
+  status: 'unchanged' | 'added' | 'removed' | 'modified';
+  addedSegments: string[];
+  removedSegments: string[];
+  charDelta: number;
+  currentValue: string;
+  previousValue: string;
+}
+
+function splitToMeaningfulSegments(text: string): string[] {
+  return (text || '')
+    .split(/\r?\n+|(?<=[\.\!\?])\s+|\s+[•\-–—]\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+}
+
+function extractAddedAndRemovedSegments(currText: string, prevText: string): {
+  added: string[];
+  removed: string[];
+} {
+  const c = (currText || '').trim();
+  const p = (prevText || '').trim();
+  if (c === p) return { added: [], removed: [] };
+  if (!p && c) return { added: [c], removed: [] };
+  if (p && !c) return { added: [], removed: [p] };
+
+  // กรณีผู้ใช้พิมพ์ต่อท้ายข้อความเดิมโดยตรง (common case ในช่องแนวคิดโครงการ)
+  if (c.startsWith(p) && c.length > p.length) {
+    const tail = c.slice(p.length).trim();
+    if (tail) return { added: [tail], removed: [] };
+  }
+  if (p.startsWith(c) && p.length > c.length) {
+    const tail = p.slice(c.length).trim();
+    if (tail) return { added: [], removed: [tail] };
+  }
+
+  // กรณีแทรกข้อความตรงกลาง (prefix + added + suffix)
+  let prefixLen = 0;
+  const minLen = Math.min(c.length, p.length);
+  while (prefixLen < minLen && c[prefixLen] === p[prefixLen]) {
+    prefixLen += 1;
+  }
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    c[c.length - 1 - suffixLen] === p[p.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+
+  const cMid = c.slice(prefixLen, c.length - suffixLen).trim();
+  const pMid = p.slice(prefixLen, p.length - suffixLen).trim();
+
+  const currSegs = splitToMeaningfulSegments(c);
+  const prevSegs = splitToMeaningfulSegments(p);
+  const addedSegs = currSegs.filter((seg) => !prevSegs.some((ps) => ps === seg || p.includes(seg)));
+  const removedSegs = prevSegs.filter((seg) => !currSegs.some((cs) => cs === seg || c.includes(seg)));
+
+  const finalAdded = addedSegs.length > 0 ? addedSegs : (cMid ? [cMid] : []);
+  const finalRemoved = removedSegs.length > 0 ? removedSegs : (pMid ? [pMid] : []);
+  return { added: finalAdded, removed: finalRemoved };
+}
+
+export function extractProposalFieldDiffs(
+  current: {
+    projectName?: string;
+    targetMoralVirtue?: string;
+    targetArea?: string;
+    targetAudience?: string;
+    proposalDetails?: string;
+    activityPlan?: string;
+    behavioralKpi?: string;
+  },
+  previous: {
+    projectName?: string;
+    targetMoralVirtue?: string;
+    targetArea?: string;
+    targetAudience?: string;
+    proposalDetails?: string;
+    activityPlan?: string;
+    behavioralKpi?: string;
+  }
+): FieldTextDiffEntry[] {
+  const fields: {
+    field: FieldTextDiffEntry['field'];
+    fieldNameThai: string;
+    curr: string;
+    prev: string;
+  }[] = [
+    { field: 'projectName', fieldNameThai: 'ชื่อโครงการ', curr: (current.projectName || '').trim(), prev: (previous.projectName || '').trim() },
+    { field: 'targetMoralVirtue', fieldNameThai: 'คุณธรรมเป้าหมายหลัก', curr: (current.targetMoralVirtue || '').trim(), prev: (previous.targetMoralVirtue || '').trim() },
+    { field: 'targetArea', fieldNameThai: 'พื้นที่ดำเนินการ', curr: (current.targetArea || '').trim(), prev: (previous.targetArea || '').trim() },
+    { field: 'targetAudience', fieldNameThai: 'กลุ่มเป้าหมาย', curr: (current.targetAudience || '').trim(), prev: (previous.targetAudience || '').trim() },
+    { field: 'proposalDetails', fieldNameThai: 'แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม', curr: (current.proposalDetails || '').trim(), prev: (previous.proposalDetails || '').trim() },
+    { field: 'activityPlan', fieldNameThai: 'กลไกการมีส่วนร่วม 3 ระดับ', curr: (current.activityPlan || '').trim(), prev: (previous.activityPlan || '').trim() },
+    { field: 'behavioralKpi', fieldNameThai: 'ผลลัพธ์และตัวชี้วัดพฤติกรรม', curr: (current.behavioralKpi || '').trim(), prev: (previous.behavioralKpi || '').trim() }
+  ];
+
+  return fields.map((item) => {
+    if (normalizeProposalText(item.curr) === normalizeProposalText(item.prev)) {
+      return {
+        field: item.field,
+        fieldNameThai: item.fieldNameThai,
+        status: 'unchanged',
+        addedSegments: [],
+        removedSegments: [],
+        charDelta: 0,
+        currentValue: item.curr,
+        previousValue: item.prev
+      };
+    }
+
+    const { added, removed } = extractAddedAndRemovedSegments(item.curr, item.prev);
+    const charDelta = item.curr.length - item.prev.length;
+    const status: FieldTextDiffEntry['status'] =
+      added.length > 0 && removed.length === 0
+        ? 'added'
+        : removed.length > 0 && added.length === 0
+          ? 'removed'
+          : 'modified';
+
+    return {
+      field: item.field,
+      fieldNameThai: item.fieldNameThai,
+      status,
+      addedSegments: added,
+      removedSegments: removed,
+      charDelta,
+      currentValue: item.curr,
+      previousValue: item.prev
+    };
+  });
+}
+
 export function computeProjectProposalDiff(
   current: {
     projectName: string;
+    targetMoralVirtue?: string;
+    targetArea?: string;
     proposalDetails: string;
     activityPlan: string;
     behavioralKpi?: string;
@@ -6946,6 +7386,8 @@ export function computeProjectProposalDiff(
   },
   previous: {
     projectName: string;
+    targetMoralVirtue?: string;
+    targetArea?: string;
     proposalDetails: string;
     activityPlan: string;
     behavioralKpi?: string;
@@ -6968,6 +7410,10 @@ export function computeProjectProposalDiff(
 
   const currName = (current.projectName || '').trim();
   const prevName = (previous.projectName || '').trim();
+  const currVirtue = (current.targetMoralVirtue || '').trim();
+  const prevVirtue = (previous.targetMoralVirtue || '').trim();
+  const currArea = (current.targetArea || '').trim();
+  const prevArea = (previous.targetArea || '').trim();
   const currDetails = (current.proposalDetails || '').trim();
   const prevDetails = (previous.proposalDetails || '').trim();
   const currPlan = (current.activityPlan || '').trim();
@@ -6977,12 +7423,15 @@ export function computeProjectProposalDiff(
   const currAudience = (current.targetAudience || '').trim();
   const prevAudience = (previous.targetAudience || '').trim();
 
-  // 0. ตรวจสอบความเหมือน 100% ทุกตัวอักษร
-  const isIdentical = currName === prevName &&
-    currDetails === prevDetails &&
-    currPlan === prevPlan &&
-    currKpi === prevKpi &&
-    currAudience === prevAudience;
+  // 0. ตรวจสอบความเหมือน 100% ทุกหัวข้อ
+  const isIdentical =
+    normalizeProposalText(currName) === normalizeProposalText(prevName) &&
+    normalizeProposalText(currVirtue) === normalizeProposalText(prevVirtue) &&
+    normalizeProposalText(currArea) === normalizeProposalText(prevArea) &&
+    normalizeProposalText(currDetails) === normalizeProposalText(prevDetails) &&
+    normalizeProposalText(currPlan) === normalizeProposalText(prevPlan) &&
+    normalizeProposalText(currKpi) === normalizeProposalText(prevKpi) &&
+    normalizeProposalText(currAudience) === normalizeProposalText(prevAudience);
 
   if (isIdentical) {
     return {
@@ -6994,9 +7443,18 @@ export function computeProjectProposalDiff(
       positiveDiffs,
       negativeDiffs,
       neutralDiffs,
-      isIdentical: true
+      isIdentical: true,
+      comparedProjectName: prevName,
+      evaluatedBy: 'deterministic_engine'
     };
   }
+
+  const fieldDiffs = extractProposalFieldDiffs(current, previous);
+  const detailsDiffEntry = fieldDiffs.find((f) => f.field === 'proposalDetails');
+  const planDiffEntry = fieldDiffs.find((f) => f.field === 'activityPlan');
+  const kpiDiffEntry = fieldDiffs.find((f) => f.field === 'behavioralKpi');
+  const audienceDiffEntry = fieldDiffs.find((f) => f.field === 'targetAudience');
+  const areaDiffEntry = fieldDiffs.find((f) => f.field === 'targetArea');
 
   // 0.1 วิเคราะห์การเปลี่ยนแปลงด้านความสมจริงและความเป็นไปได้ (Feasibility & Realism Transition Analysis)
   const prevFeas = assessProjectFeasibility(previous, challengeStatement);
@@ -7198,32 +7656,61 @@ export function computeProjectProposalDiff(
     });
   }
 
-  // 3. วิเคราะห์กลไกสะกิดพฤติกรรมและนวัตกรรม (เสาหลักที่ 2: Creative Nudge)
+  // 3. วิเคราะห์กลไกสะกิดพฤติกรรม แนวคิด และเหตุผลการเปลี่ยนพฤติกรรม (เสาหลักที่ 2: Creative Nudge)
   const nudgeKeywords = [
     'สะกิดพฤติกรรม', 'nudge', 'default', 'social proof', 'บรรทัดฐาน', 'แรงจูงใจ',
     'ป้ายสัญลักษณ์', 'feedback', 'สภาพแวดล้อม', 'กระตุ้น', 'ยกย่อง', 'เชิดชู',
     'บันทึกความดี', 'ธนาคารความดี', 'กลไก', 'สร้างนิสัย', 'กิจวัตร', 'ชวนกันทำ',
-    'แรงเสริมเชิงบวก', 'การตั้งค่าเริ่มต้น', 'จุดบริการสะดวก'
+    'แรงเสริมเชิงบวก', 'การตั้งค่าเริ่มต้น', 'จุดบริการสะดวก',
+    'เปลี่ยนพฤติกรรม', 'ปรับพฤติกรรม', 'รางวัล', 'คะแนนสะสม', 'แต้ม', 'สะสมแต้ม',
+    'กติกา', 'ข้อตกลง', 'เพื่อนช่วยเพื่อน', 'ต้นแบบ', 'แจ้งเตือน', 'ทำให้ง่าย',
+    'ลดขั้นตอน', 'เห็นผลทันที', 'สะท้อนผล', 'ต่อเนื่อง', 'ยั่งยืน', 'จิตสำนึก'
   ];
   const combinedCurr = `${currDetails} ${currPlan}`.toLowerCase();
   const combinedPrev = `${prevDetails} ${prevPlan}`.toLowerCase();
   const addedNudge = nudgeKeywords.filter(k => combinedCurr.includes(k) && !combinedPrev.includes(k));
   const removedNudge = nudgeKeywords.filter(k => !combinedCurr.includes(k) && combinedPrev.includes(k));
+  const addedDetailsSnippet = (detailsDiffEntry?.addedSegments || []).join(' / ').slice(0, 180);
 
   if (addedNudge.length > 0) {
-    const delta = Math.min(2.00, Number((0.80 + addedNudge.length * 0.40).toFixed(2)));
+    const delta = Math.min(2.60, Number((0.90 + addedNudge.length * 0.45).toFixed(2)));
     pillarDeltas.creative_nudge += delta;
     positiveDiffs.push({
       field: 'proposalDetails',
-      fieldNameThai: 'แนวคิดและกิจกรรมสะกิดพฤติกรรม',
+      fieldNameThai: 'แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม',
       type: 'added',
       sentiment: 'positive',
-      impactDescription: `เสริมกลไกสะกิดพฤติกรรม (Behavioral Nudge) และการปรับสภาพแวดล้อมเพื่อสร้างนิสัยต่อเนื่อง (${addedNudge.slice(0, 3).join(', ')})`,
+      impactDescription: `เสริมกลไกและเหตุผลการปรับเปลี่ยนพฤติกรรมให้ชัดเจนและทำได้จริงยิ่งขึ้น (${addedNudge.slice(0, 4).join(', ')})`,
       targetPillar: 'creative_nudge',
       targetPillarTitle: 'เสาหลักที่ 2: นวัตกรรมและกลไกสะกิดพฤติกรรม (Creative Nudge)',
       scoreDelta: delta,
-      matchedKeywords: addedNudge
+      matchedKeywords: addedNudge,
+      addedExcerpt: addedDetailsSnippet || undefined,
+      meetsRubricCriteria: true,
+      criteriaReason: 'เข้าเกณฑ์เสาหลักที่ 2 เพราะเพิ่มกลไกและเหตุผลที่อธิบายได้ว่ากิจกรรมจะช่วยให้กลุ่มเป้าหมายเปลี่ยนพฤติกรรมต่อเนื่องได้อย่างไร'
     });
+  } else if (detailsDiffEntry && detailsDiffEntry.addedSegments.length > 0 && detailsDiffEntry.charDelta >= 20) {
+    // ตรวจจับการเพิ่มแนวคิดโครงการหรือเหตุผลอธิบายการเปลี่ยนพฤติกรรมด้วยภาษาธรรมชาติ
+    const addedLower = addedDetailsSnippet.toLowerCase();
+    const hasCausalOrMethodReasoning = /เพราะ|เนื่องจาก|ทำให้|ส่งผลให้|ช่วยให้|เพื่อ|โดยใช้|ขั้นตอน|วิธี|กิจกรรม|แก้ปัญหา|ต้นเหตุ|ระบบ|แอป|ชุมชน|ครอบครัว|เยาวชน|คนในพื้นที่|ลด|เพิ่ม/.test(addedLower);
+    if (hasCausalOrMethodReasoning) {
+      const delta = Math.min(2.20, Number((0.75 + Math.min(1.45, detailsDiffEntry.charDelta / 90)).toFixed(2)));
+      pillarDeltas.creative_nudge += Number((delta * 0.65).toFixed(2));
+      pillarDeltas.challenge_fit += Number((delta * 0.35).toFixed(2));
+      positiveDiffs.push({
+        field: 'proposalDetails',
+        fieldNameThai: 'แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม',
+        type: 'added',
+        sentiment: 'positive',
+        impactDescription: `ขยายแนวคิดโครงการและเหตุผลอธิบายการปรับเปลี่ยนพฤติกรรมเพิ่มเติม (+${detailsDiffEntry.charDelta} ตัวอักษร)`,
+        targetPillar: 'creative_nudge',
+        targetPillarTitle: 'เสาหลักที่ 2: นวัตกรรมและกลไกสะกิดพฤติกรรม (Creative Nudge)',
+        scoreDelta: delta,
+        addedExcerpt: addedDetailsSnippet,
+        meetsRubricCriteria: true,
+        criteriaReason: 'เข้าเกณฑ์เสาหลักที่ 1 และ 2 เพราะมีการอธิบายเหตุผลและแนวทางการปรับพฤติกรรมเพิ่มเติมให้เห็นภาพการทำงานชัดเจนขึ้น'
+      });
+    }
   }
 
   if (removedNudge.length > 0 && currDetails.length < prevDetails.length) {
@@ -7282,11 +7769,52 @@ export function computeProjectProposalDiff(
     }
   }
 
+  // 4.5 ตรวจสอบการปรับเพิ่มความชัดเจนในพื้นที่และกลุ่มเป้าหมาย
+  if (audienceDiffEntry && audienceDiffEntry.addedSegments.length > 0 && audienceDiffEntry.charDelta >= 8) {
+    const delta = 0.60;
+    pillarDeltas.challenge_fit += delta;
+    positiveDiffs.push({
+      field: 'targetAudience',
+      fieldNameThai: 'กลุ่มเป้าหมาย',
+      type: 'added',
+      sentiment: 'positive',
+      impactDescription: `ระบุกลุ่มเป้าหมายชัดเจนและเฉพาะเจาะจงยิ่งขึ้น`,
+      targetPillar: 'challenge_fit',
+      targetPillarTitle: 'เสาหลักที่ 1: การตอบโจทย์ปัญหาพื้นที่ (Problem Fit)',
+      scoreDelta: delta,
+      addedExcerpt: audienceDiffEntry.addedSegments.join(' / ').slice(0, 140),
+      meetsRubricCriteria: true,
+      criteriaReason: 'เข้าเกณฑ์เสาหลักที่ 1 เพราะระบุกลุ่มเป้าหมายที่จะได้รับผลกระทบโดยตรงได้ชัดเจนขึ้น'
+    });
+  }
+  if (areaDiffEntry && areaDiffEntry.addedSegments.length > 0 && areaDiffEntry.charDelta >= 6) {
+    const delta = 0.50;
+    pillarDeltas.actionability += delta;
+    positiveDiffs.push({
+      field: 'targetArea',
+      fieldNameThai: 'พื้นที่ดำเนินการ',
+      type: 'added',
+      sentiment: 'positive',
+      impactDescription: `ระบุขอบเขตพื้นที่ดำเนินการชัดเจนและเจาะจงมากขึ้น`,
+      targetPillar: 'actionability',
+      targetPillarTitle: 'เสาหลักที่ 3: แผนงานและพลังเครือข่ายพื้นที่ (Actionability)',
+      scoreDelta: delta,
+      addedExcerpt: areaDiffEntry.addedSegments.join(' / ').slice(0, 140),
+      meetsRubricCriteria: true,
+      criteriaReason: 'เข้าเกณฑ์เสาหลักที่ 3 เพราะระบุขอบเขตพื้นที่ลงมือปฏิบัติจริงได้ชัดเจนขึ้น'
+    });
+  }
+
   // 5. ปรับคะแนนจุดเล็กจากการขยายความหรือการตัดทอนเนื้อหาทั่วไป (Micro-Adjustments)
   if (positiveDiffs.length === 0 && negativeDiffs.length === 0) {
     const totalCurrLen = currDetails.length + currPlan.length + currKpi.length;
     const totalPrevLen = prevDetails.length + prevPlan.length + prevKpi.length;
     const lengthDiff = totalCurrLen - totalPrevLen;
+    const addedAnyExcerpt = [
+      ...(detailsDiffEntry?.addedSegments || []),
+      ...(planDiffEntry?.addedSegments || []),
+      ...(kpiDiffEntry?.addedSegments || [])
+    ].join(' / ').slice(0, 180);
 
     if (lengthDiff > 25) {
       neutralDiffs.push({
@@ -7294,10 +7822,13 @@ export function computeProjectProposalDiff(
         fieldNameThai: 'รายละเอียดโครงการ',
         type: 'modified',
         sentiment: 'neutral',
-        impactDescription: `ขยายความและเพิ่มคำอธิบายขั้นตอนการดำเนินงาน (+${lengthDiff} ตัวอักษร) แต่ยังไม่พบกลไกสะกิดพฤติกรรมหรือบทบาทภาคีใหม่ที่สร้างประโยชน์เพิ่มขึ้น`,
+        impactDescription: `ขยายความและเพิ่มคำอธิบาย (+${lengthDiff} ตัวอักษร) แต่ยังไม่ได้เพิ่มกลไกเปลี่ยนพฤติกรรม ภาคี 3 ระดับ หรือตัวชี้วัดใหม่ที่เข้าเกณฑ์ Rubric เพิ่มเติม`,
         targetPillar: 'actionability',
         targetPillarTitle: 'เสาหลักที่ 3: แผนงานและพลังเครือข่ายพื้นที่ (Actionability)',
-        scoreDelta: 0
+        scoreDelta: 0,
+        addedExcerpt: addedAnyExcerpt || undefined,
+        meetsRubricCriteria: false,
+        criteriaReason: 'ข้อความที่เพิ่มยังเป็นคำอธิบายทั่วไป ยังไม่ระบุกลไกเปลี่ยนพฤติกรรมที่เป็นรูปธรรมหรือตัวชี้วัดใหม่ จึงยังไม่ส่งผลเพิ่มคะแนน'
       });
     } else if (lengthDiff < -30) {
       const delta = Math.min(2.00, Number((0.60 + Math.floor(Math.abs(lengthDiff) / 50) * 0.40).toFixed(2)));
@@ -7310,7 +7841,9 @@ export function computeProjectProposalDiff(
         impactDescription: `ตัดทอนเนื้อหาและคำอธิบายการดำเนินงานให้สั้นลง (${lengthDiff} ตัวอักษร)`,
         targetPillar: 'actionability',
         targetPillarTitle: 'เสาหลักที่ 3: แผนงานและพลังเครือข่ายพื้นที่ (Actionability)',
-        scoreDelta: -delta
+        scoreDelta: -delta,
+        meetsRubricCriteria: false,
+        criteriaReason: 'สาระสำคัญของการดำเนินงานลดลงเมื่อเทียบกับโครงการตัวตั้งต้น'
       });
     } else {
       neutralDiffs.push({
@@ -7321,7 +7854,10 @@ export function computeProjectProposalDiff(
         impactDescription: 'ปรับปรุงสำนวนหรือจัดวรรคตอนเล็กน้อยโดยไม่เปลี่ยนสาระสำคัญของโครงการ',
         targetPillar: 'actionability',
         targetPillarTitle: 'เสาหลักที่ 3: แผนงานและพลังเครือข่ายพื้นที่ (Actionability)',
-        scoreDelta: 0
+        scoreDelta: 0,
+        addedExcerpt: addedAnyExcerpt || undefined,
+        meetsRubricCriteria: false,
+        criteriaReason: 'เป็นการปรับถ้อยคำเล็กน้อยที่ยังไม่เพิ่มน้ำหนักตามเกณฑ์ Rubric 4 ด้าน คะแนนรวมจึงคงเดิม'
       });
     }
   }
@@ -7369,7 +7905,9 @@ export function computeProjectProposalDiff(
     positiveDiffs,
     negativeDiffs,
     neutralDiffs,
-    isIdentical: false
+    isIdentical: false,
+    comparedProjectName: prevName,
+    evaluatedBy: 'deterministic_engine'
   };
 }
 
@@ -7432,7 +7970,8 @@ export function buildPreSubmissionPromptPayload(
         '',
         '[หลักเกณฑ์ความเที่ยงตรงและความเป็นธรรม (Fairness & Benchmark Rule)]:',
         '1. ประเมินตามเนื้อหาจริงของข้อเสนอโครงการเทียบกับโจทย์ปัญหาและตารางเกณฑ์รูบิคอย่างเป็นกลางและเที่ยงตรง',
-        '2. ให้ข้อเสนอแนะที่จับต้องได้จริง (Actionable Suggestions) ที่เชื่อมโยงกับการแก้โจทย์ปัญหาในบริบทพื้นที่'
+        '2. ให้ข้อเสนอแนะที่จับต้องได้จริง (Actionable Suggestions) ที่เชื่อมโยงกับการแก้โจทย์ปัญหาในบริบทพื้นที่',
+        '3. ชื่อทีมกิจกรรม (เช่น กลุ่มกาแฟ) เป็นเพียงชื่อกลุ่มของผู้เข้าร่วมเท่านั้น ห้ามนำมาประกอบการตัดสินหรือคาดหวังความเชื่อมโยงกับเรื่องกาแฟ'
       ].join('\n')
     : [
         'คุณคือผู้เชี่ยวชาญระดับสูงด้านการตัดสินโครงการคุณธรรมและพฤติกรรมศาสตร์ ให้ประเมินคะแนนของโครงการที่ส่งมาว่า ' +
@@ -7595,51 +8134,83 @@ export function buildPreSubmissionPromptPayload(
           const p2 = s.pillarScores?.creative_nudge ? s.pillarScores.creative_nudge.toFixed(2) : '-';
           const p3 = s.pillarScores?.actionability ? s.pillarScores.actionability.toFixed(2) : '-';
           const p4 = s.pillarScores?.expected_impact ? s.pillarScores.expected_impact.toFixed(2) : '-';
-          return `| รอบที่ ${s.iteration} | **${s.finalScore.toFixed(2)}** | ${p1} | ${p2} | ${p3} | ${p4} | ระดับ${s.qualityTier} |`;
+          const simPct = s.projectData ? Math.round(computeProjectSimilarity(projectData, s.projectData) * 100) : 0;
+          const isChosen = s.iteration === previousSnapshot.iteration;
+          const nameShort = (s.projectData?.projectName || '-').slice(0, 40);
+          return `| รอบที่ ${s.iteration}${isChosen ? ' ⭐(แตกต่างน้อยสุด)' : ''} | ${nameShort} | ${simPct}% | **${s.finalScore.toFixed(2)}** | ${p1} | ${p2} | ${p3} | ${p4} | ระดับ${s.qualityTier} |`;
         }).join('\n')
       : '';
 
     const historySection = historyRows ? [
-      `## 3.1 ประวัติการตรวจประเมินโครงการใน Temp File ย้อนหลัง (${historySnapshots?.length} ครั้งล่าสุด)`,
-      `| รอบการตรวจ | คะแนนรวม (100) | Problem Fit (30) | Creative Nudge (25) | Actionability (25) | Expected Impact (20) | ระดับคุณภาพ |`,
-      `| :---: | :---: | :---: | :---: | :---: | :---: | :---: |`,
+      `## 3.1 ตารางเปรียบเทียบกับประวัติโครงการก่อนหน้า (${historySnapshots?.length} ครั้งล่าสุด — เลือกฉบับที่แตกต่างน้อยที่สุดเป็นฐานเทียบคะแนน)`,
+      `| รอบการตรวจ | ชื่อโครงการ | ความคล้ายกับรอบนี้ | คะแนนรวม (100) | Problem Fit (30) | Creative Nudge (25) | Actionability (25) | Expected Impact (20) | ระดับคุณภาพ |`,
+      `| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |`,
       historyRows,
       ''
     ].join('\n') : '';
 
-    const diffSection = diffAnalysis ? [
-      `## 3.2 ผลการวิเคราะห์เปรียบเทียบความแตกต่าง (Structural & Semantic Diff Analysis)`,
-      `- **ภาพรวมการเปลี่ยนแปลง:** ${diffAnalysis.summaryText}`,
-      `- **ผลต่างคะแนนตามการเปลี่ยนแปลง (Score Delta):** ${diffAnalysis.totalDelta > 0 ? `+${diffAnalysis.totalDelta.toFixed(2)}` : diffAnalysis.totalDelta.toFixed(2)} คะแนน`,
-      diffAnalysis.positiveDiffs.length > 0 ? `\n- **🟢 จุดที่ได้รับการปรับปรุงและพัฒนาขึ้น (Positive Enhancements):**\n` + diffAnalysis.positiveDiffs.map(p => `  • [${p.fieldNameThai}] ${p.impactDescription} (+${p.scoreDelta.toFixed(2)} ใน${p.targetPillarTitle})`).join('\n') : '',
-      diffAnalysis.negativeDiffs.length > 0 ? `\n- **🔴 จุดที่ตัดทอนหรือควรระวัง (Negative Regressions):**\n` + diffAnalysis.negativeDiffs.map(n => `  • [${n.fieldNameThai}] ${n.impactDescription} (${n.scoreDelta.toFixed(2)} ใน${n.targetPillarTitle})`).join('\n') : '',
-      diffAnalysis.isIdentical ? `\n- **⚖️ ความเหมือน 100%:** ข้อความโครงการเหมือนกับรอบก่อนหน้าทุกตัวอักษร คะแนนได้รับเท่าเดิมเป๊ะ` : '',
-      ''
-    ].join('\n') : '';
+    const fieldTextDiffs = previousSnapshot.projectData
+      ? extractProposalFieldDiffs(projectData, previousSnapshot.projectData)
+      : [];
+    const changedFields = fieldTextDiffs.filter((f) => f.status !== 'unchanged');
+
+    const diffSection = changedFields.length > 0
+      ? [
+          `## 3.2 รายการข้อความที่ผู้ใช้ปรับเพิ่มหรือแก้ไขใหม่ (เทียบคำต่อคำกับโครงการรอบที่ ${previousSnapshot.iteration} ที่แตกต่างน้อยที่สุด)`,
+          ...changedFields.map((cf) => {
+            const parts: string[] = [
+              `- **หัวข้อ "${cf.fieldNameThai}"** (สถานะ: ${cf.status === 'added' ? 'เพิ่มเนื้อหาใหม่' : cf.status === 'removed' ? 'ตัดเนื้อหาออก' : 'แก้ไขปรับปรุง'}, เปลี่ยนแปลง ${cf.charDelta >= 0 ? `+${cf.charDelta}` : cf.charDelta} ตัวอักษร)`
+            ];
+            if (cf.addedSegments.length > 0) {
+              parts.push(`  • 🟢 **ข้อความที่เพิ่ม/ปรับใหม่:** ${cf.addedSegments.join(' | ')}`);
+            }
+            if (cf.removedSegments.length > 0) {
+              parts.push(`  • 🔴 **ข้อความเดิมที่ถูกแก้ไข/ตัดออก:** ${cf.removedSegments.join(' | ')}`);
+            }
+            return parts.join('\n');
+          }),
+          ''
+        ].join('\n')
+      : [
+          `## 3.2 รายการข้อความที่ผู้ใช้ปรับเพิ่มหรือแก้ไขใหม่`,
+          `- **⚖️ ความเหมือน 100%:** ข้อความโครงการปัจจุบันเหมือนกับรอบที่ ${previousSnapshot.iteration} ทุกหัวข้อและทุกตัวอักษร (ไม่มีการแก้ไขเนื้อหา คะแนนต้องเท่าเดิมเป๊ะที่ ${previousSnapshot.finalScore.toFixed(2)} คะแนน)`,
+          ''
+        ].join('\n');
+
+    const chosenSimPct = previousSnapshot.projectData
+      ? Math.round(computeProjectSimilarity(projectData, previousSnapshot.projectData) * 100)
+      : 100;
 
     previousRevisionMarkdown = [
-      `# 3. ข้อมูลข้อเสนอโครงการและคะแนนจากรอบก่อนหน้า (Previous Draft & Score from Temp File - ตรวจรอบที่ ${previousSnapshot.iteration})`,
-      `- **สถานะ:** โครงการนี้เคยผ่านการตรวจสอบมาแล้ว ${previousSnapshot.iteration} ครั้ง (บันทึกไว้ใน Temp File ล่าสุด)`,
-      `- **คะแนนที่ได้ในรอบก่อนหน้า:** ${previousSnapshot.finalScore.toFixed(2)} / 100.00 คะแนน (ระดับ${previousSnapshot.qualityTier})`,
-      `- **คะแนนรายเสาหลักในรอบก่อนหน้า:**`,
-      `  • เสาหลักที่ 1 (Problem Fit): ${previousSnapshot.pillarScores?.challenge_fit ? previousSnapshot.pillarScores.challenge_fit.toFixed(2) : '-'} / 30.00 คะแนน`,
-      `  • เสาหลักที่ 2 (Creative Nudge): ${previousSnapshot.pillarScores?.creative_nudge ? previousSnapshot.pillarScores.creative_nudge.toFixed(2) : '-'} / 25.00 คะแนน`,
-      `  • เสาหลักที่ 3 (Actionability): ${previousSnapshot.pillarScores?.actionability ? previousSnapshot.pillarScores.actionability.toFixed(2) : '-'} / 25.00 คะแนน`,
-      `  • เสาหลักที่ 4 (Expected Impact): ${previousSnapshot.pillarScores?.expected_impact ? previousSnapshot.pillarScores.expected_impact.toFixed(2) : '-'} / 20.00 คะแนน`,
-      `- **สาระสำคัญโครงการฉบับก่อนหน้า (Draft #${previousSnapshot.iteration}):**`,
-      `  • ชื่อโครงการ: "${previousSnapshot.projectData.projectName}"`,
-      `  • แนวคิดกิจกรรม: ${previousSnapshot.projectData.proposalDetails.slice(0, 300)}...`,
-      `  • แผนงาน 3 ระดับ: ${previousSnapshot.projectData.activityPlan.slice(0, 200)}...`,
-      `  • ตัวชี้วัดพฤติกรรม: ${previousSnapshot.projectData.behavioralKpi || '-'}`,
+      `# 3. โครงการก่อนหน้าที่แตกต่างจากรอบนี้น้อยที่สุด (คัดเลือกจากประวัติ 5 ครั้งล่าสุด: รอบที่ ${previousSnapshot.iteration}, คล้ายกัน ${chosenSimPct}%)`,
+      `- **โครงการตัวตั้งต้นที่ใช้เทียบคะแนน:** รอบที่ ${previousSnapshot.iteration} — "${previousSnapshot.projectData.projectName}" (คล้ายกัน ${chosenSimPct}% จึงเป็นฉบับที่แตกต่างน้อยที่สุดจากประวัติไม่เกิน 5 โครงการล่าสุด)`,
+      `- **คะแนนฐานของโครงการตัวตั้งต้น (รอบที่ ${previousSnapshot.iteration}):** ${previousSnapshot.finalScore.toFixed(2)} / 100.00 คะแนน (ระดับ${previousSnapshot.qualityTier})`,
+      `- **คะแนนรายด้านของโครงการตัวตั้งต้น:**`,
+      `  • ด้านที่ 1 (challenge_fit): ${previousSnapshot.pillarScores?.challenge_fit ? previousSnapshot.pillarScores.challenge_fit.toFixed(2) : '-'} / 30.00 คะแนน`,
+      `  • ด้านที่ 2 (creative_nudge): ${previousSnapshot.pillarScores?.creative_nudge ? previousSnapshot.pillarScores.creative_nudge.toFixed(2) : '-'} / 25.00 คะแนน`,
+      `  • ด้านที่ 3 (actionability): ${previousSnapshot.pillarScores?.actionability ? previousSnapshot.pillarScores.actionability.toFixed(2) : '-'} / 25.00 คะแนน`,
+      `  • ด้านที่ 4 (expected_impact): ${previousSnapshot.pillarScores?.expected_impact ? previousSnapshot.pillarScores.expected_impact.toFixed(2) : '-'} / 20.00 คะแนน`,
+      `- **เนื้อหาฉบับเต็มของโครงการตัวตั้งต้น (รอบที่ ${previousSnapshot.iteration} — ไม่ตัดข้อความ):**`,
+      `  • ชื่อโครงการ: ${previousSnapshot.projectData.projectName || '-'}`,
+      `  • คุณธรรมเป้าหมาย: ${previousSnapshot.projectData.targetMoralVirtue || '-'}`,
+      `  • พื้นที่ดำเนินการ: ${previousSnapshot.projectData.targetArea || '-'}`,
+      `  • กลุ่มเป้าหมาย: ${previousSnapshot.projectData.targetAudience || '-'}`,
+      `  • แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม (ฉบับเดิม):`,
+      `${previousSnapshot.projectData.proposalDetails || '-'}`,
+      `  • กลไกการมีส่วนร่วม 3 ระดับ (ฉบับเดิม):`,
+      `${previousSnapshot.projectData.activityPlan || '-'}`,
+      `  • ผลลัพธ์และตัวชี้วัดพฤติกรรม (ฉบับเดิม):`,
+      `${previousSnapshot.projectData.behavioralKpi || '-'}`,
       '',
       historySection,
       diffSection,
-      `# 4. คำสั่งเปรียบเทียบพัฒนาการ (Revision Progression & Improvement Directive):`,
-      `1. ให้ AI นำข้อเสนอโครงการปัจจุบันในส่วนที่ 2 มาเปรียบเทียบกับข้อเสนอฉบับก่อนหน้าใน Temp File นี้ตามเกณฑ์ Rubric 4 เสาหลักอย่างละเอียด`,
-      `2. หากส่วนที่มีการปรับแก้ (เช่น การเพิ่มกลไก Nudge, การลงลึกรากเหง้าปัญหา, การระบุเครือข่าย 3 ประสาน, หรือตัวชี้วัดเชิงประจักษ์) ทำให้โครงการ "ดีขึ้น" -> คะแนนรอบนี้จะต้อง "สูงกว่ารอบก่อน" (${previousSnapshot.finalScore.toFixed(2)}) ตามสัดส่วนของคุณภาพที่เพิ่มขึ้น`,
-      `3. หากส่วนที่มีการปรับแก้ทำให้เนื้อหา "ด้อยลง" หรือตัดสาระสำคัญออก -> คะแนนจะต้อง "ต่ำกว่ารอบก่อน"`,
-      `4. หากไม่มีการปรับแก้เนื้อหาใด ๆ เลย (ข้อความเหมือนเดิมเป๊ะ) -> คะแนนจะต้อง "เท่าเดิมเป๊ะทุกทศนิยม" (${previousSnapshot.finalScore.toFixed(2)})`,
-      `5. ระบุข้อเสนอแนะสะท้อนพัฒนาการ ว่าจุดใดปรับปรุงดีขึ้นและจุดใดยังสามารถยกระดับเพิ่มเติมได้อีก`
+      `# 4. คำสั่งวิเคราะห์ผลกระทบของสิ่งที่ปรับเพิ่ม/แก้ไข (บังคับพิจารณาทุกจุดที่เพิ่มเข้ามาในหัวข้อ 3.2):`,
+      `1. ใช้คะแนนของโครงการรอบที่ ${previousSnapshot.iteration} (${previousSnapshot.finalScore.toFixed(2)} คะแนน) ซึ่งแตกต่างจากรอบนี้น้อยที่สุดเป็น "ฐานเทียบคะแนน"`,
+      `2. ตรวจสอบ **ทุกหัวข้อที่มีการปรับเพิ่ม/แก้ไขในหัวข้อ 3.2** โดยเฉพาะสิ่งที่ผู้ใช้เพิ่มเข้าไปใน **"แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม"** และหัวข้ออื่นๆ`,
+      `3. วิเคราะห์ทีละจุดว่า: สิ่งที่เพิ่มเข้าไปใหม่นี้ **เข้าเกณฑ์การตรวจสอบ (Rubric 4 ด้าน) ข้อใดหรือไม่ เพราะอะไร** และทำให้คะแนนด้านนั้นเพิ่มขึ้นหรือลดลงมากน้อยแค่ไหน`,
+      `4. หากสิ่งที่ปรับเพิ่มเข้ามาช่วยอธิบายเหตุผลที่ทำให้คนเปลี่ยนพฤติกรรมได้จริง แก้ปัญหาตรงจุดขึ้น ชวนภาคีชัดเจนขึ้น หรือวัดผลชัดขึ้น -> **ต้องปรับคะแนนเพิ่มขึ้นจากฐาน ${previousSnapshot.finalScore.toFixed(2)} ตามคุณค่าจริงที่เพิ่มขึ้นอย่างเป็นธรรม** (ห้ามให้คะแนนเท่าเดิมโดยไม่พิจารณาข้อความใหม่)`,
+      `5. หากสิ่งที่เพิ่มเข้าไปเป็นเพียงคำฟุ่มเฟือยที่ยังไม่เข้าเกณฑ์ Rubric -> ให้คะแนนส่วนนั้น 0.00 พร้อมอธิบายเหตุผลชัดเจนว่าทำไมจึงยังไม่เพิ่มคะแนน และหากตัดสาระสำคัญออกหรือขัดความสมจริงให้ลดคะแนนตามสัดส่วน`,
+      `6. หากข้อความเหมือนเดิม 100% ทุกหัวข้อ (ไม่มีการแก้ไขใดๆ) -> คะแนนต้องเท่าเดิมเป๊ะที่ ${previousSnapshot.finalScore.toFixed(2)} คะแนน`
     ].filter(Boolean).join('\n');
   }
 
@@ -8578,39 +9149,37 @@ export function calculateSubstantiveQualityProfile(
 }
 
 /**
- * สร้างข้อความสะท้อนมุมมองและไกด์แนวทางการพัฒนาสำหรับ Workshop (Reflective Coaching Guidance)
- * เน้นความกระชับ ตรงจุด ได้ความหมายเชิงพฤติกรรม และไม่เป็นการตัดสินถูกผิด
+ * สร้างข้อความสรุปข้อดี จุดที่ควรปรับเพิ่ม และคำแนะนำที่อ่านเข้าใจง่าย (ภาษาคนทั่วไป)
  */
 export function formatWorkshopReflectiveCoaching(
   candProfile: SubstantiveQualityProfile,
   virtueName: string,
   challengeTopic?: string
 ): string {
-  // 1. จุดเด่นเชิงกลไกพฤติกรรม (Key Strength)
+  // 1. ข้อดีที่ทำได้ดีแล้ว
   const strengthText = candProfile.strengths && candProfile.strengths.length > 0
     ? candProfile.strengths
         .filter(s => !s.includes('ร่าง') && !s.includes('คะแนน') && !s.includes('AI'))
         .slice(0, 2)
-        .join(' และ ') || 'มีโครงสร้างกิจกรรมที่สอดรับกับโจทย์พื้นที่และสะท้อนความตั้งใจในการขับเคลื่อนคุณธรรม'
-    : 'มีโครงสร้างกิจกรรมที่สอดรับกับโจทย์พื้นที่และสะท้อนความตั้งใจในการขับเคลื่อนคุณธรรม';
+        .join(' และ ') || 'วางแผนกิจกรรมได้ตรงกับปัญหาของพื้นที่และแสดงความตั้งใจช่วยคนในชุมชนชัดเจน'
+    : 'วางแผนกิจกรรมได้ตรงกับปัญหาของพื้นที่และแสดงความตั้งใจช่วยคนในชุมชนชัดเจน';
 
-  // 2. โอกาสต่อยอดในเวิร์กช็อป (Growth Opportunities)
+  // 2. จุดที่ยังขาด / น่าปรับเพิ่ม
   const cleanGaps = (candProfile.gaps || [])
     .filter(g => !g.includes('ฉบับร่าง') && !g.includes('AI') && !g.includes('คะแนน'));
 
   const growthText = cleanGaps.length > 0
     ? cleanGaps.slice(0, 2).join(' รวมถึง')
-    : 'ระบุบทบาทของภาคีเครือข่ายบวรและกลไกกำกับดูแลทางสังคมให้ครอบคลุม';
+    : 'เพิ่มชื่อหน่วยงานหรือกลุ่มในพื้นที่ที่ชวนมาร่วมทำจริง และระบุวิธีช่วยกันเตือนหรือดูแลกันในชุมชนให้ชัดขึ้น';
 
-  // 3. ก้าวถัดไปเชิงปฏิบัติการ (Actionable Next Steps)
-  const tipText = 'ร่วมกับทีมงานระบุชื่อหน่วยงาน/ชุมชนจริง แผนกิจกรรมเชิงรุก ออกแบบจุดสะกิดพฤติกรรม (Nudge) และตัวชี้วัดเชิงประจักษ์ในชีวิตประจำวันเพื่อความยั่งยืน';
+  // 3. สิ่งที่แนะนำให้ทำต่อ
+  const tipText = 'ชวนทีมเติมชื่อหน่วยงานหรือผู้นำชุมชนจริง กิจกรรมที่ทำแล้วคนเปลี่ยนนิสัยได้ง่ายขึ้น และตัวเลขเป้าหมายที่นับได้จริงภายใน 6 เดือน';
 
-  return `🌟 จุดเด่นที่พบ: ${strengthText}\n🌱 โอกาสต่อยอดใน Workshop: ${growthText}\n🎯 ก้าวถัดไปเชิงปฏิบัติการ: ${tipText}`;
+  return `🌟 ข้อดีที่ทำได้ดีแล้ว: ${strengthText}\n🌱 จุดที่ยังขาด / ควรปรับเพิ่ม: ${growthText}\n🎯 คำแนะนำขั้นตอนต่อไป: ${tipText}`;
 }
 
 /**
- * สร้างคำแนะนำสะท้อนผลและไกด์แนวทางการพัฒนาสำหรับแต่ละด้านคุณธรรม
- * เน้นการทำให้โครงการเป็นรูปธรรม และได้ประสิทธิภาพสูงสุด ไม่ใช่การตรวจเช็คหัวข้อเกณฑ์รูบิก
+ * สร้างคำแนะนำรายด้านด้วยภาษาไทยที่คนทั่วไปอ่านแล้วเข้าใจและนำไปปรับปรุงต่อได้ทันที
  */
 export function generateDimensionReflectiveCoaching(
   dim: UniversalRubricDimension,
@@ -8633,139 +9202,139 @@ export function generateDimensionReflectiveCoaching(
   const relevance = checkChallengeDomainRelevance(projectData, challengeStatement);
 
   if (relevance.isOffTopic) {
-    const mismatch = relevance.mismatchReason || `เนื้อหาโครงการไม่ตรงกับโจทย์ความท้าทาย "${challengeStatement}"`;
+    const mismatch = relevance.mismatchReason || `เนื้อหาโครงการยังไม่ตรงกับโจทย์ปัญหา "${challengeStatement}"`;
     switch (dim.virtueKey) {
       case 'challenge_fit':
         return {
           rationale: [
-            `❌ ไม่ตรงกับโจทย์ความท้าทาย: ${pName} เสนอโครงการที่ไม่สอดคล้องกับประเด็นปัญหาตามโจทย์ (${mismatch})`,
-            `🛠️ ข้อเสนอแนะเร่งด่วน: ปรับแก้สาระสำคัญของโครงการให้มุ่งเน้นการแก้ปัญหา "${challengeStatement || 'ปัญหาตามโจทย์'}" โดยตรง เจาะลึกต้นตอปัญหาและพฤติกรรมของกลุ่มเป้าหมายในโจทย์`,
-            `🚀 คำแนะนำ: การประเมินในเสาหลักนี้ให้ความสำคัญสูงสุดกับความตรงจุดในการแก้ปัญหาตามโจทย์ที่กำหนด`
+            `❌ ยังไม่ตรงกับโจทย์ปัญหาที่ตั้งไว้: ${pName} เขียนเนื้อหาไม่ตรงกับประเด็นหลัก (${mismatch})`,
+            `🛠️ วิธีแก้ที่แนะนำ: ปรับเนื้อหาให้พูดถึงการแก้ปัญหา "${challengeStatement || 'ปัญหาหลักของพื้นที่'}" โดยตรง และเล่าว่าต้นเหตุของปัญหาคืออะไร`,
+            `🚀 ทิศทางเพิ่มเติม: ด้านนี้ให้คะแนนความตรงประเด็นกับการแก้ปัญหาหลักของพื้นที่มากที่สุด`
           ].join('\n'),
-          developmentPillars: ['ปรับเปลี่ยนโครงการให้ตรงโจทย์', 'วิเคราะห์ต้นตอปัญหาตามโจทย์', 'กำหนดกลุ่มเป้าหมายให้ตรงจุด']
+          developmentPillars: ['ปรับเนื้อหาให้ตรงปัญหาหลัก', 'เล่าสาเหตุของปัญหาให้ชัด', 'ระบุกลุ่มคนที่จะช่วยแก้ให้ตรงจุด']
         };
       case 'creative_nudge':
         return {
           rationale: [
-            `⚠️ กลไก Nudge ไม่ตรงกับโจทย์: เครื่องมือสะกิดพฤติกรรมที่ระบุ ไม่ได้ถูกออกแบบมาเพื่อปรับเปลี่ยนพฤติกรรมในโจทย์ "${challengeStatement || 'ปัญหาตามโจทย์'}"`,
-            `🛠️ ข้อเสนอแนะ: ออกแบบจุดสะกิดพฤติกรรม (Nudge) หรือสถาปัตยกรรมทางเลือกที่ช่วยลดพฤติกรรมเสี่ยงตามโจทย์โดยตรง`,
-            `🚀 คำแนะนำ: หลีกเลี่ยงการนำโมเดลแก้ปัญหาอื่นมาใช้โดยไม่ปรับให้เข้ากับบริบทของปัญหาในโจทย์`
+            `⚠️ วิธีเปลี่ยนพฤติกรรมยังไม่ตรงโจทย์: กิจกรรมที่เสนอไม่ได้ออกแบบมาเพื่อช่วยแก้พฤติกรรมตามโจทย์ "${challengeStatement || 'ปัญหาหลัก'}"`,
+            `🛠️ วิธีแก้ที่แนะนำ: คิดกิจกรรมหรือตัวช่วยง่ายๆ ที่ทำให้คนในพื้นที่ลดพฤติกรรมที่เป็นปัญหาได้ทันที โดยไม่ต้องแค่จัดอบรม`,
+            `🚀 ทิศทางเพิ่มเติม: ปรับวิธีชวนให้เข้ากับนิสัยจริงของคนในพื้นที่นี้`
           ].join('\n'),
-          developmentPillars: ['ออกแบบ Nudge ให้ตรงกับโจทย์', 'สถาปัตยกรรมทางเลือกเฉพาะประเด็น', 'ลดแรงต้านพฤติกรรมเป้าหมาย']
+          developmentPillars: ['ออกแบบวิธีเปลี่ยนนิสัยให้ตรงโจทย์', 'จัดกิจกรรมที่ทำตามได้ง่าย', 'ลดความยุ่งยากในการทำตาม']
         };
       case 'actionability':
         return {
           rationale: [
-            `⚠️ เครือข่ายไม่ได้ขับเคลื่อนแก้โจทย์: แผนงานและภาคีเครือข่ายที่ระบุ ไม่ได้มุ่งเน้นการแก้ปัญหาตามโจทย์ "${challengeStatement || 'ปัญหาตามโจทย์'}"`,
-            `🛠️ ข้อเสนอแนะ: ระบุบทบาทของภาคี 3 ระดับ (นโยบาย, ผู้ปฏิบัติการ, ประชาชน) ที่มีอำนาจหน้าที่และความเกี่ยวข้องกับการแก้ปัญหาในโจทย์นี้จริง`,
-            `🚀 คำแนะนำ: สร้างข้อตกลงร่วมเฉพาะประเด็นเพื่อการทำงานจริงในพื้นที่`
+            `⚠️ แผนคนทำงานยังไม่ตรงประเด็น: หน่วยงานและคนที่ชวนมาร่วมทำยังไม่เชื่อมกับการแก้โจทย์ "${challengeStatement || 'ปัญหาหลัก'}"`,
+            `🛠️ วิธีแก้ที่แนะนำ: ระบุว่าผู้บริหาร หน่วยงานหน้างาน และชาวบ้านจะร่วมช่วยเรื่องนี้อย่างไรบ้างแบบแบ่งหน้าที่ชัดเจน`,
+            `🚀 ทิศทางเพิ่มเติม: ชวนคนที่มีส่วนเกี่ยวข้องกับปัญหาจริงๆ มาร่วมลงมือทำด้วยกัน`
           ].join('\n'),
-          developmentPillars: ['ดึงภาคีที่เกี่ยวข้องกับโจทย์ปัญหา', 'แผนงาน 3 ระดับแก้โจทย์โดยตรง', 'การขับเคลื่อนเฉพาะประเด็น']
+          developmentPillars: ['ชวนหน่วยงานที่เกี่ยวข้องจริง', 'แบ่งหน้าที่ครบ 3 ระดับ', 'ร่วมมือกันลงมือทำในพื้นที่']
         };
       case 'expected_impact':
         return {
           rationale: [
-            `⚠️ ตัวชี้วัดไม่ตรงกับโจทย์: ตัวชี้วัดความสำเร็จที่ระบุ ไม่ได้วัดผลสัมฤทธิ์ในการแก้ปัญหาตามโจทย์ "${challengeStatement || 'ปัญหาตามโจทย์'}"`,
-            `🛠️ ข้อเสนอแนะ: กำหนดตัวชี้วัดเชิงประจักษ์ (Observable Behavioral KPIs) ที่สะท้อนการลดลงของปัญหาตามโจทย์ เช่น ร้อยละกลุ่มเสี่ยงที่ลดลง`,
-            `🚀 คำแนะนำ: ต้องมีตัวเลขเป้าหมายและกรอบเวลาที่ประเมินความสำเร็จของโจทย์ความท้าทายนี้ได้จริง`
+            `⚠️ ผลลัพธ์ที่วัดยังไม่ตรงโจทย์: ตัวเลขที่ตั้งไว้ไม่ได้ใช้วัดว่าการแก้ปัญหา "${challengeStatement || 'ปัญหาหลัก'}" ดีขึ้นจริงหรือไม่`,
+            `🛠️ วิธีแก้ที่แนะนำ: ตั้งเป้าหมายเป็นตัวเลขที่มองเห็นและนับได้จริง เช่น จำนวนคนที่เปลี่ยนพฤติกรรมหรือจำนวนปัญหาที่ลดลง`,
+            `🚀 ทิศทางเพิ่มเติม: ระบุตัวเลขและช่วงเวลาให้ชัดเจนเพื่อติดตามผลได้จริง`
           ].join('\n'),
-          developmentPillars: ['ตัวชี้วัดพฤติกรรมตรงโจทย์', 'เป้าหมายตัวเลขวัดผลได้จริง', 'การติดตามผลความยั่งยืน']
+          developmentPillars: ['ตั้งเป้าหมายให้นับผลได้จริง', 'ระบุตัวเลขและเวลาชัดเจน', 'ติดตามผลต่อเนื่อง']
         };
       default:
         return {
-          rationale: `⚠️ โครงการไม่ตรงกับโจทย์ความท้าทาย: กรุณาปรับเปลี่ยนเนื้อหาให้สอดคล้องกับโจทย์ "${challengeStatement}"`,
-          developmentPillars: ['ปรับเนื้อหาให้ตรงโจทย์', 'มุ่งเน้นกลุ่มเป้าหมายตามโจทย์', 'สร้างผลลัพธ์พฤติกรรมตรงจุด']
+          rationale: `⚠️ โครงการยังไม่ตรงกับโจทย์ปัญหา: ลองปรับเนื้อหาให้มุ่งแก้ปัญหา "${challengeStatement}" โดยตรงนะครับ`,
+          developmentPillars: ['ปรับเนื้อหาให้ตรงโจทย์', 'ระบุกลุ่มเป้าหมายให้ชัด', 'วัดผลความเปลี่ยนแปลงได้จริง']
         };
     }
   }
 
   switch (dim.virtueKey) {
     case 'challenge_fit': {
-      const pillars = ['วิเคราะห์เจาะลึกต้นตอปัญหา', 'สอดรับบริบทวิถีชีวิตพื้นที่', 'แก้ปัญหาคลังปัญหาตรงจุด'];
+      const pillars = ['เข้าใจต้นเหตุปัญหาจริง', 'เข้ากับวิถีชีวิตคนในพื้นที่', 'แก้ปัญหาตรงจุด'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} สะท้อนความเข้าใจในประเด็นปัญหา "${challengeStatement || 'ปัญหาในพื้นที่'}" และความมุ่งมั่นในการแก้ไขปัญหาของ${audience}${area}`,
-        `🛠️ ข้อเสนอแนะเพื่อปรับปรุงให้ดียิ่งขึ้น: เจาะลึกถึง "ต้นตอแท้จริง (Root Cause)" ของพฤติกรรมกลุ่มเป้าหมาย มากกว่าแค่การแก้ไขอาการปลายเหตุ โดยระบุให้ชัดเจนว่าทำไมปัญหาในคลังปัญหาจึงยังคงอยู่ และแนวคิดของโครงการจะเข้าไปปลดล็อกกลไกเชิงพฤติกรรมนี้ได้อย่างไร`,
-        `🚀 สู่ประสิทธิผลสูงสุด: ดึงบริบททางสังคม วิถีชีวิต หรือภูมิปัญญาท้องถิ่นเฉพาะของ${area || 'พื้นที่'} มาเป็นแรงขับเคลื่อนให้การแก้ปัญหาตรงจุดและแนบเนียนกับชีวิตประจำวัน`
+        `🔍 จุดเด่นที่เห็น: ${pName} แสดงให้เห็นว่าทีมเข้าใจปัญหา "${challengeStatement || 'ในพื้นที่'}" และตั้งใจช่วย${audience}${area}จริง`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: ลองอธิบายเพิ่มให้ชัดว่า "ทำไมปัญหานี้ถึงยังแก้ไม่ได้เสียที" แล้วโครงการของเราจะเข้าไปแก้ที่ต้นเหตุตรงนั้นยังไง ไม่ใช่แค่แก้ปลายเหตุ`,
+        `🚀 คำแนะนำเพิ่มเติม: หยิบวิถีชีวิตจริงหรือจุดเด่นของคน${area || 'ในพื้นที่'}มาใช้ในการออกแบบ จะทำให้แก้ปัญหาได้เนียนและได้ผลมากขึ้น`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'creative_nudge': {
-      const pillars = ['สถาปัตยกรรมทางเลือก Nudge', 'หลีกเลี่ยงการอบรมแบบเดิม', 'บรรทัดฐานทางสังคม Social Norms'];
+      const pillars = ['ปรับวิธีให้ทำตามง่าย', 'ลดการจัดอบรมแบบเดิม', 'ใช้พลังกลุ่มเพื่อนช่วยเตือนกัน'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} มีความคิดริเริ่มและไอเดียเชิงบวกในการสร้างแรงบันดาลใจให้แก่${audience}`,
-        `🛠️ ข้อเสนอแนะเพื่อปรับปรุงให้ดียิ่งขึ้น: หลีกเลี่ยงรูปแบบการจัดอบรม บรรยาย หรือสัมมนาแบบดั้งเดิม ให้เปลี่ยนมาใช้ "กลไกสะกิดพฤติกรรม (Behavioral Nudge)" เช่น การปรับสภาพแวดล้อมให้การทำความดีหรือพฤติกรรมที่ถูกต้องทำได้ง่าย สะดวก ไร้แรงต้าน และมองเห็นชัดเจนในชีวิตประจำวัน`,
-        `🚀 สู่ประสิทธิผลสูงสุด: นำพลังบรรทัดฐานทางสังคม (Social Norms) หรือระบบยกย่องชื่นชมแบบ Peer-to-Peer มาเสริมสร้างแรงกระตุ้นเชิงบวกโดยไม่ต้องพึ่งพาการบังคับ`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีไอเดียตั้งต้นที่ดีในการชวน${audience}หันมาเปลี่ยนแปลงตัวเอง`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: แทนที่จะเน้นจัดอบรม นั่งฟังบรรยาย หรือแจกใบปลิว ลองเปลี่ยนเป็นกิจกรรมหรือจัดสภาพแวดล้อมให้ทำดีได้ง่าย สะดวก และเห็นผลทันตาในชีวิตประจำวัน`,
+        `🚀 คำแนะนำเพิ่มเติม: เพิ่มการให้คำชม การยกย่องคนทำดี หรือให้เพื่อนช่วยเตือนกันในกลุ่ม จะช่วยให้คนอยากทำต่อเนื่องโดยไม่ต้องบังคับ`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'actionability': {
-      const pillars = ['กลไก 3 ประสาน (บวร/อปท.)', 'แผนขับเคลื่อน 3 ระดับ', 'พึ่งพาตนเองด้วยทุนพื้นที่'];
+      const pillars = ['ร่วมมือทั้ง 3 ระดับ', 'บ้าน-วัด/โรงเรียน-ชุมชนช่วยกัน', 'ทำต่อได้เองระยะยาว'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} แสดงความตั้งใจในการประสานความร่วมมือและการมีส่วนร่วมใน${area}`,
-        `🛠️ ข้อเสนอแนะเพื่อปรับปรุงให้ดียิ่งขึ้น: ระบุบทบาทการขับเคลื่อนให้ครอบคลุม "3 ระดับ" อย่างชัดเจน (ระดับ 1 นโยบาย/ผู้นำ, ระดับ 2 ผู้ปฏิบัติการ/แกนนำ, และระดับ 3 ประชาชน/ชุมชน) และดึงพลังเครือข่าย 3 ประสาน (บ้าน-วัด/ศาสนสถาน-โรงเรียน/อปท.) ร่วมเป็นเจ้าภาพปฏิบัติการจริง`,
-        `🚀 สู่ประสิทธิผลสูงสุด: ใช้ประโยชน์จากทุนทางสังคม ทุนมนุษย์ และทรัพยากรที่มีอยู่แล้วในพื้นที่ เพื่อให้โครงการสามารถดำเนินการต่อเนื่องได้จริงและพึ่งพาตนเองได้อย่างยั่งยืน`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีความตั้งใจชวนคนใน${area}มาร่วมมือกันทำโครงการ`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: ระบุหน้าที่ของคนทำงานให้ครบทั้ง 3 กลุ่มให้ชัดเจน คือ 1) ผู้ใหญ่หรือผู้นำระดับนโยบาย 2) ทีมทำงานหน้างานหรือแกนนำ และ 3) ชาวบ้านหรือคนในชุมชน พร้อมระบุชื่อบ้าน วัด โรงเรียน หรือ อปท. ที่จะมาร่วมลงมือทำจริง`,
+        `🚀 คำแนะนำเพิ่มเติม: ดึงคนเก่งและของที่มีอยู่แล้วในพื้นที่มาช่วย จะทำให้โครงการเดินหน้าต่อได้เองแม้หมดช่วงแข่งขันแล้ว`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'expected_impact': {
-      const pillars = ['ตัวชี้วัดพฤติกรรมเชิงประจักษ์', 'การประเมินผลก่อน-หลัง', 'ความยั่งยืนของพฤติกรรมใหม่'];
+      const pillars = ['ตัวเลขที่นับผลได้จริง', 'เทียบผลก่อนทำ-หลังทำ', 'นิสัยใหม่ติดตัวถาวร'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} มีเป้าหมายที่มุ่งหวังให้เกิดการเปลี่ยนแปลงเชิงบวกและการลดปัญหาในคลังปัญหาของจังหวัด`,
-        `🛠️ ข้อเสนอแนะเพื่อปรับปรุงให้ดียิ่งขึ้น: กำหนดตัวชี้วัดความสำเร็จให้เป็น "ตัวชี้วัดเชิงพฤติกรรมที่สังเกตและวัดผลได้จริง (Observable Behavioral KPIs)" โดยมีตัวเลขหรือสัดส่วนร้อยละเป้าหมายที่ชัดเจน (เช่น ร้อยละของผู้สวมหมวกนิรภัยเพิ่มขึ้น หรือปริมาณขยะลดลง...) แทนการวัดเพียงจำนวนผู้เข้าร่วมกิจกรรม`,
-        `🚀 สู่ประสิทธิผลสูงสุด: วางกลไกติดตามผลต่อเนื่องหลังเสร็จสิ้นกิจกรรม และจัดตั้งกติกาประชาคมเพื่อรักษาระดับพฤติกรรมใหม่ให้กลายเป็นวิถีปฏิบัติถาวรของชุมชน`
+        `🔍 จุดเด่นที่เห็น: ${pName} ตั้งเป้าหมายอยากเห็นการเปลี่ยนแปลงที่ดีขึ้นและลดปัญหาในจังหวัดได้จริง`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: เปลี่ยนจากนับแค่ "จำนวนคนมาร่วมงาน" มาเป็นนับ "พฤติกรรมที่เปลี่ยนไปจริง" พร้อมใส่ตัวเลขเป้าหมายให้ชัด (เช่น คนใส่หมวกกันน็อกเพิ่มขึ้นกี่เปอร์เซ็นต์ หรือขยะลดลงกี่กิโลกรัมใน 6 เดือน)`,
+        `🚀 คำแนะนำเพิ่มเติม: วางแผนติดตามดูผลหลังจบกิจกรรม และตั้งกติกาชุมชนเล็กๆ ร่วมกัน เพื่อให้นิสัยใหม่ยังคงอยู่ต่อไปได้นานๆ`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'discipline': {
-      const pillars = ['กติกาประชาคมร่วม', 'จุดสะกิดพฤติกรรม (Nudge)', 'ตัวชี้วัดพฤติกรรมเชิงประจักษ์'];
+      const pillars = ['กติการ่วมกันในพื้นที่', 'จุดช่วยเตือนให้ทำตามง่าย', 'ติดตามผลเป็นประจำ'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} มีฐานคิดที่ดีในการสร้างจิตสำนึกวินัยและความรับผิดชอบต่อส่วนรวมแก่${audience}`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: ยกระดับสู่การร่าง "ข้อตกลงร่วม/ธรรมนูญพื้นที่" ที่ทุกคนมีส่วนร่วมกำหนด พร้อมปรับสภาพแวดล้อมจัดจุดแจ้งเตือนเชิงบวก (Nudge) หรือสิ่งอำนวยความสะดวกที่ลดแรงต้าน เพื่อให้การเคารพวินัยทำได้ง่ายในชีวิตประจำวัน`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: กำหนดสถิติตัวชี้วัดการเคารพกติการายสัปดาห์ที่วัดผลได้จริง และสร้างกลไกเพื่อนช่วยเตือนเพื่อนเพื่อรักษาพฤติกรรมต่อเนื่องถาวร`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีความตั้งใจดีในการชวน${audience}ช่วยกันรักษาวินัยและรับผิดชอบต่อส่วนรวม`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: ลองช่วยกันตั้ง "กติการ่วมของชุมชน/กลุ่ม" ที่ทุกคนเห็นด้วย พร้อมจัดป้ายเตือน จุดสังเกต หรือวิธีที่ช่วยให้ทำตามกติกาได้ง่ายในชีวิตประจำวัน`,
+        `🚀 คำแนะนำเพิ่มเติม: เก็บสถิติรายสัปดาห์ว่าทำตามกติกากันได้มากขึ้นแค่ไหน และให้เพื่อนในกลุ่มคอยเตือนกันด้วยความหวังดี`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'honesty': {
-      const pillars = ['ความโปร่งใสตรวจสอบได้', 'เครือข่ายเฝ้าระวังทางสังคม', 'วัฒนธรรมความซื่อตรง'];
+      const pillars = ['เปิดเผยโปร่งใส ตรวจสอบได้', 'ชุมชนช่วยกันสอดส่อง', 'ยึดมั่นความซื่อตรง'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} สะท้อนความตั้งใจที่ดีในการปลูกฝังความซื่อสัตย์สุจริตและการเคารพสิทธิผู้อื่น${area}`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: วางระบบเปิดเผยข้อมูลการดำเนินงานและงบประมาณอย่างโปร่งใสที่ประชาชนเข้าถึงได้ง่าย พร้อมเปิดช่องทางรับฟังความคิดเห็นและแจ้งข้อสังเกตที่ปลอดภัย เพื่อป้องกันผลประโยชน์ทับซ้อน`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: ผสานบทบาทผู้นำและแกนนำกลุ่มให้เป็นแบบอย่างความซื่อสัตย์ พร้อมสร้างบรรทัดฐานทางสังคมที่ยกย่องคนทำดีเพื่อสร้างความเชื่อมั่นระยะยาว`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีจุดยืนที่ดีในการส่งเสริมความซื่อสัตย์สุจริตและไม่เอาเปรียบกัน${area}`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: เพิ่มช่องทางเปิดเผยข้อมูลการทำงานและค่าใช้จ่ายให้คนทั่วไปดูเข้าใจง่าย และมีช่องทางแจ้งปัญหาหรือแสดงความเห็นได้อย่างปลอดภัย`,
+        `🚀 คำแนะนำเพิ่มเติม: ชวนผู้นำและคนทำงานในพื้นที่ทำเป็นแบบอย่างที่ดี พร้อมยกย่องคนที่กล้าทำในสิ่งที่ถูกต้องเพื่อสร้างความเชื่อมั่นระยะยาว`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'volunteer': {
-      const pillars = ['ระบบเกื้อกูลต่อเนื่อง', 'พลังเครือข่ายบวร', 'การมีส่วนร่วมของเยาวชน'];
+      const pillars = ['ช่วยกันต่อเนื่อง', 'เครือข่ายบ้าน-วัด-โรงเรียน', 'เปิดโอกาสคนรุ่นใหม่ร่วมทำ'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} เปี่ยมด้วยพลังความร่วมมือและความเสียสละเพื่อประโยชน์ส่วนรวมของ${audience}`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: พัฒนากิจกรรมจิตอาสาให้เป็น "ระบบบันทึกความดีหรือธนาคารเวลา (Time Bank)" ที่เอื้อให้เกิดการแลกเปลี่ยนความช่วยเหลือต่อเนื่อง และดึงพลัง 3 ประสาน (บวร: บ้าน วัด/ศาสนสถาน โรงเรียน/อปท.) ร่วมเป็นเจ้าภาพ`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: กระจายบทบาทให้กลุ่มคนรุ่นใหม่และเยาวชนเป็นผู้ออกแบบกิจกรรมหลัก เพื่อสร้างแกนนำจิตอาสารุ่นใหม่ที่ขับเคลื่อนชุมชนได้อย่างยั่งยืน`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีพลังน้ำใจและความเสียสละของ${audience}ที่อยากทำเพื่อส่วนรวม`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: ต่อยอดกิจกรรมจิตอาสาให้เป็นระบบที่ผลัดเปลี่ยนกันมาช่วยได้เรื่อยๆ เช่น ระบบสะสมชั่วโมงทำความดีไว้แลกความช่วยเหลือยามจำเป็น และดึงบ้าน วัด โรงเรียน มาร่วมเป็นเจ้าภาพ`,
+        `🚀 คำแนะนำเพิ่มเติม: เปิดโอกาสให้เยาวชนและคนรุ่นใหม่มาช่วยคิดช่วยทำหลัก จะได้มีคนสืบทอดงานอาสาในพื้นที่ต่อไปนานๆ`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'gratitude': {
-      const pillars = ['พื้นที่เชื่อมร้อยสองวัย', 'ระบบดูแลกลุ่มเปราะบาง', 'การอนุรักษ์รากเหง้าท้องถิ่น'];
+      const pillars = ['กิจกรรมเชื่อมเด็กกับผู้ใหญ่', 'ช่วยกันดูแลผู้สูงอายุ', 'สืบสานเรื่องดีๆ ในถิ่น'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} สะท้อนเจตนารมณ์อันดีในการตอบแทนคุณค่าผู้มีพระคุณและสร้างความเกื้อกูลในชุมชน`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: สร้างพื้นที่กิจกรรมร่วมกันระหว่างผู้สูงวัยและเด็ก/เยาวชน (Intergenerational Bonding) เพื่อถ่ายทอดภูมิปัญญา และจัดระบบเพื่อนบ้านเยี่ยมเยียนดูแลสุขภาพผู้สูงวัยอย่างสม่ำเสมอในวิถีชีวิตจริง`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: บรรจุการดูแลเกื้อกูลผู้มีคุณูปการและการฟื้นฟูสิ่งแวดล้อมท้องถิ่นไว้ในแผนชุมชน เพื่อสร้างสายสัมพันธ์ที่มั่นคงและสืบสานอย่างยั่งยืน`
+        `🔍 จุดเด่นที่เห็น: ${pName} มีความตั้งใจดีในการตอบแทนบุญคุณและดูแลผู้สูงวัยในชุมชน`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: จัดกิจกรรมให้เด็ก เยาวชน และผู้สูงอายุได้มาทำร่วมกันบ่อยๆ เพื่อแลกเปลี่ยนความรู้และความอบอุ่น รวมถึงมีเพื่อนบ้านคอยแวะเวียนดูแลสุขภาพผู้สูงอายุที่อยู่ลำพัง`,
+        `🚀 คำแนะนำเพิ่มเติม: ใส่กิจกรรมดูแลผู้สูงวัยและการรักษาของดีประจำท้องถิ่นไว้ในแผนชุมชน เพื่อให้ลูกหลานช่วยกันสานต่อได้ยาวๆ`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
 
     case 'sufficiency': {
-      const pillars = ['ลดรายจ่ายสร้างความคุ้มค่า', 'กองทุนสวัสดิการหมุนเวียน', 'ความยั่งยืนพึ่งตนเองได้'];
+      const pillars = ['ลดรายจ่ายให้เห็นผลจริง', 'กองทุนหมุนเวียนในกลุ่ม', 'อยู่ได้ด้วยตัวเองระยะยาว'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} มีแนวคิดการใช้ทรัพยากรอย่างคุ้มค่าและการเสริมสร้างความเข้มแข็งในการพึ่งพาตนเอง`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: ขยายผลสู่กิจกรรมลดรายจ่ายครัวเรือนที่จับต้องได้จริง (เช่น การคัดแยกขยะเพื่อกองทุนสวัสดิการ หรือการทำบัญชีครัวเรือน) พร้อมจัดตั้งกลุ่มสัจจะออมทรัพย์ที่บริหารจัดการโปร่งใส`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: ออกแบบโมเดลหมุนเวียนผลประโยชน์ในพื้นที่ เพื่อให้โครงการสามารถดำเนินงานต่อได้มั่นคงด้วยตนเองแม้สิ้นสุดระยะเวลางบประมาณ`
+        `🔍 จุดเด่นที่เห็น: ${pName} เน้นการใช้สิ่งที่มีอยู่ให้คุ้มค่าและช่วยให้คนในพื้นที่พึ่งพาตัวเองได้`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: เพิ่มกิจกรรมลดรายจ่ายที่จับต้องได้ในบ้าน เช่น เอาขยะมาออมเป็นเงิน ทำบัญชีรายรับรายจ่ายง่ายๆ หรือรวมกลุ่มออมทรัพย์เล็กๆ ที่ทุกคนตรวจสอบยอดเงินได้`,
+        `🚀 คำแนะนำเพิ่มเติม: ออกแบบวิธีหมุนเวียนผลประโยชน์ให้อยู่ได้ด้วยตัวเอง แม้ไม่มีงบสนับสนุนเพิ่มเติมโครงการก็ยังเดินต่อได้`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
@@ -8773,11 +9342,11 @@ export function generateDimensionReflectiveCoaching(
     default: {
       const rawVirtue = dim.virtueTitle.split(':')[1]?.trim() || dim.virtueTitle;
       const cleanVirtue = rawVirtue.split('(')[0]?.trim().replace(/^ด้าน/, '').trim() || 'คุณธรรม';
-      const pillars = ['กลไกปฏิบัติการรูปธรรม', 'ปรับสภาพแวดล้อมพฤติกรรม', 'การสร้างความยั่งยืน'];
+      const pillars = ['วิธีทำที่เห็นภาพชัด', 'ปรับแวดล้อมให้ทำตามง่าย', 'ทำต่อเนื่องได้จริง'];
       const rationale = [
-        `🔍 มุมมองสะท้อน: ${pName} มีจุดเริ่มต้นที่ดีในการริเริ่มขับเคลื่อนด้าน${cleanVirtue}ในพื้นที่`,
-        `🛠️ ไกด์พัฒนาสู่รูปธรรม: ออกแบบกติกาข้อตกลงร่วมในพื้นที่ และจัดสภาพแวดล้อมที่ช่วยสะกิดใจให้เกิดพฤติกรรมเชิงบวกได้ง่ายในชีวิตประจำวัน`,
-        `🚀 สู่ประสิทธิภาพสูงสุด: กำหนดตัวชี้วัดความเปลี่ยนแปลงเชิงพฤติกรรมที่ชัดเจน และสร้างเครือข่ายความร่วมมือเพื่อความต่อเนื่องถาวร`
+        `🔍 จุดเด่นที่เห็น: ${pName} เริ่มต้นเรื่อง${cleanVirtue}ในพื้นที่ได้ดีและน่าสนใจ`,
+        `🛠️ จุดที่ปรับให้ดีขึ้นได้อีก: เพิ่มกติกาง่ายๆ ที่ทุกคนตกลงร่วมกัน และจัดสภาพแวดล้อมให้ลงมือทำดีได้สะดวกในชีวิตประจำวัน`,
+        `🚀 คำแนะนำเพิ่มเติม: ตั้งเป้าหมายตัวเลขที่วัดผลความเปลี่ยนแปลงได้ชัดเจน และชวนคนในพื้นที่มาร่วมดูแลต่อยอดไปด้วยกัน`
       ].join('\n');
       return { rationale, developmentPillars: pillars };
     }
@@ -9187,21 +9756,31 @@ export function computeStringSimilarity(s1: string = '', s2: string = ''): numbe
 }
 
 export function computeProjectSimilarity(
-  p1: { projectName?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string },
-  p2: { projectName?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string }
+  p1: { projectName?: string; targetMoralVirtue?: string; targetArea?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string },
+  p2: { projectName?: string; targetMoralVirtue?: string; targetArea?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string }
 ): number {
   if (isProjectExactMatch(p1, p2)) {
     return 1.0;
   }
 
   const nameSim = computeStringSimilarity(normalizeProposalText(p1.projectName), normalizeProposalText(p2.projectName));
+  const virtueSim = computeStringSimilarity(normalizeProposalText(p1.targetMoralVirtue), normalizeProposalText(p2.targetMoralVirtue));
+  const areaSim = computeStringSimilarity(normalizeProposalText(p1.targetArea), normalizeProposalText(p2.targetArea));
   const detailsSim = computeStringSimilarity(normalizeProposalText(p1.proposalDetails), normalizeProposalText(p2.proposalDetails));
   const planSim = computeStringSimilarity(normalizeProposalText(p1.activityPlan), normalizeProposalText(p2.activityPlan));
   const kpiSim = computeStringSimilarity(normalizeProposalText(p1.behavioralKpi), normalizeProposalText(p2.behavioralKpi));
   const audSim = computeStringSimilarity(normalizeProposalText(p1.targetAudience), normalizeProposalText(p2.targetAudience));
 
-  // Weighted average: details (30%), plan (30%), kpi (25%), audience (10%), name (5%)
-  return Number((nameSim * 0.05 + detailsSim * 0.30 + planSim * 0.30 + kpiSim * 0.25 + audSim * 0.10).toFixed(4));
+  // Weighted average across all Section 2 fields: details (34%), plan (24%), kpi (20%), audience (8%), name (6%), area (4%), virtue (4%)
+  return Number((
+    detailsSim * 0.34 +
+    planSim * 0.24 +
+    kpiSim * 0.20 +
+    audSim * 0.08 +
+    nameSim * 0.06 +
+    areaSim * 0.04 +
+    virtueSim * 0.04
+  ).toFixed(4));
 }
 
 export interface BestMatchingSnapshotResult {
@@ -9212,7 +9791,7 @@ export interface BestMatchingSnapshotResult {
 }
 
 export function findBestMatchingPriorSnapshot(
-  current: { projectName?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string },
+  current: { projectName?: string; targetMoralVirtue?: string; targetArea?: string; proposalDetails?: string; activityPlan?: string; behavioralKpi?: string; targetAudience?: string },
   snapshots: TempEvaluationSnapshot[] = []
 ): BestMatchingSnapshotResult | null {
   if (!snapshots || snapshots.length === 0) return null;
@@ -10244,19 +10823,36 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
     keyPrefix: `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}`
   });
 
-  const systemPrompt = `คุณคือคณะกรรมการผู้เชี่ยวชาญการตัดสินการแข่งขัน Hackathon ศูนย์คุณธรรม (องค์การมหาชน) (Moral Innovation Hackathon Expert Judge)
-หน้าที่ของคุณคืออ่านข้อเสนอโครงการของผู้เข้าแข่งขันอย่างละเอียด และประเมินให้คะแนนตามเกณฑ์ Rubric 4 เสาหลักอย่างเที่ยงตรง เป็นธรรม พร้อมระบุเหตุผลและคำวิจารณ์เชิงสร้างสรรค์
+  const systemPrompt = `คุณคือพี่เลี้ยงผู้เชี่ยวชาญในการตัดสินโครงการ Hackathon ของศูนย์คุณธรรม (องค์การมหาชน)
+หน้าที่ของคุณคืออ่านข้อเสนอโครงการอย่างละเอียด ประเมินให้คะแนนตามเกณฑ์ Rubric 4 ด้านอย่างยุติธรรม โดยดูจากการแก้โจทย์ปัญหาที่ตั้งไว้เป็นหลัก (ไม่นำชื่อทีมหรือกลุ่มกาแฟของผู้เข้าร่วมมาเกี่ยวข้องกับการตัดสิน และห้ามคาดหวังความเชื่อมโยงกับเรื่องกาแฟ) แล้วสรุปข้อดี จุดที่ยังขาด และคำแนะนำการปรับปรุงให้ทีมงานนำไปแก้ต่อได้ทันที
 
-[เกณฑ์ Rubric 4 เสาหลัก (100 คะแนนเต็ม)]:
-1. เสาหลักที่ 1 (challenge_fit): การตอบโจทย์ปัญหาพื้นที่ (เต็ม 30 คะแนน)
-2. เสาหลักที่ 2 (creative_nudge): นวัตกรรมและกลไกสะกิดพฤติกรรม (เต็ม 25 คะแนน)
-3. เสาหลักที่ 3 (actionability): แผนงานและความเป็นไปได้ 3 ระดับ (เต็ม 25 คะแนน)
-4. เสาหลักที่ 4 (expected_impact): ตัวชี้วัดการเปลี่ยนแปลงพฤติกรรม (เต็ม 20 คะแนน)
+[กฎสำคัญเรื่องภาษาและการอธิบาย (ต้องอ่านง่าย เข้าใจได้ทันที)]:
+1. ใช้ **ภาษาไทยเป็นหลักทั้งหมด** ด้วยภาษากึ่งทางการที่เป็นมิตร ตรงไปตรงมา อ่านง่ายเหมือนพี่เลี้ยงกำลังคุยแนะนำทีมอยู่ตรงหน้า คนทั่วไปอ่านรอบเดียวเข้าใจได้เลย
+2. **ห้ามใช้ศัพท์ภาษาอังกฤษทับศัพท์** (เช่น ห้ามคำว่า Nudge, KPI, Behavior, Root Cause, Choice Architecture, Social Norms, Impact, Feedback, Baseline ฯลฯ) และ **ห้ามใช้ภาษาราชการหรือศัพท์วิชาการที่เข้าใจยาก** (เช่น เลี่ยงคำว่า "บูรณาการเชิงประจักษ์", "กลไกสะกิดพฤติกรรมเชิงระบบ", "สัมฤทธิ์ผล")
+3. เวลาอธิบาย **ข้อดี (strengths)**, **ข้อเสีย/จุดที่ควรแก้ (growthOpportunities)**, **คำแนะนำ (actionableNextSteps)** และ **เหตุผลรายด้าน (dimensionRationales)** ให้บอกแบบเห็นภาพชัดเจนว่าส่วนไหนทำได้ดีแล้ว ส่วนไหนยังขาดอะไร และควรเพิ่มอะไรเข้าไป (เช่น แนะนำให้เติมจำนวนคน หรือระบุวิธีชวนคนในชุมชนแบบง่ายๆ)
 
-[กฎเหล็กด้านความเป็นไปได้และความสมจริง (Project Feasibility Rules)]:
-- หากโครงการระบุกรอบเวลาสั้นเกินจริง (< 30 วัน เช่น 1 วัน, 3 วัน) หรือยาวเกินไป (>= 3 ปี) ให้หักคะแนน 20 คะแนนทันที
-- หากตั้งเป้าหมายปาฏิหาริย์ 100%, ลดปัญหาเป็นศูนย์ถาวร, อุบัติเหตุเป็นศูนย์ ให้หักคะแนน 20 คะแนนทันที
-- หากกลุ่มเป้าหมายไม่สมจริง (มากกว่าประชากรจังหวัด หรือน้อยกว่า 5 คน) ให้หักคะแนน 20 คะแนนทันที
+[เกณฑ์การให้คะแนน 4 ด้าน (100 คะแนนเต็ม)]:
+1. ด้านที่ 1 (challenge_fit): ความตรงจุดกับการแก้ปัญหาในพื้นที่ (เต็ม 30 คะแนน)
+2. ด้านที่ 2 (creative_nudge): ความคิดสร้างสรรค์และวิธีช่วยปรับเปลี่ยนพฤติกรรมคน (เต็ม 25 คะแนน)
+3. ด้านที่ 3 (actionability): แผนการทำงานจริงและการร่วมมือกันทั้ง 3 ระดับ (เต็ม 25 คะแนน)
+4. ด้านที่ 4 (expected_impact): ผลลัพธ์ที่คาดหวังและสิ่งที่วัดผลได้จริง (เต็ม 20 คะแนน)
+
+[กฎการตรวจความสมจริงของโครงการ (ห้ามสับสนระหว่างความถี่กับระยะเวลารวม)]:
+- **แยกความถี่กิจกรรมออกจากระยะเวลารวมของโครงการเสมอ**: คำบอกความถี่ เช่น *"อย่างน้อย 4 วันต่อสัปดาห์ ตลอดช่วง 6 เดือน"*, *"สัปดาห์ละ 2 ครั้ง"*, *"วันละ 20 บาท"*, *"อบรม 2 วัน"* เป็น **ความถี่หรือกิจกรรมย่อยที่สมเหตุสมผล ห้ามหักคะแนนเด็ดขาด**
+- หักคะแนน 20 คะแนนเฉพาะเมื่อพบปัญหาที่ชัดเจนจริง ได้แก่:
+  1) **ระยะเวลารวมทั้งโครงการ** สั้นเกินจริง (< 30 วัน เช่น ดำเนินโครงการทั้งสิ้น 3 วันจบ) หรือยาวเกินไป (>= 3 ปี)
+  2) ตั้งเป้าหมายปาฏิหาริย์ 100% เช่น สำเร็จ 100%, ลดปัญหาเหลือศูนย์ถาวร, ไม่มีอุบัติเหตุเลยแม้แต่ครั้งเดียว
+  3) จำนวนกลุ่มเป้าหมายไม่สมจริง (มากกว่าประชากรทั้งจังหวัด หรือน้อยกว่า 5 คน)
+- **กฎเหล็กการอธิบายเมื่อพบข้อความไม่สมเหตุสมผล**: ใน \`feasibility.issues[]\` ทุกข้อ **ต้องระบุชื่อหัวข้อต้นทาง (\`sourceField\`)** และ **ยกมาทั้งประโยคและทั้งเนื้อหาของหัวข้อที่มีปัญหา (\`quotedSentence\` และ \`fullSectionText\`)** พร้อมอธิบายชัดเจนว่าเพราะเหตุใดประโยคนั้นจึงไม่สมเหตุสมผล (ห้ามตัดมาแค่คำสั้นๆ ลอยๆ เช่น "4 วัน" โดยไม่มีที่มา)
+
+[หัวข้อพิเศษ: การวิเคราะห์สิ่งที่ปรับเพิ่ม/แก้ไขเทียบกับโครงการก่อนหน้าที่แตกต่างน้อยที่สุด (เมื่อมีหัวข้อ 3 ในข้อมูลที่ส่งมา)]:
+- หากมี "โครงการก่อนหน้าที่แตกต่างจากรอบนี้น้อยที่สุด" (คัดมาจากประวัติ 5 ครั้งล่าสุด) ให้อ้างอิงคะแนนของโครงการนั้นเป็นฐานตั้งต้น แล้วตรวจสอบ **ทุกสิ่งที่ผู้ใช้เพิ่มหรือปรับแก้ใหม่** ในหัวข้อ 3.2 (โดยเฉพาะใน "แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม" และหัวข้ออื่นๆ)
+- วิเคราะห์ทีละจุดในช่อง \`revisionChangeAnalysis.changeItems\` ว่า:
+  1. ผู้ใช้เพิ่มหรือปรับแก้อะไรเข้ามา (\`addedOrModifiedContent\`)
+  2. สิ่งที่เพิ่มเข้ามานั้น **เข้าเกณฑ์การตรวจสอบด้านใดหรือไม่ เพราะเหตุใด** (\`meetsCriteria\`, \`targetPillar\`, \`criteriaReason\`)
+  3. ส่งผลให้คะแนนด้านนั้นเพิ่ม/ลดลงกี่คะแนน (\`scoreImpact\` เช่น +2.5, +1.0, 0, -1.5)
+- สรุปใน \`revisionChangeAnalysis.overallImpactOnTotalScore\` ว่าการปรับเพิ่มทั้งหมดส่งผลต่อคะแนนรวมอย่างไรเมื่อเทียบกับฐานคะแนนเดิม
+- **กฎความยุติธรรม**: หากผู้ใช้เพิ่มแนวคิดโครงการหรือเหตุผลที่ช่วยให้คนเปลี่ยนพฤติกรรมได้ดีขึ้นจริงและเข้าเกณฑ์ ต้องปรับคะแนนรวมเพิ่มขึ้นจากคะแนนฐานเดิมอย่างสมเหตุสมผล (ห้ามคงคะแนนเท่าเดิมโดยละเลยเนื้อหาที่เพิ่ม) แต่หากไม่มีการแก้ข้อความเลย (เหมือนเดิม 100%) คะแนนรวมต้องเท่ากับคะแนนฐานเดิมเป๊ะ
 
 [การตอบกลับเป็น JSON STRICT]:
 ตอบกลับเป็น JSON ที่ถูกต้องตามโครงสร้างนี้เท่านั้น (ห้ามใส่ Markdown code block หรือข้อความอื่นนอก JSON):
@@ -10274,18 +10870,43 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
   "feasibility": {
     "isFeasible": true,
     "penaltyScore": 0,
-    "issues": []
+    "issues": [
+      {
+        "type": "unrealistic_timeline",
+        "title": "สรุปประเด็นที่ไม่สมเหตุสมผล",
+        "sourceField": "ชื่อหัวข้อต้นทาง เช่น ผลลัพธ์ที่คาดหวัง หรือ แนวคิดโครงการ",
+        "quotedSentence": "ยกทั้งประโยค/ข้อย่อยที่มีปัญหามาแบบเต็มๆ",
+        "fullSectionText": "ยกเนื้อหาทั้งหัวข้อที่มีปัญหามาแสดงบริบท",
+        "description": "อธิบายเหตุผลชัดเจนว่าทำไมประโยค/หัวข้อนี้จึงไม่สมเหตุสมผลหรือเกินจริง",
+        "recommendation": "คำแนะนำวิธีปรับแก้ให้สมเหตุสมผล"
+      }
+    ]
   },
   "reflectiveCoaching": {
-    "strengths": ["จุดเด่นที่ 1", "จุดเด่นที่ 2"],
-    "growthOpportunities": ["โอกาสพัฒนาที่ 1", "โอกาสพัฒนาที่ 2"],
-    "actionableNextSteps": "คำแนะนำก้าวถัดไป"
+    "strengths": ["ข้อดีข้อที่ 1 (เขียนเป็นภาษาไทยธรรมดา อ่านเข้าใจง่าย)", "ข้อดีข้อที่ 2"],
+    "growthOpportunities": ["จุดที่ยังขาดหรือควรปรับปรุงที่ 1 (ภาษาไทยอ่านง่าย บอกตรงจุด)", "จุดที่ควรปรับปรุงที่ 2"],
+    "actionableNextSteps": "คำแนะนำขั้นตอนต่อไปที่ทำตามได้ทันที (ภาษาคนทั่วไปเข้าใจง่าย)"
   },
   "dimensionRationales": {
-    "challenge_fit": "เหตุผลประกอบเสาหลักที่ 1",
-    "creative_nudge": "เหตุผลประกอบเสาหลักที่ 2",
-    "actionability": "เหตุผลประกอบเสาหลักที่ 3",
-    "expected_impact": "เหตุผลประกอบเสาหลักที่ 4"
+    "challenge_fit": "อธิบายเหตุผลและคำแนะนำด้านความตรงโจทย์ด้วยภาษาไทยอ่านง่าย ไม่เป็นทางการเกินไป",
+    "creative_nudge": "อธิบายเหตุผลและคำแนะนำเรื่องวิธีปรับพฤติกรรมด้วยภาษาไทยอ่านง่าย",
+    "actionability": "อธิบายเหตุผลและคำแนะนำเรื่องแผนการทำงานและคนร่วมทำด้วยภาษาไทยอ่านง่าย",
+    "expected_impact": "อธิบายเหตุผลและคำแนะนำเรื่องตัวเลขและผลลัพธ์ที่วัดได้ด้วยภาษาไทยอ่านง่าย"
+  },
+  "revisionChangeAnalysis": {
+    "comparedToIteration": 1,
+    "overallImpactOnTotalScore": "สรุปว่าสิ่งที่ปรับเพิ่มในรอบนี้ส่งผลให้คะแนนรวมเปลี่ยนจากฐานเดิมอย่างไร เพราะเหตุใด (หากเป็นการตรวจครั้งแรกให้ใส่ค่าว่าง)",
+    "changeItems": [
+      {
+        "field": "proposalDetails",
+        "fieldNameThai": "แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม",
+        "addedOrModifiedContent": "สรุปสาระสำคัญที่ผู้ใช้เพิ่ม/แก้ไขเข้ามาใหม่ในหัวข้อนี้",
+        "meetsCriteria": true,
+        "targetPillar": "creative_nudge",
+        "criteriaReason": "อธิบายชัดเจนว่าเข้าเกณฑ์การตรวจสอบหรือไม่ เพราะอะไร",
+        "scoreImpact": 2.0
+      }
+    ]
   }
 }`;
 
@@ -10368,15 +10989,166 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
     // ------------------------------------------------------------------------
     // CLIENT-SIDE SAFETY GUARDRAILS (บังคับใช้ Invariants เพื่อความปลอดภัย 100%)
     // ------------------------------------------------------------------------
-    const isLocalInfeasible = localResult.feasibilityAssessment && !localResult.feasibilityAssessment.isFeasible;
-    const isLlmInfeasible = parsed.feasibility && parsed.feasibility.isFeasible === false;
+    const isLocalInfeasible = Boolean(localResult.feasibilityAssessment && !localResult.feasibilityAssessment.isFeasible);
+    const isLlmInfeasible = Boolean(parsed.feasibility && parsed.feasibility.isFeasible === false);
     const isInfeasible = isLocalInfeasible || isLlmInfeasible;
+
+    // ผสานรายการปัญหาความสมเหตุสมผลจาก OpenRouter AI (พร้อมชื่อหัวข้อ + ยกประโยคเต็ม/ทั้งหัวข้อ)
+    if (isLlmInfeasible && Array.isArray(parsed.feasibility.issues) && parsed.feasibility.issues.length > 0) {
+      const validIssueTypes = new Set<FeasibilityIssue['type']>([
+        'unrealistic_target',
+        'unrealistic_timeline',
+        'unrealistic_audience_scale',
+        'insignificant_impact'
+      ]);
+      const aiFeasIssues: FeasibilityIssue[] = parsed.feasibility.issues
+        .filter((it: any) => it && typeof it === 'object')
+        .map((it: any) => {
+          const iType: FeasibilityIssue['type'] = validIssueTypes.has(it.type)
+            ? it.type
+            : 'unrealistic_target';
+          const quoted = String(it.quotedSentence || it.detectedText || '').trim();
+          const fullSec = String(it.fullSectionText || '').trim();
+          const srcField = String(it.sourceField || '').trim() || 'รายละเอียดโครงการ';
+          return {
+            type: iType,
+            severity: 'high',
+            title: String(it.title || 'พบข้อความที่ไม่สมเหตุสมผลหรือเกินจริง'),
+            sourceField: srcField,
+            detectedText: quoted || fullSec || '-',
+            fullSectionText: fullSec || undefined,
+            description: String(it.description || 'ข้อความที่ยกมามีความไม่สมเหตุสมผลเมื่อเทียบกับความเป็นจริงในพื้นที่'),
+            recommendation: String(it.recommendation || 'ควรปรับแก้ข้อความในหัวข้อดังกล่าวให้สมจริงและปฏิบัติได้ในบริบทพื้นที่')
+          };
+        });
+
+      if (aiFeasIssues.length > 0) {
+        const aiPenalty = typeof parsed.feasibility.penaltyScore === 'number' && parsed.feasibility.penaltyScore >= 20
+          ? Number(parsed.feasibility.penaltyScore.toFixed(2))
+          : 20.00;
+        localResult.feasibilityAssessment = {
+          isFeasible: false,
+          penaltyScore: aiPenalty,
+          issues: aiFeasIssues,
+          feasibilityBadgeText: `⚠️ ไม่ผ่านเกณฑ์ความเป็นไปได้จริง (หัก ${aiPenalty.toFixed(2)} แต้ม)`,
+          feasibilitySummary: `ระบบ AI ตรวจพบเงื่อนไขที่ไม่สมเหตุสมผลหรือเกินจริง (หัก ${aiPenalty.toFixed(2)} คะแนน): ${aiFeasIssues.map((i) => i.title).join(', ')}`
+        };
+      }
+    }
+
+    const prevScore = typeof localResult.previousScore === 'number'
+      ? localResult.previousScore
+      : (typeof localResult.baseSnapshotScore === 'number' ? localResult.baseSnapshotScore : undefined);
+    const isExactPriorMatch = Boolean(localResult.diffAnalysis?.isIdentical && prevScore !== undefined);
 
     let aiFinalScore = typeof parsed.finalScore === 'number'
       ? parsed.finalScore
       : (parsed.pillarScores
           ? (parsed.pillarScores.challenge_fit || 0) + (parsed.pillarScores.creative_nudge || 0) + (parsed.pillarScores.actionability || 0) + (parsed.pillarScores.expected_impact || 0)
           : localResult.finalScore);
+
+    // 1. หากเนื้อหาเหมือนโครงการก่อนหน้า 100% เป๊ะ ให้ล็อกคะแนนเท่าเดิม 100% เพื่อความเที่ยงตรง
+    if (isExactPriorMatch && prevScore !== undefined) {
+      aiFinalScore = prevScore;
+    }
+
+    // 2. แปลงผลการวิเคราะห์สิ่งที่ปรับเพิ่มจาก OpenRouter AI (revisionChangeAnalysis) ลงใน diffAnalysis
+    const pillarTitleLookup: Record<'challenge_fit' | 'creative_nudge' | 'actionability' | 'expected_impact', string> = {
+      challenge_fit: 'เสาหลักที่ 1: ความตรงจุดกับการแก้ปัญหาในพื้นที่',
+      creative_nudge: 'เสาหลักที่ 2: ความคิดสร้างสรรค์และวิธีปรับเปลี่ยนพฤติกรรม',
+      actionability: 'เสาหลักที่ 3: แผนการทำงานจริงและพลังเครือข่าย 3 ระดับ',
+      expected_impact: 'เสาหลักที่ 4: ผลลัพธ์และตัวชี้วัดที่วัดผลได้จริง'
+    };
+
+    const validFieldKeys = new Set<DiffDetailItem['field']>([
+      'projectName',
+      'targetMoralVirtue',
+      'targetArea',
+      'targetAudience',
+      'proposalDetails',
+      'activityPlan',
+      'behavioralKpi'
+    ]);
+
+    if (!isExactPriorMatch && prevScore !== undefined && parsed.revisionChangeAnalysis && Array.isArray(parsed.revisionChangeAnalysis.changeItems)) {
+      const aiPositive: DiffDetailItem[] = [];
+      const aiNegative: DiffDetailItem[] = [];
+      const aiNeutral: DiffDetailItem[] = [];
+      const aiPillarDeltas: Record<'challenge_fit' | 'creative_nudge' | 'actionability' | 'expected_impact', number> = {
+        challenge_fit: 0,
+        creative_nudge: 0,
+        actionability: 0,
+        expected_impact: 0
+      };
+
+      for (const rawItem of parsed.revisionChangeAnalysis.changeItems) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const pillarKey: 'challenge_fit' | 'creative_nudge' | 'actionability' | 'expected_impact' =
+          rawItem.targetPillar === 'challenge_fit' ||
+          rawItem.targetPillar === 'creative_nudge' ||
+          rawItem.targetPillar === 'actionability' ||
+          rawItem.targetPillar === 'expected_impact'
+            ? rawItem.targetPillar
+            : 'creative_nudge';
+        const fieldKey: DiffDetailItem['field'] = validFieldKeys.has(rawItem.field)
+          ? rawItem.field
+          : 'proposalDetails';
+        const rawImpact = typeof rawItem.scoreImpact === 'number' && Number.isFinite(rawItem.scoreImpact)
+          ? Number(rawItem.scoreImpact.toFixed(2))
+          : 0;
+        const effectiveImpact = isInfeasible && rawImpact > 0 ? 0 : rawImpact;
+        const meetsCriteria = isInfeasible && rawImpact > 0 ? false : Boolean(rawItem.meetsCriteria ?? (effectiveImpact > 0));
+        const reasonText = String(rawItem.criteriaReason || rawItem.impactDescription || '').trim();
+        const addedText = String(rawItem.addedOrModifiedContent || '').trim();
+
+        const detailItem: DiffDetailItem = {
+          field: fieldKey,
+          fieldNameThai: String(rawItem.fieldNameThai || 'แนวคิดโครงการและเหตุผลที่เปลี่ยนพฤติกรรม'),
+          type: effectiveImpact < 0 ? 'removed' : 'added',
+          sentiment: effectiveImpact > 0 ? 'positive' : effectiveImpact < 0 ? 'negative' : 'neutral',
+          impactDescription: reasonText || addedText || 'ปรับปรุงรายละเอียดโครงการ',
+          targetPillar: pillarKey,
+          targetPillarTitle: pillarTitleLookup[pillarKey],
+          scoreDelta: effectiveImpact,
+          addedExcerpt: addedText || undefined,
+          meetsRubricCriteria: meetsCriteria,
+          criteriaReason: reasonText || undefined
+        };
+
+        aiPillarDeltas[pillarKey] = Number((aiPillarDeltas[pillarKey] + effectiveImpact).toFixed(2));
+        if (effectiveImpact > 0) aiPositive.push(detailItem);
+        else if (effectiveImpact < 0) aiNegative.push(detailItem);
+        else aiNeutral.push(detailItem);
+      }
+
+      const aiItemsSum = Number(
+        (aiPillarDeltas.challenge_fit + aiPillarDeltas.creative_nudge + aiPillarDeltas.actionability + aiPillarDeltas.expected_impact).toFixed(2)
+      );
+
+      // หาก AI วิเคราะห์ว่าส่วนที่เพิ่มเข้าเกณฑ์และมีผลบวก/ลบสุทธิ แต่คะแนนรวมของ AI ค้างเท่าฐานเดิมพอดี ให้ปรับสอดคล้องกับผลวิเคราะห์ของ AI เอง
+      if (!isInfeasible && Math.abs(aiFinalScore - prevScore) < 0.05 && Math.abs(aiItemsSum) >= 0.1) {
+        aiFinalScore = Number(Math.min(99.50, Math.max(15.00, prevScore + aiItemsSum)).toFixed(2));
+      }
+
+      const overviewText = String(parsed.revisionChangeAnalysis.overallImpactOnTotalScore || '').trim();
+      const totalDeltaFromAi = Number((aiFinalScore - prevScore).toFixed(2));
+      if (aiPositive.length > 0 || aiNegative.length > 0 || aiNeutral.length > 0) {
+        localResult.diffAnalysis = {
+          previousIteration: localResult.baseSnapshotIteration || localResult.diffAnalysis?.previousIteration || 1,
+          currentIteration: localResult.iteration || localResult.diffAnalysis?.currentIteration || 2,
+          totalDelta: totalDeltaFromAi,
+          pillarDeltas: aiPillarDeltas,
+          summaryText: overviewText || localResult.diffAnalysis?.summaryText || '',
+          positiveDiffs: aiPositive,
+          negativeDiffs: aiNegative,
+          neutralDiffs: aiNeutral,
+          isIdentical: false,
+          comparedProjectName: localResult.diffAnalysis?.comparedProjectName || localResult.previousSnapshot?.projectData?.projectName,
+          aiChangeImpactOverview: overviewText || undefined,
+          evaluatedBy: 'openrouter_ai'
+        };
+      }
+    }
 
     // Hard Ceiling: หากไม่ผ่านเกณฑ์ความเป็นไปได้ คะแนนต้องไม่เกิน 60.00 แต้มเด็ดขาด
     if (isInfeasible) {
@@ -10389,7 +11161,7 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
     const pScores = parsed.pillarScores || {};
     for (const dim of localResult.evaluatedDimensions) {
       const pKey = dim.virtueKey;
-      if (typeof pScores[pKey] === 'number') {
+      if (!isExactPriorMatch && typeof pScores[pKey] === 'number') {
         dim.score = Number(pScores[pKey].toFixed(2));
       }
       if (parsed.dimensionRationales && parsed.dimensionRationales[pKey]) {
@@ -10414,7 +11186,7 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
       const gapList = Array.isArray(parsed.reflectiveCoaching.growthOpportunities) ? parsed.reflectiveCoaching.growthOpportunities.join(' รวมถึง') : '';
       const nextStep = parsed.reflectiveCoaching.actionableNextSteps || '';
       if (strList || gapList || nextStep) {
-        localResult.comparativeContext.comparativeRationale = `🌟 จุดเด่นที่พบ: ${strList || 'มีโครงสร้างกิจกรรมที่ชัดเจน'}\n🌱 โอกาสต่อยอด: ${gapList || 'ขยายการมีส่วนร่วมในพื้นที่'}\n🎯 ก้าวถัดไปเชิงปฏิบัติการ: ${nextStep || 'ลงมือปฏิบัติการในพื้นที่จริง'}`;
+        localResult.comparativeContext.comparativeRationale = `🌟 ข้อดีที่ทำได้ดีแล้ว: ${strList || 'วางแนวทางกิจกรรมได้ชัดเจน'}\n🌱 จุดที่ยังขาด / ควรปรับเพิ่ม: ${gapList || 'ชวนคนในพื้นที่มาร่วมลงมือทำให้มากขึ้น'}\n🎯 คำแนะนำขั้นตอนต่อไป: ${nextStep || 'ลงมือทำตามแผนในพื้นที่จริง'}`;
       }
     }
 
@@ -10430,16 +11202,16 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
     localResult.openRouterLatencyMs = latency;
 
     // ซิงค์ scoreDelta, proximityBadgeText และ progressionSummary ให้ตรงกับคะแนนจริงของ OpenRouter AI
-    const prevScore = typeof localResult.previousScore === 'number'
-      ? localResult.previousScore
-      : (typeof localResult.baseSnapshotScore === 'number' ? localResult.baseSnapshotScore : undefined);
-
     if (prevScore !== undefined) {
       const newScoreDelta = Number((aiFinalScore - prevScore).toFixed(2));
       localResult.scoreDelta = newScoreDelta;
+      if (localResult.diffAnalysis) {
+        localResult.diffAnalysis.totalDelta = newScoreDelta;
+      }
 
       const baseIter = localResult.baseSnapshotIteration || 1;
       const simPct = Math.round((localResult.baseSnapshotSimilarity ?? 0.8) * 100);
+      const baseProjectName = localResult.diffAnalysis?.comparedProjectName || localResult.previousSnapshot?.projectData?.projectName || `โครงการครั้งที่ ${baseIter}`;
 
       if (newScoreDelta >= 0.05) {
         localResult.comparativeContext.proximityTarget = 'top1_better';
@@ -10455,12 +11227,13 @@ export async function evaluatePreSubmissionWithOpenRouterLlm(
         localResult.comparativeContext.proximityTarget = 'midway';
         localResult.comparativeContext.proximityRatio = 0.5;
         localResult.comparativeContext.proximityPercentage = 50;
-        localResult.comparativeContext.proximityBadgeText = `⚖️ คุณภาพเทียบเท่าโครงการตั้งต้น (${aiFinalScore.toFixed(2)} คะแนน)`;
+        localResult.comparativeContext.proximityBadgeText = `⚖️ คะแนนเท่าโครงการตั้งต้น (${aiFinalScore.toFixed(2)} คะแนน)`;
       }
 
-      if (localResult.progressionSummary) {
-        localResult.progressionSummary = `📈 ตรวจสอบพบโครงการนี้เหมือนกับโครงการครั้งที่ ${baseIter} มากที่สุด (${simPct}%): จึงใช้โครงการครั้งที่ ${baseIter} เป็นตัวตั้งต้นในการวัดคะแนนใหม่ (${prevScore.toFixed(2)} คะแนน) เคลียร์คะแนนที่เคยถูกหักในรอบที่ผ่านมาออก และผลการประเมินโดย OpenRouter AI (${model}) ให้คะแนนรวมเป็น ${aiFinalScore.toFixed(2)} คะแนน (${newScoreDelta >= 0 ? `+${newScoreDelta.toFixed(2)}` : newScoreDelta.toFixed(2)} คะแนนจากรอบก่อนหน้า)`;
-      }
+      const aiOverview = localResult.diffAnalysis?.aiChangeImpactOverview;
+      localResult.progressionSummary = aiOverview
+        ? `🔍 เทียบกับโครงการก่อนหน้าที่แตกต่างน้อยที่สุดใน 5 ครั้งล่าสุด (ครั้งที่ ${baseIter}: "${baseProjectName}", คล้ายกัน ${simPct}%, ฐานเดิม ${prevScore.toFixed(2)} คะแนน) ➔ รอบนี้ได้ ${aiFinalScore.toFixed(2)} คะแนน (${newScoreDelta >= 0 ? `+${newScoreDelta.toFixed(2)}` : newScoreDelta.toFixed(2)}) — ${aiOverview}`
+        : `🔍 เทียบกับโครงการก่อนหน้าที่แตกต่างน้อยที่สุดใน 5 ครั้งล่าสุด (ครั้งที่ ${baseIter}: "${baseProjectName}", คล้ายกัน ${simPct}%, ฐานเดิม ${prevScore.toFixed(2)} คะแนน) ➔ OpenRouter AI (${model}) ประเมินคะแนนรวมรอบนี้ ${aiFinalScore.toFixed(2)} คะแนน (${newScoreDelta >= 0 ? `+${newScoreDelta.toFixed(2)}` : newScoreDelta.toFixed(2)} คะแนน)`;
     }
 
     localResult.comparativeContext.proximityBadgeText = `${localResult.comparativeContext.proximityBadgeText} ⚡ [AI: ${model}]`;
