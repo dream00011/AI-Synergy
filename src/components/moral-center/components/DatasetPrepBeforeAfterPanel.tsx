@@ -18,7 +18,6 @@ import {
   RotateCcw,
   Lock,
   Columns2,
-  FileInput,
   Settings2,
   X
 } from 'lucide-react';
@@ -67,11 +66,12 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
-  const [openStepPanels, setOpenStepPanels] = useState<Record<number, 'input' | 'actions' | 'output'>>({});
+  const [openStepPanels, setOpenStepPanels] = useState<Record<number, 'actions' | 'output'>>({});
+  const [expandedAllOutputSteps, setExpandedAllOutputSteps] = useState<Record<number, boolean>>({});
 
   const rawOverrideInputRef = useRef<HTMLInputElement | null>(null);
 
-  const toggleStepDetailPanel = (stepNumber: number, kind: 'input' | 'actions' | 'output') => {
+  const toggleStepDetailPanel = (stepNumber: number, kind: 'actions' | 'output') => {
     setOpenStepPanels((prev) => {
       if (prev[stepNumber] === kind) {
         const next = { ...prev };
@@ -88,6 +88,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
     setCurrentPage(1);
     setSortCol(null);
     setOpenStepPanels({});
+    setExpandedAllOutputSteps({});
   }, [initialTab, datasetId]);
 
   // Fetch MDC unified table when in 'mdc_table' mode
@@ -1102,7 +1103,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
             </div>
           </div>
 
-          {/* 6-Step Overview Interactive Rows (Title | Task Bar | 3 Expandable Icon Sub-Buttons) */}
+          {/* 6-Step Overview Interactive Rows (Title | Task Bar | 2 Expandable Icon Sub-Buttons: Actions & Detailed Output) */}
           <div>
             <div
               style={{
@@ -1116,7 +1117,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
             >
               <h5 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <Layers size={15} color="#0284c7" />
-                <span>สรุปผลการเตรียมข้อมูลครบทั้ง 6 ขั้นตอน (Input → สิ่งที่ดำเนินการจริง → Output)</span>
+                <span>สรุปผลการเตรียมข้อมูลครบทั้ง 6 ขั้นตอน (สิ่งที่ดำเนินการ → ผลลัพธ์ที่ได้)</span>
               </h5>
 
               {Object.keys(openStepPanels).length > 0 && (
@@ -1146,9 +1147,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {report.steps.map((s) => {
                 const activePanel = openStepPanels[s.stepNumber];
-                const isInputOpen = activePanel === 'input';
                 const isActionsOpen = activePanel === 'actions';
                 const isOutputOpen = activePanel === 'output';
+                const changeList = s.changeDetails || [];
+                const isExpandedAll = Boolean(expandedAllOutputSteps[s.stepNumber]);
+                const visibleChanges = isExpandedAll ? changeList : changeList.slice(0, 20);
 
                 return (
                   <div
@@ -1162,7 +1165,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                       transition: 'all 0.16s ease'
                     }}
                   >
-                    {/* Main Row: Left Title | Middle Task Bar | Right 3 Icon Sub-Buttons */}
+                    {/* Main Row: Left Title | Middle Task Bar | Right 2 Icon Sub-Buttons */}
                     <div
                       style={{
                         padding: '10px 14px',
@@ -1230,33 +1233,8 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         </span>
                       </div>
 
-                      {/* Right: 3 Expandable Icon Sub-Buttons */}
+                      {/* Right: 2 Expandable Icon Sub-Buttons (Actions & Detailed Output) */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          aria-expanded={isInputOpen}
-                          title="ดูรายละเอียด สิ่งที่นำเข้า (Input)"
-                          onClick={() => toggleStepDetailPanel(s.stepNumber, 'input')}
-                          style={{
-                            padding: '5px 10px',
-                            borderRadius: '8px',
-                            border: isInputOpen ? '1.5px solid #0284c7' : '1px solid #bae6fd',
-                            background: isInputOpen ? '#0284c7' : '#f0f9ff',
-                            color: isInputOpen ? '#ffffff' : '#0369a1',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            transition: 'all 0.14s ease'
-                          }}
-                        >
-                          <FileInput size={13} />
-                          <span>นำเข้า</span>
-                          {isInputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                        </button>
-
                         <button
                           type="button"
                           aria-expanded={isActionsOpen}
@@ -1297,7 +1275,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         <button
                           type="button"
                           aria-expanded={isOutputOpen}
-                          title="ดูรายละเอียด ผลลัพธ์ที่ได้ (Output)"
+                          title="ดูรายละเอียด ผลลัพธ์ที่ได้ (ระบุแถว คอลัมน์ และค่าเดิม → ค่าใหม่)"
                           onClick={() => toggleStepDetailPanel(s.stepNumber, 'output')}
                           style={{
                             padding: '5px 10px',
@@ -1316,6 +1294,20 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         >
                           <CheckCircle2 size={13} />
                           <span>ผลลัพธ์</span>
+                          {changeList.length > 0 && (
+                            <span
+                              style={{
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                padding: '0 5px',
+                                borderRadius: '999px',
+                                background: isOutputOpen ? 'rgba(255,255,255,0.22)' : '#d1fae5',
+                                color: isOutputOpen ? '#ffffff' : '#065f46'
+                              }}
+                            >
+                              {changeList.length}
+                            </span>
+                          )}
                           {isOutputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                         </button>
                       </div>
@@ -1327,18 +1319,8 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         style={{
                           padding: '12px 16px',
                           borderTop: '1px solid #e2e8f0',
-                          borderLeft:
-                            activePanel === 'input'
-                              ? '4px solid #0284c7'
-                              : activePanel === 'actions'
-                                ? '4px solid #4f46e5'
-                                : '4px solid #059669',
-                          background:
-                            activePanel === 'input'
-                              ? '#f0f9ff'
-                              : activePanel === 'actions'
-                                ? '#eef2ff'
-                                : '#ecfdf5',
+                          borderLeft: activePanel === 'actions' ? '4px solid #4f46e5' : '4px solid #059669',
+                          background: activePanel === 'actions' ? '#eef2ff' : '#ecfdf5',
                           fontSize: '12px'
                         }}
                       >
@@ -1348,30 +1330,19 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: '8px',
-                            marginBottom: '6px'
+                            marginBottom: '8px'
                           }}
                         >
                           <div
                             style={{
                               fontWeight: 800,
                               fontSize: '12px',
-                              color:
-                                activePanel === 'input'
-                                  ? '#0369a1'
-                                  : activePanel === 'actions'
-                                    ? '#3730a3'
-                                    : '#065f46',
+                              color: activePanel === 'actions' ? '#3730a3' : '#065f46',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '6px'
                             }}
                           >
-                            {activePanel === 'input' && (
-                              <>
-                                <FileInput size={14} />
-                                <span>สิ่งที่นำเข้า (Input)</span>
-                              </>
-                            )}
                             {activePanel === 'actions' && (
                               <>
                                 <Settings2 size={14} />
@@ -1381,7 +1352,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             {activePanel === 'output' && (
                               <>
                                 <CheckCircle2 size={14} />
-                                <span>ผลลัพธ์ที่ได้ (Output)</span>
+                                <span>ผลลัพธ์ที่ได้และรายการปรับแก้ละเอียดระดับแถว / คอลัมน์</span>
                               </>
                             )}
                           </div>
@@ -1409,10 +1380,6 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                           </button>
                         </div>
 
-                        {activePanel === 'input' && (
-                          <div style={{ color: '#334155', lineHeight: 1.55 }}>{s.inputLabel}</div>
-                        )}
-
                         {activePanel === 'actions' && (
                           <div style={{ color: '#1e293b', lineHeight: 1.55 }}>
                             {s.actionsPerformed.map((act, aIdx) => (
@@ -1424,8 +1391,170 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         )}
 
                         {activePanel === 'output' && (
-                          <div style={{ color: '#065f46', fontWeight: 700, lineHeight: 1.55 }}>
-                            ✅ {s.outputLabel}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            {/* Summary headline */}
+                            <div
+                              style={{
+                                padding: '8px 11px',
+                                borderRadius: '8px',
+                                background: '#ffffff',
+                                border: '1px solid #a7f3d0',
+                                color: '#065f46',
+                                fontWeight: 700,
+                                lineHeight: 1.5
+                              }}
+                            >
+                              ✅ {s.outputLabel}
+                            </div>
+
+                            {changeList.length === 0 ? (
+                              <div
+                                style={{
+                                  padding: '10px 12px',
+                                  borderRadius: '8px',
+                                  background: '#ffffff',
+                                  border: '1px dashed #86efac',
+                                  color: '#047857',
+                                  fontSize: '12px'
+                                }}
+                              >
+                                ตรวจสอบครบทุกแถว ({report.reconciliation.rawRowCount} แถว) และทุกคอลัมน์ ({report.reconciliation.cleanColCount} คอลัมน์) แล้ว — ไม่พบจุดผิดปกติที่ต้องปรับแก้เพิ่มเติมในขั้นตอนนี้
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '8px',
+                                    fontSize: '11px',
+                                    color: '#065f46',
+                                    fontWeight: 700
+                                  }}
+                                >
+                                  <span>
+                                    พบรายการปรับแก้/ตรวจสอบจริงทั้งหมด {changeList.length.toLocaleString()} รายการ
+                                    {changeList.length > 20 && !isExpandedAll ? ' (แสดง 20 รายการแรก)' : ''}
+                                  </span>
+                                  {changeList.length > 20 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedAllOutputSteps((prev) => ({
+                                          ...prev,
+                                          [s.stepNumber]: !prev[s.stepNumber]
+                                        }))
+                                      }
+                                      style={{
+                                        padding: '3px 9px',
+                                        borderRadius: '6px',
+                                        border: '1px solid #6ee7b7',
+                                        background: '#ffffff',
+                                        color: '#047857',
+                                        fontSize: '11px',
+                                        fontWeight: 800,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      {isExpandedAll
+                                        ? 'ย่อเหลือ 20 รายการ'
+                                        : `ดูทั้งหมด (${changeList.length.toLocaleString()} รายการ)`}
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div
+                                  style={{
+                                    overflowX: 'auto',
+                                    maxHeight: '280px',
+                                    overflowY: 'auto',
+                                    borderRadius: '9px',
+                                    border: '1px solid #a7f3d0',
+                                    background: '#ffffff'
+                                  }}
+                                >
+                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
+                                    <thead>
+                                      <tr style={{ background: '#f0fdf4', borderBottom: '1.5px solid #bbf7d0', position: 'sticky', top: 0, zIndex: 1 }}>
+                                        <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>แถว (Row)</th>
+                                        <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>คอลัมน์ (Column)</th>
+                                        <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>สิ่งที่ปรับแก้</th>
+                                        <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46' }}>ค่าเดิม → ค่าใหม่</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {visibleChanges.map((item, cIdx) => {
+                                        const sevBg =
+                                          item.severity === 'remove'
+                                            ? '#fef2f2'
+                                            : item.severity === 'security'
+                                              ? '#eff6ff'
+                                              : item.severity === 'fix'
+                                                ? '#fffbeb'
+                                                : '#f0fdf4';
+                                        const sevColor =
+                                          item.severity === 'remove'
+                                            ? '#b91c1c'
+                                            : item.severity === 'security'
+                                              ? '#1d4ed8'
+                                              : item.severity === 'fix'
+                                                ? '#b45309'
+                                                : '#047857';
+                                        const sevBorder =
+                                          item.severity === 'remove'
+                                            ? '#fecaca'
+                                            : item.severity === 'security'
+                                              ? '#bfdbfe'
+                                              : item.severity === 'fix'
+                                                ? '#fde68a'
+                                                : '#bbf7d0';
+
+                                        return (
+                                          <tr
+                                            key={`${s.stepNumber}_${cIdx}`}
+                                            style={{
+                                              borderBottom: '1px solid #f1f5f9',
+                                              background: cIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                                              verticalAlign: 'top'
+                                            }}
+                                          >
+                                            <td style={{ padding: '7px 10px', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                                              {item.rowLabel}
+                                            </td>
+                                            <td style={{ padding: '7px 10px', fontWeight: 700, color: '#1e3a8a' }}>
+                                              {item.columnName}
+                                            </td>
+                                            <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>
+                                              <span
+                                                style={{
+                                                  display: 'inline-block',
+                                                  padding: '2px 7px',
+                                                  borderRadius: '6px',
+                                                  fontSize: '10px',
+                                                  fontWeight: 800,
+                                                  background: sevBg,
+                                                  color: sevColor,
+                                                  border: `1px solid ${sevBorder}`
+                                                }}
+                                              >
+                                                {item.changeType}
+                                              </span>
+                                            </td>
+                                            <td style={{ padding: '7px 10px', color: '#334155', lineHeight: 1.45 }}>
+                                              <span style={{ color: '#64748b' }}>{item.beforeValue}</span>
+                                              <span style={{ margin: '0 6px', color: '#059669', fontWeight: 800 }}>→</span>
+                                              <span style={{ color: '#065f46', fontWeight: 700 }}>{item.afterValue}</span>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

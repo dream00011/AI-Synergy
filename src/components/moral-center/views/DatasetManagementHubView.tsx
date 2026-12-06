@@ -4817,7 +4817,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                     cursor: 'pointer'
                                                   }}
                                                 >
-                                                  สรุป 6 ขั้นตอน
+                                                  เตรียมข้อมูล
                                                 </button>
                                                 {isSelectedTable && (
                                                   <button
@@ -5023,7 +5023,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                     cursor: 'pointer'
                                                   }}
                                                 >
-                                                  สรุป 6 ขั้นตอน
+                                                  เตรียมข้อมูล
                                                 </button>
                                                 <button
                                                   type="button"
@@ -5851,7 +5851,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             cursor: 'pointer'
                                           }}
                                         >
-                                          6 ขั้นตอน
+                                          เตรียมข้อมูล
                                         </button>
                                         {isSelectedExtTable && (
                                           <button
