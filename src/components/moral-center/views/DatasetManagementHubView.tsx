@@ -2675,8 +2675,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 transition: 'all 0.2s ease'
                               }}
                             >
-                              <UploadCloud size={15} />
-                              <span>📂 นำเข้าข้อมูลศูนย์คุณธรรม</span>
+                              <FileSpreadsheet size={15} />
+                              <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV)</span>
                               {importDrawer === 'mdc_file' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
                           </div>
