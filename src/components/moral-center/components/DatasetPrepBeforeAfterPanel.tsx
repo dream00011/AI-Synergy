@@ -13,12 +13,17 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Layers,
   Terminal,
   BookOpen,
   RotateCcw,
   Lock,
-  Columns2
+  Columns2,
+  FileInput,
+  Settings2,
+  X
 } from 'lucide-react';
 import { fetchUnifiedTableData, type UnifiedTableDataResult } from '../data/centralDatasetPoolService';
 import {
@@ -66,14 +71,27 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [openStepPanels, setOpenStepPanels] = useState<Record<number, 'input' | 'actions' | 'output'>>({});
 
   const rawOverrideInputRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleStepDetailPanel = (stepNumber: number, kind: 'input' | 'actions' | 'output') => {
+    setOpenStepPanels((prev) => {
+      if (prev[stepNumber] === kind) {
+        const next = { ...prev };
+        delete next[stepNumber];
+        return next;
+      }
+      return { ...prev, [stepNumber]: kind };
+    });
+  };
 
   // Sync active tab when parent triggers a specific tab (e.g. clicking 'ก่อนเตรียมข้อมูล' vs 'หลังเตรียมข้อมูล' on the dataset card)
   useEffect(() => {
     setActiveTab(initialTab);
     setCurrentPage(1);
     setSortCol(null);
+    setOpenStepPanels({});
   }, [initialTab, datasetId]);
 
   // Fetch MDC unified table when in 'mdc_table' mode
@@ -295,163 +313,20 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
       />
 
       {/* =================================================================
-          1. TOP SUB-MENU BUTTONS: ก่อนเตรียมข้อมูล | หลังเตรียมข้อมูล | สรุป 6 ขั้นตอน
+          1. COMPACT STATUS HEADER BAR (Engine & PII Badges)
       ================================================================= */}
       <div
         style={{
-          padding: '12px 16px',
+          padding: '8px 16px',
           background: headerGradient,
           borderBottom: '1px solid #e2e8f0',
           display: 'flex',
-          justifyContent: 'space-between',
+          justifyContent: 'flex-end',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '10px'
+          gap: '8px'
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            background: '#e2e8f0',
-            padding: '4px',
-            borderRadius: '11px',
-            gap: '4px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('before');
-              setCurrentPage(1);
-              setSortCol(null);
-            }}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'before' ? '#ffffff' : 'transparent',
-              color: activeTab === 'before' ? '#dc2626' : '#475569',
-              fontWeight: 800,
-              fontSize: '12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: activeTab === 'before' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none'
-            }}
-          >
-            <AlertTriangle size={13} color={activeTab === 'before' ? '#dc2626' : '#d97706'} />
-            <span>ก่อนการเตรียมข้อมูล (Raw .csv/.xlsx)</span>
-            <span
-              style={{
-                fontSize: '10px',
-                padding: '1px 6px',
-                borderRadius: '8px',
-                background: activeTab === 'before' ? '#fee2e2' : '#cbd5e1',
-                color: activeTab === 'before' ? '#b91c1c' : '#334155'
-              }}
-            >
-              {report.reconciliation.rawRowCount} แถว
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('after');
-              setCurrentPage(1);
-              setSortCol(null);
-            }}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'after' ? '#ffffff' : 'transparent',
-              color: activeTab === 'after' ? '#059669' : '#475569',
-              fontWeight: 800,
-              fontSize: '12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: activeTab === 'after' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none'
-            }}
-          >
-            <CheckCircle2 size={13} color="#059669" />
-            <span>หลังการเตรียมข้อมูล (Ready-to-Use)</span>
-            <span
-              style={{
-                fontSize: '10px',
-                padding: '1px 6px',
-                borderRadius: '8px',
-                background: activeTab === 'after' ? '#d1fae5' : '#cbd5e1',
-                color: activeTab === 'after' ? '#065f46' : '#334155'
-              }}
-            >
-              {report.reconciliation.cleanRowCount} แถว
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('compare');
-              setCurrentPage(1);
-            }}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'compare' ? '#ffffff' : 'transparent',
-              color: activeTab === 'compare' ? '#7c3aed' : '#475569',
-              fontWeight: 800,
-              fontSize: '12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: activeTab === 'compare' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none'
-            }}
-          >
-            <Columns2 size={13} color={activeTab === 'compare' ? '#7c3aed' : '#64748b'} />
-            <span>เปรียบเทียบก่อน-หลัง</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('summary')}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              border: 'none',
-              background: activeTab === 'summary' ? '#ffffff' : 'transparent',
-              color: activeTab === 'summary' ? '#1d4ed8' : '#475569',
-              fontWeight: 800,
-              fontSize: '12px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              boxShadow: activeTab === 'summary' ? '0 2px 6px rgba(0,0,0,0.08)' : 'none'
-            }}
-          >
-            <Layers size={13} color={activeTab === 'summary' ? '#1d4ed8' : '#475569'} />
-            <span>สรุป 6 ขั้นตอน, Log & Data Dictionary</span>
-            <span
-              style={{
-                fontSize: '10px',
-                padding: '1px 6px',
-                borderRadius: '8px',
-                background: activeTab === 'summary' ? '#dbeafe' : '#cbd5e1',
-                color: activeTab === 'summary' ? '#1e40af' : '#334155'
-              }}
-            >
-              6/6
-            </span>
-          </button>
-        </div>
-
         {/* Source Engine + PII Status Badges */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <span
@@ -1272,50 +1147,337 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
             </button>
           </div>
 
-          {/* 6-Step Overview Table (Input -> Actions Performed -> Output) */}
+          {/* 6-Step Overview Interactive Rows (Title | Task Bar | 3 Expandable Icon Sub-Buttons) */}
           <div>
-            <h5 style={{ margin: '0 0 10px 0', fontSize: '14px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Layers size={15} color="#0284c7" />
-              <span>สรุปผลการเตรียมข้อมูลครบทั้ง 6 ขั้นตอน (Input → สิ่งที่ดำเนินการจริง → Output)</span>
-            </h5>
-            <div style={{ overflowX: 'auto', borderRadius: '11px', border: '1px solid #e2e8f0' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
-                <thead>
-                  <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-                    <th style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 800, width: '210px' }}>ขั้นตอน</th>
-                    <th style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 800, width: '22%' }}>สิ่งที่นำเข้า (Input)</th>
-                    <th style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 800 }}>สิ่งที่ได้ดำเนินการในชุดข้อมูลนี้</th>
-                    <th style={{ padding: '10px 12px', color: '#0f172a', fontWeight: 800, width: '22%' }}>ผลลัพธ์ที่ได้ (Output)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.steps.map((s) => (
-                    <tr key={s.stepNumber} style={{ borderBottom: '1px solid #f1f5f9', verticalAlign: 'top' }}>
-                      <td style={{ padding: '10px 12px' }}>
-                        <div style={{ fontWeight: 800, color: '#0f172a' }}>{s.title}</div>
-                        <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px' }}>{s.englishTitle}</div>
-                        <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <div style={{ flex: 1, height: '5px', borderRadius: '999px', background: '#e2e8f0', overflow: 'hidden' }}>
-                            <div style={{ width: `${s.progressPercent}%`, height: '100%', background: '#10b981' }} />
-                          </div>
-                          <span style={{ fontSize: '10px', fontWeight: 800, color: '#059669' }}>{s.progressPercent}%</span>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '8px',
+                marginBottom: '10px'
+              }}
+            >
+              <h5 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Layers size={15} color="#0284c7" />
+                <span>สรุปผลการเตรียมข้อมูลครบทั้ง 6 ขั้นตอน (Input → สิ่งที่ดำเนินการจริง → Output)</span>
+              </h5>
+
+              {Object.keys(openStepPanels).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOpenStepPanels({})}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#475569',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <ChevronUp size={13} />
+                  <span>พับทั้งหมด</span>
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {report.steps.map((s) => {
+                const activePanel = openStepPanels[s.stepNumber];
+                const isInputOpen = activePanel === 'input';
+                const isActionsOpen = activePanel === 'actions';
+                const isOutputOpen = activePanel === 'output';
+
+                return (
+                  <div
+                    key={s.stepNumber}
+                    style={{
+                      borderRadius: '11px',
+                      border: activePanel ? '1.5px solid #93c5fd' : '1px solid #e2e8f0',
+                      background: '#ffffff',
+                      overflow: 'hidden',
+                      boxShadow: activePanel ? '0 3px 12px rgba(2, 132, 199, 0.08)' : '0 1px 2px rgba(15, 23, 42, 0.02)',
+                      transition: 'all 0.16s ease'
+                    }}
+                  >
+                    {/* Main Row: Left Title | Middle Task Bar | Right 3 Icon Sub-Buttons */}
+                    <div
+                      style={{
+                        padding: '10px 14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '12px'
+                      }}
+                    >
+                      {/* Left: Step Title */}
+                      <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
+                          {s.title}
                         </div>
-                      </td>
-                      <td style={{ padding: '10px 12px', color: '#475569', lineHeight: '1.45' }}>{s.inputLabel}</td>
-                      <td style={{ padding: '10px 12px', color: '#1e293b', lineHeight: '1.5' }}>
-                        {s.actionsPerformed.map((act, aIdx) => (
-                          <div key={aIdx} style={{ marginBottom: aIdx < s.actionsPerformed.length - 1 ? '4px' : 0 }}>
-                            • {act}
+                        <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px' }}>
+                          {s.englishTitle}
+                        </div>
+                      </div>
+
+                      {/* Middle: Task Bar */}
+                      <div
+                        style={{
+                          flex: '1 1 170px',
+                          minWidth: '150px',
+                          maxWidth: '280px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px'
+                        }}
+                      >
+                        <div
+                          style={{
+                            flex: 1,
+                            height: '8px',
+                            borderRadius: '999px',
+                            background: '#e2e8f0',
+                            overflow: 'hidden'
+                          }}
+                          title={`ความคืบหน้าขั้นตอนที่ ${s.stepNumber}: ${s.progressPercent}%`}
+                        >
+                          <div
+                            style={{
+                              width: `${s.progressPercent}%`,
+                              height: '100%',
+                              borderRadius: '999px',
+                              background: 'linear-gradient(90deg, #10b981 0%, #059669 100%)',
+                              transition: 'width 0.25s ease'
+                            }}
+                          />
+                        </div>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            color: '#059669',
+                            background: '#ecfdf5',
+                            border: '1px solid #a7f3d0',
+                            padding: '1px 7px',
+                            borderRadius: '999px',
+                            flexShrink: 0
+                          }}
+                        >
+                          {s.progressPercent}%
+                        </span>
+                      </div>
+
+                      {/* Right: 3 Expandable Icon Sub-Buttons */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          aria-expanded={isInputOpen}
+                          title="ดูรายละเอียด สิ่งที่นำเข้า (Input)"
+                          onClick={() => toggleStepDetailPanel(s.stepNumber, 'input')}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: isInputOpen ? '1.5px solid #0284c7' : '1px solid #bae6fd',
+                            background: isInputOpen ? '#0284c7' : '#f0f9ff',
+                            color: isInputOpen ? '#ffffff' : '#0369a1',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            transition: 'all 0.14s ease'
+                          }}
+                        >
+                          <FileInput size={13} />
+                          <span>นำเข้า</span>
+                          {isInputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-expanded={isActionsOpen}
+                          title="ดูรายละเอียด สิ่งที่ได้ดำเนินการในชุดข้อมูลนี้"
+                          onClick={() => toggleStepDetailPanel(s.stepNumber, 'actions')}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: isActionsOpen ? '1.5px solid #4f46e5' : '1px solid #c7d2fe',
+                            background: isActionsOpen ? '#4f46e5' : '#eef2ff',
+                            color: isActionsOpen ? '#ffffff' : '#4338ca',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            transition: 'all 0.14s ease'
+                          }}
+                        >
+                          <Settings2 size={13} />
+                          <span>ดำเนินการ</span>
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              padding: '0 5px',
+                              borderRadius: '999px',
+                              background: isActionsOpen ? 'rgba(255,255,255,0.22)' : '#e0e7ff',
+                              color: isActionsOpen ? '#ffffff' : '#3730a3'
+                            }}
+                          >
+                            {s.actionsPerformed.length}
+                          </span>
+                          {isActionsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-expanded={isOutputOpen}
+                          title="ดูรายละเอียด ผลลัพธ์ที่ได้ (Output)"
+                          onClick={() => toggleStepDetailPanel(s.stepNumber, 'output')}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: isOutputOpen ? '1.5px solid #059669' : '1px solid #a7f3d0',
+                            background: isOutputOpen ? '#059669' : '#ecfdf5',
+                            color: isOutputOpen ? '#ffffff' : '#047857',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            transition: 'all 0.14s ease'
+                          }}
+                        >
+                          <CheckCircle2 size={13} />
+                          <span>ผลลัพธ์</span>
+                          {isOutputOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Inline Expandable Detail Box Directly Below the Row */}
+                    {activePanel && (
+                      <div
+                        style={{
+                          padding: '12px 16px',
+                          borderTop: '1px solid #e2e8f0',
+                          borderLeft:
+                            activePanel === 'input'
+                              ? '4px solid #0284c7'
+                              : activePanel === 'actions'
+                                ? '4px solid #4f46e5'
+                                : '4px solid #059669',
+                          background:
+                            activePanel === 'input'
+                              ? '#f0f9ff'
+                              : activePanel === 'actions'
+                                ? '#eef2ff'
+                                : '#ecfdf5',
+                          fontSize: '12px'
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            marginBottom: '6px'
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: '12px',
+                              color:
+                                activePanel === 'input'
+                                  ? '#0369a1'
+                                  : activePanel === 'actions'
+                                    ? '#3730a3'
+                                    : '#065f46',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            {activePanel === 'input' && (
+                              <>
+                                <FileInput size={14} />
+                                <span>สิ่งที่นำเข้า (Input)</span>
+                              </>
+                            )}
+                            {activePanel === 'actions' && (
+                              <>
+                                <Settings2 size={14} />
+                                <span>สิ่งที่ได้ดำเนินการในชุดข้อมูลนี้ ({s.actionsPerformed.length} รายการ)</span>
+                              </>
+                            )}
+                            {activePanel === 'output' && (
+                              <>
+                                <CheckCircle2 size={14} />
+                                <span>ผลลัพธ์ที่ได้ (Output)</span>
+                              </>
+                            )}
                           </div>
-                        ))}
-                      </td>
-                      <td style={{ padding: '10px 12px', color: '#065f46', fontWeight: 700, lineHeight: '1.45', background: '#f8fafc' }}>
-                        ✅ {s.outputLabel}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleStepDetailPanel(s.stepNumber, activePanel)}
+                            style={{
+                              background: '#ffffff',
+                              border: '1px solid #cbd5e1',
+                              borderRadius: '6px',
+                              padding: '2px 7px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#475569',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px'
+                            }}
+                            title="ปิดรายละเอียดนี้"
+                          >
+                            <X size={11} />
+                            <span>ซ่อน</span>
+                          </button>
+                        </div>
+
+                        {activePanel === 'input' && (
+                          <div style={{ color: '#334155', lineHeight: 1.55 }}>{s.inputLabel}</div>
+                        )}
+
+                        {activePanel === 'actions' && (
+                          <div style={{ color: '#1e293b', lineHeight: 1.55 }}>
+                            {s.actionsPerformed.map((act, aIdx) => (
+                              <div key={aIdx} style={{ marginBottom: aIdx < s.actionsPerformed.length - 1 ? '4px' : 0 }}>
+                                • {act}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {activePanel === 'output' && (
+                          <div style={{ color: '#065f46', fontWeight: 700, lineHeight: 1.55 }}>
+                            ✅ {s.outputLabel}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
