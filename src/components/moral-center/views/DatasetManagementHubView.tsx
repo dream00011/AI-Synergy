@@ -380,9 +380,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Top Section Selector for Repository: 'mdc_core' (Button 1: ข้อมูลของศูนย์คุณธรรม) | 'external' (Button 2: ข้อมูลภายนอก)
   const [poolViewSection, setPoolViewSection] = useState<'mdc_core' | 'external'>('mdc_core');
 
-  // Topic filter for MDC internal stories ('all' or any system/custom domainId)
-  const [mdcTopicFilter, setMdcTopicFilter] = useState<string>('all');
-
   // Domain filter for External datasets by 4 Synergy Menus ('all' | DomainId) + Agency/Table Search
   const [externalTopicFilter, setExternalTopicFilter] = useState<'all' | DomainId>('all');
   const [externalAgencySearch, setExternalAgencySearch] = useState<string>('');
@@ -800,11 +797,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const readyCount = useMemo(() => externalPoolDatasets.filter((d) => d.isReadyForSynergy).length, [externalPoolDatasets]);
   const rawCount = useMemo(() => externalPoolDatasets.filter((d) => !d.isReadyForSynergy).length, [externalPoolDatasets]);
 
-  // Filtered MDC internal topics based on mdcTopicFilter
-  const filteredMdcDomains = useMemo(() => {
-    if (mdcTopicFilter === 'all') return allMdcTopics;
-    return allMdcTopics.filter((d) => d.domainId === mdcTopicFilter);
-  }, [allMdcTopics, mdcTopicFilter]);
+  // All MDC internal topics (4 built-in + custom topics) shown directly in the collapsible list
+  const filteredMdcDomains = allMdcTopics;
 
   // Total unique Primary Agencies across all external datasets
   const totalPrimaryAgenciesCount = useMemo(() => {
@@ -941,7 +935,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
   const handleSaveMdcTopic = async (
     payload: { id?: string; title: string; description: string; iconName: string; color: string },
-    selectInImportDrawer: boolean = false
+    mode: 'close' | 'select_in_drawer' | 'open_import' = 'close'
   ) => {
     setIsSavingMdcTopic(true);
     try {
@@ -953,9 +947,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       await loadPoolData();
       const savedTopic = res.topic;
       setExpandedMdcDomainCards((prev) => ({ ...prev, [savedTopic.id]: true }));
-      if (selectInImportDrawer) {
+      if (mode === 'select_in_drawer') {
         setImportMeta((prev) => ({ ...prev, targetDomain: savedTopic.id }));
         setIsInlineNewTopicOpenInDrawer(false);
+      } else if (mode === 'open_import') {
+        setIsTopicEditorOpen(false);
+        setEditingMdcTopic(null);
+        setImportDrawer('mdc_file');
+        setImportMeta((prev) => ({
+          ...prev,
+          targetDomain: savedTopic.id,
+          sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+          sourceWebsite: 'https://moralcenter.or.th'
+        }));
+        setTimeout(() => {
+          mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
       } else {
         setIsTopicEditorOpen(false);
         setEditingMdcTopic(null);
@@ -963,7 +970,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       showToast(
         payload.id
           ? `✏️ อัปเดตหัวข้อ "${savedTopic.title}" ลงฐานข้อมูล PostgreSQL เรียบร้อยแล้ว`
-          : `✨ สร้างหัวข้อใหม่ "${savedTopic.title}" สำเร็จ! พร้อมนำเข้าชุดข้อมูลและทำ Clean 6 ขั้นตอนได้ทันที`
+          : mode === 'open_import'
+            ? `✨ สร้างหัวข้อ "${savedTopic.title}" แล้ว — เลือกไฟล์ Excel/CSV เพื่อนำเข้าด้านบนได้เลย!`
+            : `✨ สร้างหัวข้อใหม่ "${savedTopic.title}" สำเร็จ! พร้อมนำเข้าชุดข้อมูลและทำ Clean 6 ขั้นตอนได้ทันที`
       );
     } finally {
       setIsSavingMdcTopic(false);
@@ -982,9 +991,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     if (!res.ok) {
       alert(`ไม่สามารถลบหัวข้อได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
       return;
-    }
-    if (mdcTopicFilter === topic.domainId) {
-      setMdcTopicFilter('all');
     }
     if (importMeta.targetDomain === topic.domainId) {
       setImportMeta((prev) => ({ ...prev, targetDomain: 'moral-index' }));
@@ -2642,33 +2648,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <button
-                              type="button"
-                              onClick={() => {
-                                setEditingMdcTopic(null);
-                                setIsTopicEditorOpen((prev) => !prev);
-                                setImportDrawer('none');
-                              }}
-                              style={{
-                                padding: '9px 16px',
-                                borderRadius: '10px',
-                                border: isTopicEditorOpen && !editingMdcTopic ? '2px solid #0891b2' : '1.5px solid #67e8f9',
-                                background: isTopicEditorOpen && !editingMdcTopic ? '#0891b2' : '#ecfeff',
-                                color: isTopicEditorOpen && !editingMdcTopic ? '#ffffff' : '#0e7490',
-                                fontWeight: 800,
-                                fontSize: '12px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                boxShadow: isTopicEditorOpen && !editingMdcTopic ? '0 4px 12px rgba(8,145,178,0.25)' : 'none',
-                                transition: 'all 0.2s ease'
-                              }}
-                            >
-                              <Plus size={15} />
-                              <span>➕ สร้างหัวข้อใหม่</span>
-                            </button>
-
-                            <button
                               onClick={() => {
                                 setIsTopicEditorOpen(false);
                                 setEditingMdcTopic(null);
@@ -2780,21 +2759,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   </div>
 
                   <div ref={mdcDrawerTopRef} />
-
-                  {/* =================================================================
-                      CUSTOM MDC CORE TOPIC CREATE / EDIT FORM CARD
-                  ================================================================= */}
-                  {poolViewSection === 'mdc_core' && isTopicEditorOpen && (
-                    <MdcCoreTopicFormCard
-                      editingTopic={editingMdcTopic}
-                      isSaving={isSavingMdcTopic}
-                      onSave={(payload) => handleSaveMdcTopic(payload, false)}
-                      onCancel={() => {
-                        setIsTopicEditorOpen(false);
-                        setEditingMdcTopic(null);
-                      }}
-                    />
-                  )}
 
                   {/* =================================================================
                       CONTEXTUAL INGESTION DRAWER (DRAG & DROP, RAW PREVIEW, PROGRESS, DUAL TABLE)
@@ -2943,7 +2907,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             <MdcCoreTopicFormCard
                               compact
                               isSaving={isSavingMdcTopic}
-                              onSave={(payload) => handleSaveMdcTopic(payload, true)}
+                              onSave={(payload) => handleSaveMdcTopic(payload, 'select_in_drawer')}
                               onCancel={() => setIsInlineNewTopicOpenInDrawer(false)}
                             />
                           )}
@@ -4207,19 +4171,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
                         <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '11px', fontWeight: 800, color: '#1d4ed8', background: '#dbeafe', padding: '3px 10px', borderRadius: '12px' }}>
-                              🏛️ ข้อมูลของศูนย์คุณธรรม (MDC Core Data)
-                            </span>
-                            <span style={{ fontSize: '12px', color: '#64748b' }}>
-                              ฐานข้อมูลตัวชี้วัดหลัก (DuckDB & PostgreSQL DB-MDC) • {allMdcTopics.length} หัวข้อ • {mdcTotalTablesCount} ตาราง
-                            </span>
-                          </div>
-                          <h3 style={{ margin: '6px 0 2px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                            ข้อมูลของศูนย์คุณธรรม (4 หัวข้อหลัก + หัวข้อที่สร้างเพิ่มเติม)
+                          <h3 style={{ margin: '0 0 4px 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                            ข้อมูลของศูนย์คุณธรรม
                           </h3>
                           <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-                            จัดการหัวข้อและตารางข้อมูลภายในองค์กร รองรับสร้างหัวข้อใหม่, นำเข้าไฟล์ Excel/CSV, ทำความสะอาด 6 ขั้นตอน และเก็บข้อมูลดิบต้นทางไว้เปรียบเทียบก่อน-หลัง
+                            จัดการหัวข้อและตารางข้อมูลภายในองค์กร รองรับเพิ่มหัวข้อใหม่, นำเข้าไฟล์ Excel/CSV, ทำความสะอาด 6 ขั้นตอน และเก็บข้อมูลดิบต้นทางไว้เปรียบเทียบก่อน-หลัง
                           </p>
                         </div>
 
@@ -4340,14 +4296,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       )}
 
-                      {/* DYNAMIC STORY FILTER CHIPS + EXPAND/COLLAPSE ALL */}
+                      {/* ACTION BAR: ADD NEW TOPIC BUTTON + EXPAND/COLLAPSE ALL */}
                       <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '10px',
-                          marginBottom: '18px',
+                          marginBottom: isTopicEditorOpen ? '14px' : '18px',
                           flexWrap: 'wrap',
                           background: '#f8fafc',
                           padding: '10px 14px',
@@ -4355,74 +4311,37 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           border: '1px solid #e2e8f0'
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '4px' }}>
-                            🎯 เลือกดูเป็นหัวข้อ:
-                          </span>
-
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                           <button
                             type="button"
-                            onClick={() => setMdcTopicFilter('all')}
+                            onClick={() => {
+                              setEditingMdcTopic(null);
+                              setIsTopicEditorOpen((prev) => !prev);
+                              setImportDrawer('none');
+                            }}
                             style={{
-                              padding: '6px 14px',
-                              borderRadius: '8px',
-                              border: mdcTopicFilter === 'all' ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
-                              background: mdcTopicFilter === 'all' ? '#eff6ff' : '#ffffff',
-                              color: mdcTopicFilter === 'all' ? '#1d4ed8' : '#64748b',
+                              padding: '8px 16px',
+                              borderRadius: '10px',
+                              border: isTopicEditorOpen && !editingMdcTopic ? '2px solid #0891b2' : '1.5px solid #0284c7',
+                              background: isTopicEditorOpen && !editingMdcTopic ? '#0891b2' : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                              color: '#ffffff',
                               fontSize: '12px',
-                              fontWeight: 700,
+                              fontWeight: 800,
                               cursor: 'pointer',
-                              display: 'flex',
+                              display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '5px'
+                              gap: '6px',
+                              boxShadow: '0 3px 10px rgba(2, 132, 199, 0.25)',
+                              transition: 'all 0.2s ease'
                             }}
                           >
-                            📌 แสดงครบ {allMdcTopics.length} เรื่อง
+                            <Plus size={15} />
+                            <span>➕ เพิ่มหัวข้อ</span>
                           </button>
 
-                          {allMdcTopics.map((topic, idx) => {
-                            const isActive = mdcTopicFilter === topic.domainId;
-                            return (
-                              <button
-                                key={topic.domainId}
-                                type="button"
-                                onClick={() => {
-                                  setMdcTopicFilter(topic.domainId);
-                                  setExpandedMdcDomainCards((prev) => ({ ...prev, [topic.domainId]: true }));
-                                }}
-                                style={{
-                                  padding: '6px 12px',
-                                  borderRadius: '8px',
-                                  border: isActive ? `1.5px solid ${topic.color}` : '1px solid #cbd5e1',
-                                  background: isActive ? `${topic.color}18` : '#ffffff',
-                                  color: isActive ? topic.color : '#475569',
-                                  fontSize: '12px',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '6px'
-                                }}
-                              >
-                                {renderDomainIcon(topic.iconName, 13, topic.color)}
-                                <span>
-                                  เรื่องที่ {idx + 1}: {topic.domainTitle}
-                                </span>
-                                <span
-                                  style={{
-                                    fontSize: '10px',
-                                    fontWeight: 800,
-                                    padding: '1px 6px',
-                                    borderRadius: '999px',
-                                    background: isActive ? topic.color : '#f1f5f9',
-                                    color: isActive ? '#ffffff' : '#64748b'
-                                  }}
-                                >
-                                  {topic.totalTableCount}
-                                </span>
-                              </button>
-                            );
-                          })}
+                          <span style={{ fontSize: '12px', color: '#64748b' }}>
+                            สร้างหัวข้อใหม่เพื่อนำเข้าไฟล์ <strong>CSV / Excel</strong> และเตรียมข้อมูล 6 ขั้นตอน (ปัจจุบันมี {allMdcTopics.length} หัวข้อ • {mdcTotalTablesCount} ตาราง)
+                          </span>
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -4474,6 +4393,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </button>
                         </div>
                       </div>
+
+                      {/* INLINE CREATE / EDIT CUSTOM MDC TOPIC FORM CARD */}
+                      {isTopicEditorOpen && (
+                        <div style={{ marginBottom: '18px' }}>
+                          <MdcCoreTopicFormCard
+                            editingTopic={editingMdcTopic}
+                            isSaving={isSavingMdcTopic}
+                            onSave={(payload) => handleSaveMdcTopic(payload, 'close')}
+                            onSaveAndImport={(payload) => handleSaveMdcTopic(payload, 'open_import')}
+                            onCancel={() => {
+                              setIsTopicEditorOpen(false);
+                              setEditingMdcTopic(null);
+                            }}
+                          />
+                        </div>
+                      )}
 
                       {/* ALL MDC TOPICS COLLAPSIBLE VERTICAL LIST (4 SYSTEM + CUSTOM TOPICS) */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

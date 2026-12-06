@@ -14,7 +14,8 @@ import {
   Globe,
   Check,
   X,
-  Plus
+  Plus,
+  UploadCloud
 } from 'lucide-react';
 import type { MdcCoreTopicRecord } from '../data/dataCleansingService';
 
@@ -84,6 +85,13 @@ export interface MdcCoreTopicFormCardProps {
     iconName: string;
     color: string;
   }) => Promise<void> | void;
+  onSaveAndImport?: (payload: {
+    id?: string;
+    title: string;
+    description: string;
+    iconName: string;
+    color: string;
+  }) => Promise<void> | void;
   onCancel: () => void;
 }
 
@@ -92,6 +100,7 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
   compact = false,
   isSaving = false,
   onSave,
+  onSaveAndImport,
   onCancel
 }) => {
   const [title, setTitle] = useState(editingTopic?.title || '');
@@ -108,14 +117,14 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
     setErrMsg('');
   }, [editingTopic]);
 
-  const handleSubmit = async () => {
+  const buildValidatedPayload = () => {
     const trimmed = title.trim();
     if (!trimmed) {
       setErrMsg('กรุณาระบุชื่อหัวข้อข้อมูลศูนย์คุณธรรม');
-      return;
+      return null;
     }
     setErrMsg('');
-    await onSave({
+    return {
       id: editingTopic?.id,
       title: trimmed,
       description:
@@ -123,7 +132,23 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
         `คลังชุดข้อมูลภายในศูนย์คุณธรรม หมวด "${trimmed}" สำหรับเตรียมข้อมูล 6 ขั้นตอนและวิเคราะห์ Synergy`,
       iconName,
       color
-    });
+    };
+  };
+
+  const handleSubmit = async () => {
+    const payload = buildValidatedPayload();
+    if (!payload) return;
+    await onSave(payload);
+  };
+
+  const handleSubmitAndImport = async () => {
+    const payload = buildValidatedPayload();
+    if (!payload) return;
+    if (onSaveAndImport) {
+      await onSaveAndImport(payload);
+    } else {
+      await onSave(payload);
+    }
   };
 
   return (
@@ -324,7 +349,7 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
         <button
           type="button"
           onClick={onCancel}
@@ -341,29 +366,80 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
         >
           ยกเลิก
         </button>
-        <button
-          type="button"
-          disabled={isSaving}
-          onClick={handleSubmit}
-          style={{
-            padding: '8px 18px',
-            borderRadius: '10px',
-            border: 'none',
-            background: color,
-            color: '#ffffff',
-            fontSize: '12px',
-            fontWeight: 800,
-            cursor: isSaving ? 'wait' : 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            opacity: isSaving ? 0.75 : 1,
-            boxShadow: `0 4px 12px ${color}40`
-          }}
-        >
-          {editingTopic ? <Check size={14} /> : <Plus size={14} />}
-          <span>{isSaving ? 'กำลังบันทึก...' : editingTopic ? 'บันทึกการแก้ไขหัวข้อ' : 'สร้างหัวข้อใหม่ลงฐานข้อมูล'}</span>
-        </button>
+
+        {!editingTopic && onSaveAndImport ? (
+          <>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSubmit}
+              style={{
+                padding: '8px 16px',
+                borderRadius: '10px',
+                border: `1.5px solid ${color}`,
+                background: '#ffffff',
+                color: color,
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: isSaving ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                opacity: isSaving ? 0.75 : 1
+              }}
+            >
+              <Plus size={14} />
+              <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกหัวข้อใหม่'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSubmitAndImport}
+              style={{
+                padding: '8px 18px',
+                borderRadius: '10px',
+                border: 'none',
+                background: color,
+                color: '#ffffff',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: isSaving ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                opacity: isSaving ? 0.75 : 1,
+                boxShadow: `0 4px 12px ${color}40`
+              }}
+            >
+              <UploadCloud size={14} />
+              <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกและนำเข้า CSV/Excel ทันที'}</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={handleSubmit}
+            style={{
+              padding: '8px 18px',
+              borderRadius: '10px',
+              border: 'none',
+              background: color,
+              color: '#ffffff',
+              fontSize: '12px',
+              fontWeight: 800,
+              cursor: isSaving ? 'wait' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              opacity: isSaving ? 0.75 : 1,
+              boxShadow: `0 4px 12px ${color}40`
+            }}
+          >
+            {editingTopic ? <Check size={14} /> : <Plus size={14} />}
+            <span>{isSaving ? 'กำลังบันทึก...' : editingTopic ? 'บันทึกการแก้ไขหัวข้อ' : 'สร้างหัวข้อใหม่และเลือกทันที'}</span>
+          </button>
+        )}
       </div>
     </div>
   );
