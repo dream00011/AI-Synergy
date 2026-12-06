@@ -2824,95 +2824,119 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </button>
                       </div>
 
-                      {/* Ingestion Topic Selector for MDC Core (4 System Topics + All Custom Topics + Create New Inline) */}
-                      {importDrawer === 'mdc_file' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                            <label style={{ fontSize: '12px', fontWeight: 800, color: '#1e3a8a', margin: 0 }}>
-                              🎯 เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย ({allMdcTopics.length} หัวข้อ):
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => setIsInlineNewTopicOpenInDrawer((prev) => !prev)}
-                              style={{
-                                padding: '5px 12px',
-                                borderRadius: '8px',
-                                border: isInlineNewTopicOpenInDrawer ? '1.5px solid #0891b2' : '1.5px dashed #0284c7',
-                                background: isInlineNewTopicOpenInDrawer ? '#0891b2' : '#f0f9ff',
-                                color: isInlineNewTopicOpenInDrawer ? '#ffffff' : '#0369a1',
-                                fontSize: '11px',
-                                fontWeight: 800,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px'
-                              }}
-                            >
-                              <Plus size={13} />
-                              <span>{isInlineNewTopicOpenInDrawer ? 'ซ่อนฟอร์มสร้างหัวข้อใหม่' : '➕ สร้างหัวข้อใหม่...'}</span>
-                            </button>
-                          </div>
+                      {/* Ingestion Topic Selector for MDC Core (Drop Down List: 4 System Topics + All Custom Topics + Create New Inline) */}
+                      {importDrawer === 'mdc_file' && (() => {
+                        const selectedTargetTopic =
+                          allMdcTopics.find((t) => t.domainId === importMeta.targetDomain) || allMdcTopics[0];
+                        const systemTopics = allMdcTopics.filter((t) => t.isSystem);
+                        const customTopics = allMdcTopics.filter((t) => !t.isSystem);
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                              <label
+                                htmlFor="mdc-core-target-topic-select"
+                                style={{ fontSize: '12px', fontWeight: 800, color: '#1e3a8a', margin: 0 }}
+                              >
+                                🎯 เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย ({allMdcTopics.length} หัวข้อ):
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setIsInlineNewTopicOpenInDrawer((prev) => !prev)}
+                                style={{
+                                  padding: '5px 12px',
+                                  borderRadius: '8px',
+                                  border: isInlineNewTopicOpenInDrawer ? '1.5px solid #0891b2' : '1.5px dashed #0284c7',
+                                  background: isInlineNewTopicOpenInDrawer ? '#0891b2' : '#f0f9ff',
+                                  color: isInlineNewTopicOpenInDrawer ? '#ffffff' : '#0369a1',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px'
+                                }}
+                              >
+                                <Plus size={13} />
+                                <span>{isInlineNewTopicOpenInDrawer ? 'ซ่อนฟอร์มสร้างหัวข้อใหม่' : '➕ สร้างหัวข้อใหม่...'}</span>
+                              </button>
+                            </div>
 
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-                            {allMdcTopics.map((topic) => {
-                              const isSelected = importMeta.targetDomain === topic.domainId;
-                              return (
-                                <button
-                                  key={topic.domainId}
-                                  type="button"
-                                  onClick={() => setImportMeta({ ...importMeta, targetDomain: topic.domainId })}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                              {selectedTargetTopic && (
+                                <div
                                   style={{
-                                    padding: '10px 14px',
+                                    width: '38px',
+                                    height: '38px',
                                     borderRadius: '10px',
-                                    border: isSelected ? `2px solid ${topic.color}` : '1.5px solid #cbd5e1',
-                                    background: isSelected ? `${topic.color}15` : '#ffffff',
-                                    color: isSelected ? topic.color : '#475569',
-                                    fontWeight: 700,
-                                    fontSize: '12px',
-                                    cursor: 'pointer',
+                                    background: `${selectedTargetTopic.color}18`,
+                                    border: `1.5px solid ${selectedTargetTopic.color}66`,
                                     display: 'flex',
                                     alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: '8px',
-                                    textAlign: 'left'
+                                    justifyContent: 'center',
+                                    flexShrink: 0
                                   }}
+                                  title={selectedTargetTopic.domainTitle}
                                 >
-                                  <span style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                                    {renderDomainIcon(topic.iconName, 16, topic.color)}
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {topic.domainTitle}
-                                    </span>
-                                  </span>
-                                  {!topic.isSystem && (
-                                    <span
-                                      style={{
-                                        fontSize: '9px',
-                                        fontWeight: 800,
-                                        padding: '1px 6px',
-                                        borderRadius: '999px',
-                                        background: `${topic.color}20`,
-                                        color: topic.color,
-                                        flexShrink: 0
-                                      }}
-                                    >
-                                      ใหม่
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
+                                  {renderDomainIcon(selectedTargetTopic.iconName, 18, selectedTargetTopic.color)}
+                                </div>
+                              )}
+                              <select
+                                id="mdc-core-target-topic-select"
+                                aria-label="เลือกหัวข้อข้อมูลศูนย์คุณธรรมเป้าหมาย"
+                                value={selectedTargetTopic?.domainId || importMeta.targetDomain}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === '__CREATE_NEW_TOPIC__') {
+                                    setIsInlineNewTopicOpenInDrawer(true);
+                                    return;
+                                  }
+                                  setImportMeta({ ...importMeta, targetDomain: val });
+                                }}
+                                style={{
+                                  width: '100%',
+                                  padding: '10px 14px',
+                                  borderRadius: '10px',
+                                  border: `1.5px solid ${selectedTargetTopic?.color || '#0284c7'}`,
+                                  background: '#ffffff',
+                                  fontSize: '13px',
+                                  fontWeight: 700,
+                                  color: '#0f172a',
+                                  cursor: 'pointer',
+                                  boxSizing: 'border-box',
+                                  outline: 'none'
+                                }}
+                              >
+                                <optgroup label={`หัวข้อหลักของศูนย์คุณธรรม (${systemTopics.length} หัวข้อ)`}>
+                                  {systemTopics.map((topic) => (
+                                    <option key={topic.domainId} value={topic.domainId}>
+                                      {topic.domainTitle} ({topic.totalTableCount} ตาราง)
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                {customTopics.length > 0 && (
+                                  <optgroup label={`หัวข้อที่สร้างเพิ่มเติม (${customTopics.length} หัวข้อ)`}>
+                                    {customTopics.map((topic) => (
+                                      <option key={topic.domainId} value={topic.domainId}>
+                                        ✨ {topic.domainTitle} ({topic.totalTableCount} ตาราง)
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <option value="__CREATE_NEW_TOPIC__">➕ สร้างหัวข้อใหม่...</option>
+                              </select>
+                            </div>
 
-                          {isInlineNewTopicOpenInDrawer && (
-                            <MdcCoreTopicFormCard
-                              compact
-                              isSaving={isSavingMdcTopic}
-                              onSave={(payload) => handleSaveMdcTopic(payload, 'select_in_drawer')}
-                              onCancel={() => setIsInlineNewTopicOpenInDrawer(false)}
-                            />
-                          )}
-                        </div>
-                      )}
+                            {isInlineNewTopicOpenInDrawer && (
+                              <MdcCoreTopicFormCard
+                                compact
+                                isSaving={isSavingMdcTopic}
+                                onSave={(payload) => handleSaveMdcTopic(payload, 'select_in_drawer')}
+                                onCancel={() => setIsInlineNewTopicOpenInDrawer(false)}
+                              />
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Metadata Inputs */}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
@@ -4677,9 +4701,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     </div>
                                   )}
 
-                                  {/* Tables Grid (Built-in MDC Tables + User-Imported MDC Core Datasets) */}
+                                  {/* Tables List (Single Column Vertical Stack: Built-in MDC Tables + User-Imported MDC Core Datasets) */}
                                   {(domain.tables.length > 0 || domain.importedDatasets.length > 0) && (
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '10px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
                                       {domain.tables.map((t) => {
                                         const isSelectedTable =
                                           previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
@@ -4688,7 +4712,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             key={t.id}
                                             style={{
                                               gridColumn: isSelectedTable ? '1 / -1' : undefined,
-                                              padding: isSelectedTable ? '14px 16px' : '10px 14px',
+                                              padding: isSelectedTable ? '14px 16px' : '11px 14px',
                                               borderRadius: isSelectedTable ? '14px' : '10px',
                                               background: isSelectedTable ? '#eff6ff' : '#ffffff',
                                               border: isSelectedTable ? '2px solid #2563eb' : '1px solid #e2e8f0',
@@ -4704,19 +4728,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'space-between',
-                                                gap: '10px',
+                                                gap: '12px',
                                                 flexWrap: 'wrap'
                                               }}
                                             >
                                               <div style={{ minWidth: 0, flex: 1 }}>
                                                 <div
                                                   style={{
-                                                    fontSize: isSelectedTable ? '14px' : '12px',
+                                                    fontSize: isSelectedTable ? '14px' : '13px',
                                                     fontWeight: isSelectedTable ? 800 : 700,
                                                     color: isSelectedTable ? '#1d4ed8' : '#0f172a',
-                                                    whiteSpace: isSelectedTable ? 'normal' : 'nowrap',
-                                                    overflow: isSelectedTable ? 'visible' : 'hidden',
-                                                    textOverflow: isSelectedTable ? 'clip' : 'ellipsis'
+                                                    whiteSpace: 'normal',
+                                                    lineHeight: 1.4
                                                   }}
                                                 >
                                                   {t.name}
