@@ -288,6 +288,10 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   return (
     <div
       style={{
+        width: '100%',
+        maxWidth: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         background: '#ffffff',
         borderRadius: '14px',
         border: `1.5px solid ${borderTint}`,
@@ -608,11 +612,25 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
           </div>
 
           {/* Data Table */}
-          <div style={{ overflowX: 'auto', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+          <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
               <thead>
                 <tr style={{ background: activeTab === 'before' ? '#fff7ed' : '#f1f5f9', borderBottom: '2px solid #e2e8f0' }}>
-                  <th style={{ padding: '10px 12px', color: '#475569', fontWeight: 800, width: '48px' }}>#</th>
+                  <th
+                    style={{
+                      padding: '10px 12px',
+                      color: '#475569',
+                      fontWeight: 800,
+                      width: '48px',
+                      position: 'sticky',
+                      left: 0,
+                      zIndex: 2,
+                      background: activeTab === 'before' ? '#fff7ed' : '#f1f5f9',
+                      borderRight: '1px solid #e2e8f0'
+                    }}
+                  >
+                    #
+                  </th>
                   {activeColumns.map((col) => {
                     const isSorted = sortCol === col;
                     const isPii = piiSet.has(col);
@@ -673,7 +691,20 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
 
                     return (
                       <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: rowBg }}>
-                        <td style={{ padding: '8px 12px', color: '#64748b', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                        <td
+                          style={{
+                            padding: '8px 12px',
+                            color: '#64748b',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            position: 'sticky',
+                            left: 0,
+                            zIndex: 1,
+                            background: rowBg,
+                            borderRight: '1px solid #e2e8f0'
+                          }}
+                        >
                           {origIdx + 1}
                           {isTotal && <span style={{ marginLeft: '4px', color: '#92400e', fontSize: '9px' }}>[Total]</span>}
                           {isDup && <span style={{ marginLeft: '4px', color: '#be123c', fontSize: '9px' }}>[ซ้ำ]</span>}
@@ -870,9 +901,9 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
 
             return (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '14px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(380px, 100%), 1fr))', gap: '14px', minWidth: 0, width: '100%' }}>
                   {/* LEFT: BEFORE CLEANSING (RAW SOURCE) */}
-                  <div style={{ border: '1.5px solid #fecaca', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                  <div style={{ minWidth: 0, maxWidth: '100%', border: '1.5px solid #fecaca', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
                     <div
                       style={{
                         background: '#fef2f2',
@@ -906,11 +937,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                       </div>
                     </div>
 
-                    <div style={{ overflowX: 'auto', maxHeight: '340px' }}>
+                    <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', maxHeight: '340px' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
                         <thead>
-                          <tr style={{ background: '#fff7ed', borderBottom: '1.5px solid #fed7aa', position: 'sticky', top: 0, zIndex: 1 }}>
-                            <th style={{ padding: '7px 9px', color: '#9a3412', fontWeight: 800 }}>#</th>
+                          <tr style={{ background: '#fff7ed', borderBottom: '1.5px solid #fed7aa', position: 'sticky', top: 0, zIndex: 2 }}>
+                            <th style={{ padding: '7px 9px', color: '#9a3412', fontWeight: 800, position: 'sticky', left: 0, zIndex: 3, background: '#fff7ed', borderRight: '1px solid #fed7aa' }}>#</th>
                             {report.rawColumns.map((col) => (
                               <th key={col} style={{ padding: '7px 9px', color: '#0f172a', fontWeight: 800, whiteSpace: 'nowrap' }}>
                                 {col}
@@ -930,7 +961,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                             const rowBg = isTotal ? '#fef3c7' : isDup ? '#ffe4e6' : idx % 2 === 0 ? '#ffffff' : '#fafafa';
                             return (
                               <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: rowBg }}>
-                                <td style={{ padding: '6px 9px', color: '#64748b', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                <td style={{ padding: '6px 9px', color: '#64748b', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', left: 0, zIndex: 1, background: rowBg, borderRight: '1px solid #f1f5f9' }}>
                                   {origIdx + 1}
                                   {isTotal && <span style={{ marginLeft: '3px', color: '#92400e', fontSize: '9px' }}>[Total]</span>}
                                   {isDup && <span style={{ marginLeft: '3px', color: '#be123c', fontSize: '9px' }}>[ซ้ำ]</span>}
@@ -969,7 +1000,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                   </div>
 
                   {/* RIGHT: AFTER CLEANSING (READY-TO-USE) */}
-                  <div style={{ border: '1.5px solid #86efac', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                  <div style={{ minWidth: 0, maxWidth: '100%', border: '1.5px solid #86efac', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
                     <div
                       style={{
                         background: '#ecfdf5',
@@ -1003,11 +1034,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                       </div>
                     </div>
 
-                    <div style={{ overflowX: 'auto', maxHeight: '340px' }}>
+                    <div style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', maxHeight: '340px' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
                         <thead>
-                          <tr style={{ background: '#f0fdf4', borderBottom: '1.5px solid #bbf7d0', position: 'sticky', top: 0, zIndex: 1 }}>
-                            <th style={{ padding: '7px 9px', color: '#065f46', fontWeight: 800 }}>#</th>
+                          <tr style={{ background: '#f0fdf4', borderBottom: '1.5px solid #bbf7d0', position: 'sticky', top: 0, zIndex: 2 }}>
+                            <th style={{ padding: '7px 9px', color: '#065f46', fontWeight: 800, position: 'sticky', left: 0, zIndex: 3, background: '#f0fdf4', borderRight: '1px solid #bbf7d0' }}>#</th>
                             {report.cleansedColumns.map((col) => (
                               <th key={col} style={{ padding: '7px 9px', color: '#065f46', fontWeight: 800, whiteSpace: 'nowrap' }}>
                                 {col}
@@ -1021,9 +1052,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                           </tr>
                         </thead>
                         <tbody>
-                          {cleanSlice.map(({ row, origIdx }, idx) => (
-                            <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#f0fdf4' }}>
-                              <td style={{ padding: '6px 9px', color: '#059669', fontWeight: 700 }}>{origIdx + 1}</td>
+                          {cleanSlice.map(({ row, origIdx }, idx) => {
+                            const cleanRowBg = idx % 2 === 0 ? '#ffffff' : '#f0fdf4';
+                            return (
+                            <tr key={`${origIdx}_${idx}`} style={{ borderBottom: '1px solid #f1f5f9', background: cleanRowBg }}>
+                              <td style={{ padding: '6px 9px', color: '#059669', fontWeight: 700, whiteSpace: 'nowrap', position: 'sticky', left: 0, zIndex: 1, background: cleanRowBg, borderRight: '1px solid #dcfce7' }}>{origIdx + 1}</td>
                               {report.cleansedColumns.map((col) => {
                                 const val = row[col];
                                 return (
@@ -1033,7 +1066,8 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                                 );
                               })}
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

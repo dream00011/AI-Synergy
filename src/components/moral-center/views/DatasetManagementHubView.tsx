@@ -3593,9 +3593,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                           {/* SIDE-BY-SIDE MODE */}
                           {comparisonViewMode === 'side_by_side' ? (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '16px' }}>
                               {/* Left: Raw Data Before */}
-                              <div style={{ border: '1.5px solid #cbd5e1', borderRadius: '14px', overflow: 'hidden', background: '#ffffff' }}>
+                              <div style={{ minWidth: 0, border: '1.5px solid #cbd5e1', borderRadius: '14px', overflow: 'hidden', background: '#ffffff' }}>
                                 <div style={{ background: '#fef2f2', padding: '10px 14px', borderBottom: '1px solid #fecaca', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                     <span style={{ fontSize: '12px', fontWeight: 800, color: '#991b1b' }}>
@@ -3665,7 +3665,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               </div>
 
                               {/* Right: Cleansed Data After */}
-                              <div style={{ border: '1.5px solid #86efac', borderRadius: '14px', overflow: 'hidden', background: '#ffffff' }}>
+                              <div style={{ minWidth: 0, border: '1.5px solid #86efac', borderRadius: '14px', overflow: 'hidden', background: '#ffffff' }}>
                                 <div style={{ background: '#ecfdf5', padding: '10px 14px', borderBottom: '1px solid #a7f3d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                     <span style={{ fontSize: '12px', fontWeight: 800, color: '#065f46' }}>
@@ -4880,7 +4880,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                               {/* Expanded Domain Body */}
                               {isExpanded && (
-                                <div style={{ padding: '0 18px 18px 18px', borderTop: '1px solid #e2e8f0' }}>
+                                <div style={{ padding: '0 18px 18px 18px', borderTop: '1px solid #e2e8f0', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}>
                                   <p style={{ margin: '12px 0 14px 0', fontSize: '12px', color: '#64748b', lineHeight: '1.5' }}>
                                     {domain.description}
                                   </p>
@@ -4930,7 +4930,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                                   {/* Tables List (Single Column Vertical Stack: Built-in MDC Tables + User-Imported MDC Core Datasets) */}
                                   {(domain.tables.length > 0 || domain.importedDatasets.length > 0) && (
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', minWidth: 0, width: '100%' }}>
                                       {domain.tables.map((t) => {
                                         const isSelectedTable =
                                           previewModal.isOpen && !previewModal.isCustom && previewModal.tableName === t.id;
@@ -4939,6 +4939,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             key={t.id}
                                             style={{
                                               gridColumn: isSelectedTable ? '1 / -1' : undefined,
+                                              minWidth: 0,
+                                              width: '100%',
+                                              maxWidth: '100%',
+                                              boxSizing: 'border-box',
                                               padding: isSelectedTable ? '14px 16px' : '11px 14px',
                                               borderRadius: isSelectedTable ? '14px' : '10px',
                                               background: isSelectedTable ? '#eff6ff' : '#ffffff',
@@ -5073,7 +5077,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                                             {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY INSIDE THIS EXACT DATASET CARD */}
                                             {isSelectedTable && (
-                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
+                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px', minWidth: 0, width: '100%', maxWidth: '100%' }}>
                                                 <DatasetPrepBeforeAfterPanel
                                                   sourceMode="mdc_table"
                                                   datasetId={t.id}
@@ -5099,7 +5103,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                             key={ds.id}
                                             style={{
                                               gridColumn: isSelectedImported ? '1 / -1' : undefined,
-                                              padding: isSelectedImported ? '14px 16px' : '10px 14px',
+                                              minWidth: 0,
+                                              width: '100%',
+                                              maxWidth: '100%',
+                                              boxSizing: 'border-box',
+                                              padding: isSelectedImported ? '14px 16px' : '11px 14px',
                                               borderRadius: isSelectedImported ? '14px' : '10px',
                                               background: isSelectedImported ? '#eff6ff' : '#ffffff',
                                               border: isSelectedImported
@@ -5119,17 +5127,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                 display: 'flex',
                                                 alignItems: 'center',
                                                 justifyContent: 'space-between',
-                                                gap: '10px',
-                                                flexWrap: 'wrap'
+                                                gap: '12px',
+                                                flexWrap: 'wrap',
+                                                minWidth: 0,
+                                                width: '100%'
                                               }}
                                             >
-                                              <div style={{ minWidth: 0, flex: 1 }}>
+                                              <div style={{ minWidth: 0, flex: '1 1 280px' }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                                   <span
                                                     style={{
-                                                      fontSize: isSelectedImported ? '14px' : '12px',
+                                                      fontSize: isSelectedImported ? '14px' : '13px',
                                                       fontWeight: isSelectedImported ? 800 : 700,
-                                                      color: isSelectedImported ? '#1d4ed8' : '#0f172a'
+                                                      color: isSelectedImported ? '#1d4ed8' : '#0f172a',
+                                                      whiteSpace: 'normal',
+                                                      lineHeight: 1.4
                                                     }}
                                                   >
                                                     {ds.name}
@@ -5296,7 +5308,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                                             {/* INLINE BEFORE / AFTER & 6-STEP SUMMARY FOR USER-IMPORTED MDC DATASET */}
                                             {isSelectedImported && (
-                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px' }}>
+                                              <div style={{ borderTop: '1px solid #bfdbfe', paddingTop: '12px', minWidth: 0, width: '100%', maxWidth: '100%' }}>
                                                 <DatasetPrepBeforeAfterPanel
                                                   sourceMode="external_rows"
                                                   datasetId={ds.id}
@@ -5909,7 +5921,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                                   {/* Datasets in this Agency (Single Column Vertical Stack matching MDC Core) */}
                                   {group.datasets.length > 0 && (
-                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '10px' }}>
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', minWidth: 0, width: '100%' }}>
                               {group.datasets.map((ds) => {
                                 const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
                                 const linkedTopics = synergyLinkageMap[ds.id] || [];
@@ -5926,6 +5938,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     key={ds.id}
                                     style={{
                                       gridColumn: isSelectedExtTable ? '1 / -1' : undefined,
+                                      minWidth: 0,
+                                      width: '100%',
+                                      maxWidth: '100%',
+                                      boxSizing: 'border-box',
                                       padding: isSelectedExtTable ? '14px 16px' : '11px 14px',
                                       borderRadius: isSelectedExtTable ? '14px' : '10px',
                                       border: isSelectedExtTable
@@ -6346,7 +6362,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         style={{
                                           marginTop: '6px',
                                           paddingTop: '14px',
-                                          borderTop: '1.5px solid #a7f3d0'
+                                          borderTop: '1.5px solid #a7f3d0',
+                                          minWidth: 0,
+                                          width: '100%',
+                                          maxWidth: '100%'
                                         }}
                                       >
                                         <DatasetPrepBeforeAfterPanel
