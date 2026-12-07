@@ -5,6 +5,23 @@ import {
   getOpenRouterKeyPool,
   getStoredOpenRouterModel
 } from './pilotHackathonService';
+import { PROVINCE_TO_MDC_REGION } from './moralMdcSurveyData';
+import { THAILAND_PROVINCE_ID_TO_TH } from '../components/Thailand3dShadedMap';
+
+/**
+ * Default Prompt มาตรฐานหน้า "ภาพรวม" ของศูนย์คุณธรรม (MDC Overview Template)
+ * เติมให้อัตโนมัติในช่อง Input Prompt ของ Zone Generate Dashboard เพื่อให้กดสร้างได้ทันทีในคลิกเดียว
+ */
+export function buildDefaultMdcOverviewPrompt(topicTitle: string): string {
+  return [
+    `สร้าง Dashboard ภาพรวมของ "${topicTitle}" ให้มีโครงสร้างครบทุกส่วนเหมือนหน้าภาพรวมของหัวข้อหลักศูนย์คุณธรรม จากข้อมูลจริงทั้งหมดในชุดข้อมูล:`,
+    `1. การ์ดตัวชี้วัดหลัก (KPI Summary Cards) 4–5 ใบ แสดงยอดรวม ค่าเฉลี่ย ค่าสูงสุด-ต่ำสุด และขอบเขตข้อมูล`,
+    `2. แผนที่ประเทศไทยเชิงพื้นที่ (กรณีมีข้อมูลจังหวัดหรือภูมิภาค) แสดงการกระจายตัวและจัดอันดับรายพื้นที่`,
+    `3. ชุดกราฟสรุปหลากหลายรูปแบบ 3–4 กราฟ ได้แก่ กราฟวงกลม (Donut/Pie) แสดงสัดส่วนหลัก, กราฟแท่งจัดอันดับ Top 10–12 สูงสุด, กราฟผสม/กราฟเส้นเปรียบเทียบตัวชี้วัดสำคัญ และกราฟวิเคราะห์เชิงลึก`,
+    `4. บทสรุปภาพรวมผู้บริหาร (Executive Summary) และประเด็นค้นพบสำคัญ (Key Insights) 4–5 ข้อ`,
+    `5. ตารางสำรวจข้อมูลจริงแบบ Interactive พร้อมค้นหา เรียงลำดับ และส่งออก CSV`
+  ].join('\n');
+}
 
 export type DashboardChartType =
   | 'bar'
@@ -70,12 +87,39 @@ export interface ComputedTableBlock {
   totalRows: number;
 }
 
+export interface ComputedSpatialRegionStat {
+  regionKey: string;
+  regionName: string;
+  value: number;
+  count: number;
+  provinceCount: number;
+}
+
+export interface ComputedSpatialMapData {
+  mode: 'province' | 'region';
+  title: string;
+  description: string;
+  datasetName: string;
+  locationColumn: string;
+  metricColumn: string;
+  metricLabel: string;
+  unit: string;
+  aggregation: AggregationOp;
+  provinceValues: Record<string, number>;
+  regionValues: Record<string, ComputedSpatialRegionStat>;
+  minValue: number;
+  maxValue: number;
+  avgValue: number;
+  coveredProvincesCount: number;
+}
+
 export interface GeneratedDashboardSpec {
   dashboardTitle: string;
   subtitle: string;
   executiveSummary: string;
   keyInsights: string[];
   kpis: ComputedKpiCard[];
+  spatialMap?: ComputedSpatialMapData;
   charts: ComputedChartBlock[];
   highlightTable?: ComputedTableBlock;
   generatedAt: string;
@@ -930,6 +974,9 @@ export function materializeDashboardFromBlueprint(
     };
   }
 
+  // 4. Detect & Compute Automatic Spatial Thailand 3D Map Data (if any dataset has Province or Region column)
+  const spatialMap = detectAndComputeSpatialMap(datasets, profiles, topicTitle);
+
   return {
     dashboardTitle: (blueprint.dashboardTitle || `แดชบอร์ดภาพรวม — ${topicTitle}`).trim(),
     subtitle: (blueprint.subtitle || `สรุปวิเคราะห์จากชุดข้อมูลทั้งหมด ${datasets.length} ชุด (${datasets.reduce((a, d) => a + d.rows.length, 0).toLocaleString()} แถว)`).trim(),
@@ -945,10 +992,244 @@ export function materializeDashboardFromBlueprint(
             ...kpis.slice(0, 3).map((k) => `${k.title}: ${k.formattedValue}${k.unit ? ` ${k.unit}` : ''}`)
           ],
     kpis,
+    spatialMap,
     charts,
     highlightTable,
     generatedAt: new Date().toISOString()
   };
+}
+
+// ---------------------------------------------------------------------------
+// Spatial Thailand Map Auto-Detector & Real-Data Aggregator
+// ---------------------------------------------------------------------------
+
+const REGION_THAI_NAMES: Record<string, string> = {
+  North: 'ภาคเหนือ',
+  Northeast: 'ภาคตะวันออกเฉียงเหนือ',
+  Central: 'ภาคกลางและปริมณฑล',
+  East: 'ภาคตะวันออก',
+  West: 'ภาคตะวันตก',
+  South: 'ภาคใต้'
+};
+
+const CANONICAL_PROVINCE_TO_ID: Map<string, string> = (() => {
+  const m = new Map<string, string>();
+  for (const [id, th] of Object.entries(THAILAND_PROVINCE_ID_TO_TH)) {
+    if (id === 'lksg') continue;
+    m.set(th, id);
+  }
+  return m;
+})();
+
+function normalizeThaiProvinceName(raw: any): string | null {
+  if (raw === null || raw === undefined) return null;
+  let s = String(raw)
+    .trim()
+    .replace(/^(จังหวัด|จ\.|จ\s+)/i, '')
+    .replace(/\s+/g, '');
+  if (!s) return null;
+  if (/^(กทม\.?|กรุงเทพฯ?|กรุงเทพมหานคร|bangkok)$/i.test(s)) return 'กรุงเทพมหานคร';
+  if (/^(อยุธยา|พระนครศรีอยุธยา)$/i.test(s)) return 'พระนครศรีอยุธยา';
+  if (CANONICAL_PROVINCE_TO_ID.has(s)) return s;
+  for (const canonical of CANONICAL_PROVINCE_TO_ID.keys()) {
+    if (s === canonical || (s.length >= 4 && canonical.includes(s))) {
+      return canonical;
+    }
+  }
+  return null;
+}
+
+function normalizeThaiRegionKey(raw: any): string | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim().toLowerCase();
+  if (!s) return null;
+  if (/ตะวันออกเฉียงเหนือ|อีสาน|northeast/.test(s)) return 'Northeast';
+  if (/ตะวันออก|east/.test(s)) return 'East';
+  if (/ตะวันตก|west/.test(s)) return 'West';
+  if (/เหนือ|north/.test(s)) return 'North';
+  if (/ใต้|south/.test(s)) return 'South';
+  if (/กลาง|กรุงเทพ|ปริมณฑล|กทม|central|bangkok/.test(s)) return 'Central';
+  return null;
+}
+
+export function detectAndComputeSpatialMap(
+  datasets: TopicDatasetForAi[],
+  profiles: DatasetProfile[],
+  topicTitle: string
+): ComputedSpatialMapData | undefined {
+  // Priority 1: Look for a dataset with a Province column (>= 4 matched Thai provinces)
+  for (let dIdx = 0; dIdx < datasets.length; dIdx++) {
+    const ds = datasets[dIdx];
+    const prof = profiles[dIdx];
+    if (!ds || !prof || ds.rows.length === 0) continue;
+
+    const candidateCols = [...prof.columns].sort((a, b) => {
+      const aScore = /(จังหวัด|province)/i.test(a.name) ? 10 : 0;
+      const bScore = /(จังหวัด|province)/i.test(b.name) ? 10 : 0;
+      return bScore - aScore;
+    });
+
+    for (const col of candidateCols) {
+      if (col.kind === 'numeric' || col.kind === 'id') continue;
+      const workingRows = getWorkingRows(ds.rows, col.name);
+      const provBuckets = new Map<string, Record<string, any>[]>();
+      for (const r of workingRows) {
+        const canonical = normalizeThaiProvinceName(r?.[col.name]);
+        if (!canonical) continue;
+        if (!provBuckets.has(canonical)) provBuckets.set(canonical, []);
+        provBuckets.get(canonical)!.push(r);
+      }
+
+      if (provBuckets.size >= 4) {
+        const metricCol = prof.numericColumns[0];
+        const op: AggregationOp = metricCol
+          ? (metricCol.isPercentageLike ? 'avg' : 'sum')
+          : 'count';
+        const unit = metricCol ? inferUnit(metricCol) : 'รายการ';
+        const provinceValues: Record<string, number> = {};
+        const regionBuckets = new Map<string, { nums: number[]; provinces: Set<string>; rowCount: number }>();
+
+        for (const [provName, pRows] of provBuckets.entries()) {
+          let val = pRows.length;
+          if (metricCol && op !== 'count') {
+            const nums = pRows
+              .map((r) => parseNumericValue(r?.[metricCol.name]))
+              .filter((n): n is number => n !== null);
+            val = aggregateNumbers(nums, op);
+          }
+          provinceValues[provName] = val;
+
+          const pId = CANONICAL_PROVINCE_TO_ID.get(provName) || '';
+          const rKey = PROVINCE_TO_MDC_REGION[pId] || 'Central';
+          if (!regionBuckets.has(rKey)) {
+            regionBuckets.set(rKey, { nums: [], provinces: new Set(), rowCount: 0 });
+          }
+          const rb = regionBuckets.get(rKey)!;
+          rb.nums.push(val);
+          rb.provinces.add(provName);
+          rb.rowCount += pRows.length;
+        }
+
+        const regionValues: Record<string, ComputedSpatialRegionStat> = {};
+        for (const [rKey, rb] of regionBuckets.entries()) {
+          const regionVal =
+            op === 'avg'
+              ? aggregateNumbers(rb.nums, 'avg')
+              : aggregateNumbers(rb.nums, 'sum');
+          regionValues[rKey] = {
+            regionKey: rKey,
+            regionName: REGION_THAI_NAMES[rKey] || rKey,
+            value: regionVal,
+            count: rb.rowCount,
+            provinceCount: rb.provinces.size
+          };
+        }
+
+        const allVals = Object.values(provinceValues);
+        const minValue = allVals.length > 0 ? Math.min(...allVals) : 0;
+        const maxValue = allVals.length > 0 ? Math.max(...allVals) : 0;
+        const avgValue = allVals.length > 0 ? aggregateNumbers(allVals, 'avg') : 0;
+
+        return {
+          mode: 'province',
+          title: `แผนที่ประเทศไทยเชิงพื้นที่ — ${metricCol ? metricCol.name : topicTitle}`,
+          description: `การกระจายตัวของ "${metricCol ? metricCol.name : 'จำนวนรายการ'}" ครอบคลุม ${provBuckets.size} จังหวัด จากชุดข้อมูล "${ds.name}"`,
+          datasetName: ds.name,
+          locationColumn: col.name,
+          metricColumn: metricCol ? metricCol.name : col.name,
+          metricLabel: metricCol ? metricCol.name : 'จำนวนรายการ',
+          unit,
+          aggregation: op,
+          provinceValues,
+          regionValues,
+          minValue,
+          maxValue,
+          avgValue,
+          coveredProvincesCount: provBuckets.size
+        };
+      }
+    }
+  }
+
+  // Priority 2: Look for a dataset with a Region column (>= 3 matched Thai regions)
+  for (let dIdx = 0; dIdx < datasets.length; dIdx++) {
+    const ds = datasets[dIdx];
+    const prof = profiles[dIdx];
+    if (!ds || !prof || ds.rows.length === 0) continue;
+
+    for (const col of prof.columns) {
+      if (col.kind === 'numeric' || col.kind === 'id') continue;
+      if (!/(ภาค|ภูมิภาค|region)/i.test(col.name)) continue;
+
+      const workingRows = getWorkingRows(ds.rows, col.name);
+      const regBuckets = new Map<string, Record<string, any>[]>();
+      for (const r of workingRows) {
+        const rKey = normalizeThaiRegionKey(r?.[col.name]);
+        if (!rKey) continue;
+        if (!regBuckets.has(rKey)) regBuckets.set(rKey, []);
+        regBuckets.get(rKey)!.push(r);
+      }
+
+      if (regBuckets.size >= 3) {
+        const metricCol = prof.numericColumns[0];
+        const op: AggregationOp = metricCol
+          ? (metricCol.isPercentageLike ? 'avg' : 'sum')
+          : 'count';
+        const unit = metricCol ? inferUnit(metricCol) : 'รายการ';
+        const regionValues: Record<string, ComputedSpatialRegionStat> = {};
+        const provinceValues: Record<string, number> = {};
+
+        for (const [rKey, rRows] of regBuckets.entries()) {
+          let val = rRows.length;
+          if (metricCol && op !== 'count') {
+            const nums = rRows
+              .map((r) => parseNumericValue(r?.[metricCol.name]))
+              .filter((n): n is number => n !== null);
+            val = aggregateNumbers(nums, op);
+          }
+          let provCount = 0;
+          for (const [pId, pReg] of Object.entries(PROVINCE_TO_MDC_REGION)) {
+            if (pId === 'lksg') continue;
+            if (pReg === rKey) {
+              const th = THAILAND_PROVINCE_ID_TO_TH[pId];
+              if (th) {
+                provinceValues[th] = val;
+                provCount += 1;
+              }
+            }
+          }
+          regionValues[rKey] = {
+            regionKey: rKey,
+            regionName: REGION_THAI_NAMES[rKey] || rKey,
+            value: val,
+            count: rRows.length,
+            provinceCount: provCount
+          };
+        }
+
+        const allVals = Object.values(regionValues).map((x) => x.value);
+        return {
+          mode: 'region',
+          title: `แผนที่เปรียบเทียบรายภูมิภาค — ${metricCol ? metricCol.name : topicTitle}`,
+          description: `เปรียบเทียบ "${metricCol ? metricCol.name : 'จำนวนรายการ'}" จำแนกรายภูมิภาค (${regBuckets.size} ภูมิภาค) จากชุดข้อมูล "${ds.name}"`,
+          datasetName: ds.name,
+          locationColumn: col.name,
+          metricColumn: metricCol ? metricCol.name : col.name,
+          metricLabel: metricCol ? metricCol.name : 'จำนวนรายการ',
+          unit,
+          aggregation: op,
+          provinceValues,
+          regionValues,
+          minValue: allVals.length > 0 ? Math.min(...allVals) : 0,
+          maxValue: allVals.length > 0 ? Math.max(...allVals) : 0,
+          avgValue: allVals.length > 0 ? aggregateNumbers(allVals, 'avg') : 0,
+          coveredProvincesCount: Object.keys(provinceValues).length
+        };
+      }
+    }
+  }
+
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,7 +1282,7 @@ export function buildSmartFallbackBlueprint(
     }
   ];
 
-  for (let i = 0; i < Math.min(3, prioritizedNumerics.length); i++) {
+  for (let i = 0; i < Math.min(4, prioritizedNumerics.length); i++) {
     const nc = prioritizedNumerics[i];
     const op: AggregationOp = nc.isPercentageLike ? 'avg' : 'sum';
     kpis.push({
@@ -1014,21 +1295,35 @@ export function buildSmartFallbackBlueprint(
     });
   }
 
+  // Standard MDC Overview 4-Chart Blueprint:
+  // CHART 1: Donut/Pie Share | CHART 2: Top N Bar/Horizontal Ranking | CHART 3: Composed 2-Metric Comparison | CHART 4: Deep-dive Bar/Line
   const charts: BlueprintChartSpec[] = [];
   const xCol = primary.bestLabelColumn;
 
   if (prioritizedNumerics.length >= 1) {
     const c1 = prioritizedNumerics[0];
     charts.push({
-      title: `เปรียบเทียบ ${c1.name} ตาม ${xCol} (Top ${requestedLimit})`,
-      description: `แสดงอันดับค่าสูงสุดของ "${c1.name}" จากข้อมูลจริงทั้งหมด ${primary.filteredRowCount.toLocaleString()} แถว`,
-      chartType: wantsHorizontal ? 'horizontal_bar' : wantsLine ? 'line' : 'bar',
+      title: `สัดส่วน ${c1.name} จำแนกตาม ${xCol}`,
+      description: `สัดส่วนหลักของ "${c1.name}" จากข้อมูลจริงทั้งหมด ${primary.filteredRowCount.toLocaleString()} แถว`,
+      chartType: wantsLine ? 'line' : 'pie',
       datasetIndex: 0,
       xColumn: xCol,
       series: [{ column: c1.name, label: c1.name, aggregation: c1.isPercentageLike ? 'avg' : 'sum', color: topicColor || '#2563eb' }],
       sortBy: 'value_desc',
+      limit: wantsLine ? requestedLimit : 8,
+      spanFull: false
+    });
+
+    charts.push({
+      title: `จัดอันดับ ${c1.name} สูงสุด Top ${requestedLimit} (${xCol})`,
+      description: `เปรียบเทียบอันดับค่าสูงสุดของ "${c1.name}" ราย ${xCol}`,
+      chartType: wantsHorizontal ? 'horizontal_bar' : 'bar',
+      datasetIndex: 0,
+      xColumn: xCol,
+      series: [{ column: c1.name, label: c1.name, aggregation: c1.isPercentageLike ? 'avg' : 'sum', color: '#059669' }],
+      sortBy: 'value_desc',
       limit: requestedLimit,
-      spanFull: prioritizedNumerics.length === 1
+      spanFull: false
     });
   }
 
@@ -1036,47 +1331,30 @@ export function buildSmartFallbackBlueprint(
     const c1 = prioritizedNumerics[0];
     const c2 = prioritizedNumerics[1];
     charts.push({
-      title: wantsPie
-        ? `สัดส่วน ${c2.name} ตาม ${xCol}`
-        : `เปรียบเทียบ ${c1.name} และ ${c2.name}`,
-      description: `วิเคราะห์ความสัมพันธ์ระหว่างตัวชี้วัดหลัก 2 มิติจากชุดข้อมูล "${primary.name}"`,
-      chartType: wantsPie ? 'pie' : wantsRadar ? 'radar' : wantsArea ? 'area' : 'composed',
+      title: `เปรียบเทียบความสัมพันธ์ ${c1.name} และ ${c2.name}`,
+      description: `วิเคราะห์เปรียบเทียบ 2 ตัวชี้วัดหลักควบคู่กันจากชุดข้อมูล "${primary.name}"`,
+      chartType: wantsRadar ? 'radar' : wantsArea ? 'area' : 'composed',
       datasetIndex: 0,
       xColumn: xCol,
-      series: wantsPie
-        ? [{ column: c2.name, label: c2.name, aggregation: c2.isPercentageLike ? 'avg' : 'sum', color: '#059669' }]
-        : [
-            { column: c1.name, label: c1.name, aggregation: c1.isPercentageLike ? 'avg' : 'sum', color: '#2563eb', type: 'bar' },
-            { column: c2.name, label: c2.name, aggregation: c2.isPercentageLike ? 'avg' : 'sum', color: '#d97706', type: 'line' }
-          ],
+      series: [
+        { column: c1.name, label: c1.name, aggregation: c1.isPercentageLike ? 'avg' : 'sum', color: '#2563eb', type: 'bar' },
+        { column: c2.name, label: c2.name, aggregation: c2.isPercentageLike ? 'avg' : 'sum', color: '#d97706', type: 'line' }
+      ],
       sortBy: 'value_desc',
-      limit: wantsPie ? 8 : requestedLimit
+      limit: requestedLimit,
+      spanFull: false
     });
   }
 
   if (prioritizedNumerics.length >= 3) {
     const c3 = prioritizedNumerics[2];
     charts.push({
-      title: `สรุปอันดับ ${c3.name} แยกตาม ${xCol}`,
-      description: `เปรียบเทียบเชิงลึกสำหรับตัวชี้วัด "${c3.name}"`,
-      chartType: wantsPie ? 'horizontal_bar' : 'pie',
+      title: `วิเคราะห์เชิงลึก ${c3.name} ตาม ${xCol}`,
+      description: `แสดงการกระจายตัวและค่าเปรียบเทียบของ "${c3.name}"`,
+      chartType: wantsPie ? 'bar' : 'horizontal_bar',
       datasetIndex: 0,
       xColumn: xCol,
       series: [{ column: c3.name, label: c3.name, aggregation: c3.isPercentageLike ? 'avg' : 'sum', color: '#7c3aed' }],
-      sortBy: 'value_desc',
-      limit: 8
-    });
-  }
-
-  if (prioritizedNumerics.length >= 4) {
-    const c4 = prioritizedNumerics[3];
-    charts.push({
-      title: `แนวโน้มและค่าเปรียบเทียบ ${c4.name}`,
-      description: `แสดงการกระจายตัวของ "${c4.name}" ตาม ${xCol}`,
-      chartType: wantsLine || wantsArea ? 'area' : 'horizontal_bar',
-      datasetIndex: 0,
-      xColumn: xCol,
-      series: [{ column: c4.name, label: c4.name, aggregation: c4.isPercentageLike ? 'avg' : 'sum', color: '#0891b2' }],
       sortBy: 'value_desc',
       limit: requestedLimit
     });
@@ -1183,7 +1461,7 @@ async function callOpenRouterForDashboardBlueprint(
 กติกาการสร้าง JSON Blueprint:
 1. ตอบเป็น JSON Object เท่านั้น ห้ามมีข้อความอื่นหรือ markdown code fence
 2. ชื่อคอลัมน์ทุกตัว (column, xColumn, sortByColumn, columns) ต้องตรงกับชื่อคอลัมน์จริงใน datasetSchema เป๊ะๆ
-3. ออกแบบ KPI Cards 3-4 ใบ (kpis) และกราฟสรุป 3-5 กราฟ (charts) ให้หลากหลายและตรงกับสิ่งที่ผู้ใช้ร้องขอใน Prompt
+3. ออกแบบ KPI Cards 4-5 ใบ (kpis) และกราฟสรุป 4 กราฟ (charts) ตามมาตรฐานหน้าภาพรวมศูนย์คุณธรรม (เช่น CHART 1: pie/donut สัดส่วน, CHART 2: bar/horizontal_bar จัดอันดับ Top 10-12, CHART 3: composed/line เปรียบเทียบ 2 มิติ, CHART 4: horizontal_bar/radar เชิงลึก) ให้ตรงกับสิ่งที่ผู้ใช้ร้องขอใน Prompt
 4. chartType ที่รองรับ: "bar" | "horizontal_bar" | "line" | "area" | "pie" | "composed" | "radar"
 5. aggregation ที่รองรับ: "sum" | "avg" | "max" | "min" | "count" | "distinct_count" (หากเป็นคอลัมน์ร้อยละ/คะแนน/อัตรา ควรใช้ "avg" แทน "sum")
 6. ทุกข้อความอธิบาย (dashboardTitle, subtitle, executiveSummary, keyInsights, chart title/description) เขียนเป็นภาษาไทยระดับผู้บริหารที่กระชับ ชัดเจน และอ้างอิงข้อมูลจริง

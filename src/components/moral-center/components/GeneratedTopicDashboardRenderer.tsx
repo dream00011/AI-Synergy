@@ -43,6 +43,8 @@ import {
   type DashboardChartType
 } from '../data/aiDashboardGeneratorService';
 import { renderMdcTopicIcon } from './MdcCoreTopicFormCard';
+import { GeneratedSpatialMapCard } from './GeneratedSpatialMapCard';
+import { GeneratedTopicDatasetTableViewer } from './GeneratedTopicDatasetTableViewer';
 
 const PIE_COLORS = [
   '#2563eb',
@@ -66,7 +68,7 @@ const CHART_TYPE_SWITCH_OPTIONS: Array<{ type: DashboardChartType; label: string
   { type: 'radar', label: 'เรดาร์' }
 ];
 
-const ChartCard: React.FC<{ chart: ComputedChartBlock }> = ({ chart }) => {
+const ChartCard: React.FC<{ chart: ComputedChartBlock; chartIndex: number }> = ({ chart, chartIndex }) => {
   const [activeType, setActiveType] = useState<DashboardChartType>(chart.chartType);
 
   useEffect(() => {
@@ -121,11 +123,14 @@ const ChartCard: React.FC<{ chart: ComputedChartBlock }> = ({ chart }) => {
         }}
       >
         <div style={{ minWidth: 0, flex: '1 1 240px' }}>
-          <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
+          <div style={{ fontSize: '11.5px', fontWeight: 800, color: primarySeries.color || '#2563eb', letterSpacing: '0.3px', marginBottom: '2px' }}>
+            CHART {chartIndex + 1}: {activeType === 'pie' ? 'สัดส่วนข้อมูล (PROPORTION)' : activeType === 'horizontal_bar' || activeType === 'bar' ? 'จัดอันดับและเปรียบเทียบ (RANKING)' : activeType === 'composed' ? 'เปรียบเทียบ 2 มิติ (MULTI-METRIC)' : activeType === 'radar' ? 'สมดุลรายมิติ (RADAR)' : 'แนวโน้มข้อมูล (TREND)'}
+          </div>
+          <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
             {chart.title}
           </h4>
           {chart.description && (
-            <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: '#64748b', lineHeight: 1.45 }}>
+            <p style={{ margin: '3px 0 0 0', fontSize: '12.5px', color: '#64748b', lineHeight: 1.45 }}>
               {chart.description}
             </p>
           )}
@@ -617,13 +622,13 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
         )}
       </div>
 
-      {/* 2. KPI Summary Cards */}
+      {/* 2. Section 1: Executive KPI Summary Cards (4–5 Cards matching Moral Credit / Moral Lecturers) */}
       {spec.kpis && spec.kpis.length > 0 && (
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '14px'
+            gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))',
+            gap: '16px'
           }}
         >
           {spec.kpis.map((kpi) => (
@@ -632,51 +637,75 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
               style={{
                 background: '#ffffff',
                 borderRadius: '16px',
-                border: '1px solid #e2e8f0',
+                border: '1.5px solid #e2e8f0',
                 borderTop: `4px solid ${kpi.accentColor || accent}`,
-                padding: '16px 18px',
-                boxShadow: '0 4px 14px rgba(15, 23, 42, 0.04)',
+                padding: '18px 20px',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.04)',
                 display: 'flex',
                 flexDirection: 'column',
+                justifyContent: 'space-between',
                 gap: '6px'
               }}
             >
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', lineHeight: 1.35 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: '#64748b', lineHeight: 1.35 }}>
                 {kpi.title}
               </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap', margin: '4px 0' }}>
                 <span
                   style={{
-                    fontSize: '26px',
+                    fontSize: '30px',
                     fontWeight: 900,
                     color: '#0f172a',
                     letterSpacing: '-0.5px',
-                    lineHeight: 1.15
+                    lineHeight: 1.1
                   }}
                 >
                   {kpi.formattedValue}
                 </span>
                 {kpi.unit && (
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: kpi.accentColor || accent }}>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: kpi.accentColor || accent }}>
                     {kpi.unit}
                   </span>
                 )}
               </div>
               {kpi.subtitle && (
-                <div style={{ fontSize: '11px', color: '#94a3b8', lineHeight: 1.4 }}>{kpi.subtitle}</div>
+                <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 600, lineHeight: 1.4 }}>
+                  {kpi.subtitle}
+                </div>
               )}
             </div>
           ))}
         </div>
       )}
 
-      {/* 3. Executive Summary & AI Insights */}
+      {/* 3. Section 2: Spatial Thailand 3D Map Card (Auto-shown when Province/Region column exists; auto-hidden otherwise) */}
+      {spec.spatialMap && (
+        <GeneratedSpatialMapCard spatialMap={spec.spatialMap} accentColor={accent} />
+      )}
+
+      {/* 4. Section 3: Multi-format Interactive Summary Charts Grid (CHART 1–4) */}
+      {spec.charts && spec.charts.length > 0 && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))',
+            gap: '18px',
+            minWidth: 0
+          }}
+        >
+          {spec.charts.map((chart, idx) => (
+            <ChartCard key={chart.id} chart={chart} chartIndex={idx} />
+          ))}
+        </div>
+      )}
+
+      {/* 5. Section 4: Executive Summary & AI Key Insights */}
       {(spec.executiveSummary || (spec.keyInsights && spec.keyInsights.length > 0)) && (
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-            gap: '14px'
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: '16px'
           }}
         >
           {spec.executiveSummary && (
@@ -684,8 +713,8 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
               style={{
                 background: '#ffffff',
                 borderRadius: '16px',
-                border: '1px solid #e2e8f0',
-                padding: '16px 20px',
+                border: '1.5px solid #e2e8f0',
+                padding: '18px 20px',
                 boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)'
               }}
             >
@@ -694,7 +723,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
                   display: 'flex',
                   alignItems: 'center',
                   gap: '7px',
-                  fontSize: '14px',
+                  fontSize: '14.5px',
                   fontWeight: 800,
                   color: '#0f172a',
                   marginBottom: '8px'
@@ -703,7 +732,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
                 <BarChart3 size={16} color={accent} />
                 <span>บทสรุปภาพรวมผู้บริหาร (Executive Summary)</span>
               </div>
-              <p style={{ margin: 0, fontSize: '13px', color: '#334155', lineHeight: 1.7 }}>
+              <p style={{ margin: 0, fontSize: '13.5px', color: '#334155', lineHeight: 1.7 }}>
                 {spec.executiveSummary}
               </p>
             </div>
@@ -714,8 +743,8 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
               style={{
                 background: '#ffffff',
                 borderRadius: '16px',
-                border: '1px solid #e2e8f0',
-                padding: '16px 20px',
+                border: '1.5px solid #e2e8f0',
+                padding: '18px 20px',
                 boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)'
               }}
             >
@@ -724,7 +753,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
                   display: 'flex',
                   alignItems: 'center',
                   gap: '7px',
-                  fontSize: '14px',
+                  fontSize: '14.5px',
                   fontWeight: 800,
                   color: '#0f172a',
                   marginBottom: '8px'
@@ -739,8 +768,8 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
                   paddingLeft: '18px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '5px',
-                  fontSize: '13px',
+                  gap: '6px',
+                  fontSize: '13.5px',
                   color: '#334155',
                   lineHeight: 1.55
                 }}
@@ -754,24 +783,14 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
         </div>
       )}
 
-      {/* 4. Interactive Summary Charts Grid */}
-      {spec.charts && spec.charts.length > 0 && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))',
-            gap: '16px',
-            minWidth: 0
-          }}
-        >
-          {spec.charts.map((chart) => (
-            <ChartCard key={chart.id} chart={chart} />
-          ))}
-        </div>
-      )}
-
-      {/* 5. Highlight Data Table */}
-      {spec.highlightTable && spec.highlightTable.rows.length > 0 && (
+      {/* 6. Section 5: Interactive Full Dataset Table Viewer (for dedicated overview pages) OR Highlight Table (for embedded system pages) */}
+      {!isEmbedded ? (
+        <GeneratedTopicDatasetTableViewer
+          topicId={record.topicId}
+          topicTitle={record.topicTitle}
+          accentColor={accent}
+        />
+      ) : spec.highlightTable && spec.highlightTable.rows.length > 0 && (
         <div
           style={{
             background: '#ffffff',

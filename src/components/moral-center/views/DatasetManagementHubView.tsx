@@ -139,6 +139,7 @@ import { SynergyCompatibilityStepsPanel } from '../components/SynergyCompatibili
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
 import {
+  buildDefaultMdcOverviewPrompt,
   fetchGeneratedDashboardsFromApi,
   generateAndPersistTopicDashboard,
   deleteGeneratedDashboardFromApi,
@@ -1465,7 +1466,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     totalTableCount: number;
     tables: Array<{ id: string; name: string }>;
   }) => {
-    const promptVal = (dashboardPromptByTopic[domain.domainId] || '').trim();
+    const existingPrompt = generatedDashboardsByTopic[domain.domainId]?.prompt;
+    const promptVal = (
+      dashboardPromptByTopic[domain.domainId] ??
+      existingPrompt ??
+      buildDefaultMdcOverviewPrompt(domain.domainTitle)
+    ).trim();
     if (!promptVal) {
       alert('กรุณาใส่ Prompt ที่ต้องการให้ AI สร้าง Dashboard และกราฟสรุปก่อนกด Generate Dashboard');
       return;
@@ -5703,13 +5709,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     const isGenZoneOpen = Boolean(expandedGenerateZoneByTopic[domain.domainId]);
                                     const existingDashboard = generatedDashboardsByTopic[domain.domainId];
                                     const isGeneratingThis = generatingDashboardTopicId === domain.domainId;
+                                    const defaultPrompt = buildDefaultMdcOverviewPrompt(domain.domainTitle);
                                     const promptValue =
-                                      dashboardPromptByTopic[domain.domainId] ?? existingDashboard?.prompt ?? '';
+                                      dashboardPromptByTopic[domain.domainId] ?? existingDashboard?.prompt ?? defaultPrompt;
                                     const targetDashPageId = getTopicDashboardPageId(domain.domainId, domain.isSystem);
                                     const promptSuggestions = [
-                                      `สรุปภาพรวม KPI หลัก และสร้างกราฟแท่งเปรียบเทียบอันดับ Top 10 พร้อมกราฟสัดส่วนจากทุกชุดข้อมูลใน ${domain.domainTitle}`,
-                                      `วิเคราะห์เปรียบเทียบค่าเฉลี่ยและผลรวมของทุกตัวชี้วัดสำคัญ สร้างกราฟแท่งแนวนอน กราฟวงกลม และตารางสรุปสำหรับผู้บริหาร`,
-                                      `สร้างกราฟแนวโน้มและเปรียบเทียบความแตกต่างระหว่างกลุ่ม/พื้นที่ พร้อมสรุปข้อค้นพบสำคัญ 4 ประเด็น`
+                                      defaultPrompt,
+                                      `สร้าง Dashboard ภาพรวมของ "${domain.domainTitle}" เน้นการ์ด KPI 5 ใบ กราฟแท่งแนวนอนจัดอันดับ Top 12 สูงสุด กราฟวงกลมแสดงสัดส่วน และตารางสรุปข้อมูลทั้งหมด`,
+                                      `สร้าง Dashboard วิเคราะห์แนวโน้มและความสัมพันธ์ของตัวชี้วัดหลักใน "${domain.domainTitle}" ด้วยกราฟเส้น กราฟผสม และสรุปข้อค้นพบสำคัญ 5 ประเด็นสำหรับผู้บริหาร`
                                     ];
 
                                     return (
@@ -5892,31 +5899,66 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   title={sugg}
                                                 >
                                                   {idx === 0
-                                                    ? '📊 ภาพรวม KPI + Top 10 + สัดส่วน'
+                                                    ? '🏛️ มาตรฐานหน้าภาพรวม MDC (ค่าเริ่มต้น)'
                                                     : idx === 1
-                                                      ? '📈 เปรียบเทียบทุกตัวชี้วัด + ตารางสรุป'
-                                                      : '🔎 วิเคราะห์แนวโน้มและข้อค้นพบ'}
+                                                      ? '📊 เน้น Top 12 + กราฟสัดส่วน'
+                                                      : '📈 เน้นแนวโน้ม + ข้อค้นพบผู้บริหาร'}
                                                 </button>
                                               ))}
                                             </div>
 
                                             {/* Prompt Input */}
                                             <div>
-                                              <label
-                                                htmlFor={`gen-dashboard-prompt-${domain.domainId}`}
+                                              <div
                                                 style={{
-                                                  display: 'block',
-                                                  fontSize: '12px',
-                                                  fontWeight: 800,
-                                                  color: '#1e293b',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'space-between',
+                                                  gap: '8px',
+                                                  flexWrap: 'wrap',
                                                   marginBottom: '6px'
                                                 }}
                                               >
-                                                Prompt สำหรับให้ AI สร้าง Dashboard และกราฟสรุป (จากข้อมูลทั้งหมด {domain.totalTableCount} ตารางในหัวข้อนี้)
-                                              </label>
+                                                <label
+                                                  htmlFor={`gen-dashboard-prompt-${domain.domainId}`}
+                                                  style={{
+                                                    display: 'block',
+                                                    fontSize: '12px',
+                                                    fontWeight: 800,
+                                                    color: '#1e293b',
+                                                    margin: 0
+                                                  }}
+                                                >
+                                                  Prompt สำหรับให้ AI สร้าง Dashboard ภาพรวม (เติมค่าเริ่มต้นตามมาตรฐานศูนย์คุณธรรมแล้ว — กด Generate ได้ทันทีหรือแก้ไขได้)
+                                                </label>
+                                                {promptValue.trim() !== defaultPrompt.trim() && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setDashboardPromptByTopic((prev) => ({
+                                                        ...prev,
+                                                        [domain.domainId]: defaultPrompt
+                                                      }))
+                                                    }
+                                                    style={{
+                                                      padding: '3px 9px',
+                                                      borderRadius: '7px',
+                                                      border: '1px solid #cbd5e1',
+                                                      background: '#f8fafc',
+                                                      color: '#475569',
+                                                      fontSize: '11px',
+                                                      fontWeight: 700,
+                                                      cursor: 'pointer'
+                                                    }}
+                                                    title="คืนค่า Prompt เริ่มต้นมาตรฐานหน้าภาพรวมศูนย์คุณธรรม"
+                                                  >
+                                                    ↺ คืนค่า Prompt เริ่มต้น
+                                                  </button>
+                                                )}
+                                              </div>
                                               <textarea
                                                 id={`gen-dashboard-prompt-${domain.domainId}`}
-                                                rows={3}
+                                                rows={6}
                                                 value={promptValue}
                                                 onChange={(e) =>
                                                   setDashboardPromptByTopic((prev) => ({
