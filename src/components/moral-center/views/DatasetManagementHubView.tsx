@@ -1204,7 +1204,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         setImportMeta((prev) => ({
           ...prev,
           targetDomain: savedTopic.id,
-          sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+          sourceAgency: '',
           sourceWebsite: 'https://moralcenter.or.th'
         }));
         setTimeout(() => {
@@ -1255,7 +1255,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setImportMeta((prev) => ({
       ...prev,
       targetDomain: topicId,
-      sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+      sourceAgency: '',
       sourceWebsite: 'https://moralcenter.or.th'
     }));
     setTimeout(() => {
@@ -1617,9 +1617,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
     const dsName = importMeta.datasetName.trim() || uploadedFileName.replace(/\.[^/.]+$/, '') || 'ชุดข้อมูลนำเข้า';
     const agencyLabel =
-      importDrawer === 'mdc_file'
-        ? 'ศูนย์คุณธรรม (องค์การมหาชน)'
-        : importMeta.sourceAgency.trim() || 'หน่วยงานภายนอก';
+      importMeta.sourceAgency.trim() ||
+      (importDrawer === 'mdc_file' ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานภายนอก');
 
     // Run real 6-step engine immediately so every step's progress, metrics, and log lines are 100% real
     const fullReport = runSixStepDataPrepPipeline(
@@ -1729,8 +1728,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     if (!uploadedRawData) return;
 
     const isMdc = poolViewSection === 'mdc_core' || importDrawer === 'mdc_file';
-    if (!isMdc && !importMeta.sourceAgency.trim()) {
-      alert('กรุณาเลือกหน่วยงานเจ้าของข้อมูล หรือเลือก "เพิ่มหน่วยงานใหม่..." แล้วระบุชื่อหน่วยงาน');
+    if (!importMeta.sourceAgency.trim()) {
+      alert(
+        isMdc
+          ? 'กรุณาระบุหน่วยงานเจ้าของข้อมูล (Agency)'
+          : 'กรุณาเลือกหน่วยงานเจ้าของข้อมูล หรือเลือก "เพิ่มหน่วยงานใหม่..." แล้วระบุชื่อหน่วยงาน'
+      );
       return;
     }
 
@@ -1744,7 +1747,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       category: isMdc ? 'mdc_core' : 'external_agency',
       domainId: isMdc ? importMeta.targetDomain : 'unassigned',
       sourceType: 'CSV/Excel',
-      sourceAgency: isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : importMeta.sourceAgency.trim(),
+      sourceAgency: importMeta.sourceAgency.trim(),
       sourceWebsite: isMdc ? 'https://moralcenter.or.th' : (importMeta.sourceWebsite.trim() || ''),
       rowCount: dataToSave.length,
       columnCount: Object.keys(dataToSave[0] || {}).length,
@@ -2870,7 +2873,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 if (importDrawer !== 'mdc_file') {
                                   setImportMeta((prev) => ({
                                     ...prev,
-                                    sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+                                    sourceAgency: '',
                                     sourceWebsite: 'https://moralcenter.or.th'
                                   }));
                                 }
@@ -3140,7 +3143,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               type="text"
                               value={importMeta.sourceAgency}
                               onChange={(e) => setImportMeta({ ...importMeta, sourceAgency: e.target.value })}
-                              placeholder="ศูนย์คุณธรรม (องค์การมหาชน)"
+                              placeholder="ระบุหน่วยงานเจ้าของข้อมูล"
                               style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                             />
                           )}
