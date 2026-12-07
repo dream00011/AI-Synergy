@@ -5713,11 +5713,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     const promptValue =
                                       dashboardPromptByTopic[domain.domainId] ?? existingDashboard?.prompt ?? defaultPrompt;
                                     const targetDashPageId = getTopicDashboardPageId(domain.domainId, domain.isSystem);
-                                    const promptSuggestions = [
-                                      defaultPrompt,
-                                      `สร้าง Dashboard ภาพรวมของ "${domain.domainTitle}" เน้นการ์ด KPI 5 ใบ กราฟแท่งแนวนอนจัดอันดับ Top 12 สูงสุด กราฟวงกลมแสดงสัดส่วน และตารางสรุปข้อมูลทั้งหมด`,
-                                      `สร้าง Dashboard วิเคราะห์แนวโน้มและความสัมพันธ์ของตัวชี้วัดหลักใน "${domain.domainTitle}" ด้วยกราฟเส้น กราฟผสม และสรุปข้อค้นพบสำคัญ 5 ประเด็นสำหรับผู้บริหาร`
-                                    ];
 
                                     return (
                                       <div
@@ -5871,42 +5866,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               background: '#ffffff'
                                             }}
                                           >
-                                            {/* One-click Prompt Suggestion Chips */}
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
-                                                ตัวอย่าง Prompt:
-                                              </span>
-                                              {promptSuggestions.map((sugg, idx) => (
-                                                <button
-                                                  key={idx}
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setDashboardPromptByTopic((prev) => ({
-                                                      ...prev,
-                                                      [domain.domainId]: sugg
-                                                    }))
-                                                  }
-                                                  style={{
-                                                    padding: '3px 9px',
-                                                    borderRadius: '999px',
-                                                    border: '1px solid #cbd5e1',
-                                                    background: '#f8fafc',
-                                                    color: '#334155',
-                                                    fontSize: '11px',
-                                                    fontWeight: 600,
-                                                    cursor: 'pointer'
-                                                  }}
-                                                  title={sugg}
-                                                >
-                                                  {idx === 0
-                                                    ? '🏛️ มาตรฐานหน้าภาพรวม MDC (ค่าเริ่มต้น)'
-                                                    : idx === 1
-                                                      ? '📊 เน้น Top 12 + กราฟสัดส่วน'
-                                                      : '📈 เน้นแนวโน้ม + ข้อค้นพบผู้บริหาร'}
-                                                </button>
-                                              ))}
-                                            </div>
-
                                             {/* Prompt Input */}
                                             <div>
                                               <div
