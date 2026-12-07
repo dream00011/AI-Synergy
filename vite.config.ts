@@ -547,12 +547,13 @@ function createPilotSqlitePlugin(): Plugin {
 
   const readJsonBody = (req: any): Promise<any> =>
     new Promise((resolve, reject) => {
-      let body = '';
-      req.on('data', (chunk: Buffer) => {
-        body += chunk.toString('utf8');
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       });
       req.on('end', () => {
         try {
+          const body = chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : '';
           resolve(body ? JSON.parse(body) : {});
         } catch (err) {
           reject(err);

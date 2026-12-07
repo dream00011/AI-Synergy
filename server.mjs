@@ -856,12 +856,13 @@ db.exec(`
 
 const readJsonBody = (req) =>
   new Promise((resolve, reject) => {
-    let body = '';
+    const chunks = [];
     req.on('data', (chunk) => {
-      body += chunk.toString('utf8');
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
     req.on('end', () => {
       try {
+        const body = chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : '';
         resolve(body ? JSON.parse(body) : {});
       } catch (err) {
         reject(err);
