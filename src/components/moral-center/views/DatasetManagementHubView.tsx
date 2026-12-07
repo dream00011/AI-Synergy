@@ -851,20 +851,27 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   }, [pendingInternalTableId, selectedInternalIdSet, availableDomainSpatialTables, otherImportedMdcTables]);
 
   const externalAgenciesForSynergy = useMemo(() => {
-    const grouped = new Map<string, any[]>();
-    for (const d of readyExternalPoolDatasets) {
+    const grouped = new Map<string, { ready: any[]; pending: any[] }>();
+    for (const d of externalPoolDatasets) {
       const agencyName = String(d.sourceAgency || 'หน่วยงานพันธมิตร').trim() || 'หน่วยงานพันธมิตร';
-      if (!grouped.has(agencyName)) grouped.set(agencyName, []);
-      grouped.get(agencyName)!.push(d);
+      if (!grouped.has(agencyName)) grouped.set(agencyName, { ready: [], pending: [] });
+      const bucket = grouped.get(agencyName)!;
+      if (d.isReadyForSynergy) {
+        bucket.ready.push(d);
+      } else {
+        bucket.pending.push(d);
+      }
     }
     return Array.from(grouped.entries())
-      .map(([agency, datasets]) => ({
+      .map(([agency, bucket]) => ({
         agency,
-        datasets,
-        remainingCount: datasets.filter((d) => !selectedExternalIdSet.has(d.id)).length
+        datasets: bucket.ready,
+        pendingDatasets: bucket.pending,
+        pendingCount: bucket.pending.length,
+        remainingCount: bucket.ready.filter((d) => !selectedExternalIdSet.has(d.id)).length
       }))
       .sort((a, b) => a.agency.localeCompare(b.agency, 'th'));
-  }, [readyExternalPoolDatasets, selectedExternalIdSet]);
+  }, [externalPoolDatasets, selectedExternalIdSet]);
 
   const effectivePendingExternalAgency = useMemo(() => {
     if (
@@ -877,10 +884,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return firstWithAvailable?.agency || externalAgenciesForSynergy[0]?.agency || '';
   }, [pendingExternalAgency, externalAgenciesForSynergy]);
 
-  const datasetsForSelectedExternalAgency = useMemo(() => {
-    const found = externalAgenciesForSynergy.find((g) => g.agency === effectivePendingExternalAgency);
-    return found ? found.datasets : [];
+  const selectedExternalAgencyGroup = useMemo(() => {
+    return externalAgenciesForSynergy.find((g) => g.agency === effectivePendingExternalAgency) || null;
   }, [externalAgenciesForSynergy, effectivePendingExternalAgency]);
+
+  const datasetsForSelectedExternalAgency = useMemo(() => {
+    return selectedExternalAgencyGroup ? selectedExternalAgencyGroup.datasets : [];
+  }, [selectedExternalAgencyGroup]);
+
+  const pendingDatasetsForSelectedExternalAgency = useMemo(() => {
+    return selectedExternalAgencyGroup ? selectedExternalAgencyGroup.pendingDatasets : [];
+  }, [selectedExternalAgencyGroup]);
 
   const effectivePendingExternalId = useMemo(() => {
     if (
@@ -5526,22 +5540,19 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                       <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                         {domain.domainTitle}
+                                        {pendingInTopic > 0 && (
+                                          <span
+                                            style={{
+                                              marginLeft: '6px',
+                                              fontSize: '13px',
+                                              fontWeight: 700,
+                                              color: '#b45309'
+                                            }}
+                                          >
+                                            (รอ Cleansing {pendingInTopic} ชุด)
+                                          </span>
+                                        )}
                                       </h4>
-                                      {pendingInTopic > 0 && (
-                                        <span
-                                          style={{
-                                            fontSize: '10px',
-                                            fontWeight: 800,
-                                            padding: '2px 7px',
-                                            borderRadius: '999px',
-                                            background: '#fef3c7',
-                                            color: '#b45309',
-                                            border: '1px solid #fcd34d'
-                                          }}
-                                        >
-                                          🟡 รอ Clean {pendingInTopic}
-                                        </span>
-                                      )}
                                     </div>
                                   </div>
                                 </div>
@@ -6881,6 +6892,19 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         agencyGroupedDatasets.map((group) => {
                           const isSearchingExt = externalAgencySearch.trim().length > 0;
                           const isExpanded = isSearchingExt ? true : Boolean(expandedExternalAgencies[group.agency]);
+                          const pendingCleansingCount = group.datasets.filter((d) => !d.isReadyForSynergy).length;
+                          const emptyRowsCount = group.datasets.filter(
+                            (d) => d.isReadyForSynergy && Number(d.rowCount || 0) === 0
+                          ).length;
+                          const incompleteNotes: string[] = [];
+                          if (pendingCleansingCount > 0) {
+                            incompleteNotes.push(`รอ Cleansing ${pendingCleansingCount} ชุด`);
+                          }
+                          if (emptyRowsCount > 0) {
+                            incompleteNotes.push(`ข้อมูลไม่สมบูรณ์ ${emptyRowsCount} ชุด`);
+                          }
+                          const incompleteSuffix =
+                            incompleteNotes.length > 0 ? `(${incompleteNotes.join(' • ')})` : '';
 
                           return (
                             <div
@@ -6939,6 +6963,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
                                     <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                       {group.agency}
+                                      {incompleteSuffix && (
+                                        <span
+                                          style={{
+                                            marginLeft: '6px',
+                                            fontSize: '13px',
+                                            fontWeight: 700,
+                                            color: '#b45309'
+                                          }}
+                                        >
+                                          {incompleteSuffix}
+                                        </span>
+                                      )}
                                     </h4>
                                     {group.customRecord && !group.customRecord.isSystem && (
                                       <span
@@ -8468,7 +8504,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           )}
                           {externalAgenciesForSynergy.map((g) => (
                             <option key={g.agency} value={g.agency}>
-                              หน่วยงาน: {g.agency} ({g.datasets.length} ชุด{g.remainingCount === 0 ? ' • เลือกครบแล้ว' : ''})
+                              หน่วยงาน: {g.agency}
+                              {g.pendingCount > 0 ? ` (รอ Cleansing ${g.pendingCount} ชุด)` : ''}
+                              {` — พร้อมใช้ ${g.datasets.length} ชุด`}
+                              {g.datasets.length > 0 && g.remainingCount === 0 ? ' • เลือกครบแล้ว' : ''}
                             </option>
                           ))}
                         </select>
@@ -8495,7 +8534,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             {!effectivePendingExternalId && (
                               <option value="" disabled>
                                 {datasetsForSelectedExternalAgency.length === 0
-                                  ? '-- ไม่มีชุดข้อมูลในหน่วยงานนี้ --'
+                                  ? pendingDatasetsForSelectedExternalAgency.length > 0
+                                    ? `-- ชุดข้อมูลในหน่วยงานนี้ยังรอ Cleansing (${pendingDatasetsForSelectedExternalAgency.length} ชุด) --`
+                                    : '-- ไม่มีชุดข้อมูลในหน่วยงานนี้ --'
                                   : '-- เลือกครบทุกชุดข้อมูลของหน่วยงานนี้แล้ว --'}
                               </option>
                             )}
@@ -8508,6 +8549,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 </option>
                               );
                             })}
+                            {pendingDatasetsForSelectedExternalAgency.map((d) => (
+                              <option key={d.id} value={d.id} disabled>
+                                {d.name} (รอ Cleansing — ยังไม่สมบูรณ์)
+                              </option>
+                            ))}
                           </select>
 
                           <button
