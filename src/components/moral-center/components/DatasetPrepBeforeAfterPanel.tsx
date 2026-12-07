@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Search,
   Download,
@@ -31,6 +30,7 @@ import {
   downloadRowsAsXlsx,
   type SixStepPrepReport
 } from '../data/sixStepDataPrepEngine';
+import { parseSpreadsheetFile } from '../data/smartSpreadsheetParser';
 
 export interface DatasetPrepBeforeAfterPanelProps {
   datasetId: string;
@@ -136,32 +136,29 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   }, [sourceMode, mdcResult, externalRawRows, externalCleansedRows, datasetId, displayName, sourceAgency, overrideRev]);
 
   // Handle Admin uploading a real original raw CSV/Excel source file to replace baseline
-  const handleUploadRealRawSource = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadRealRawSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const parsedRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, { defval: '' });
-        if (!parsedRows || parsedRows.length === 0) {
-          alert('ไม่พบแถวข้อมูลในไฟล์ที่อัปโหลด');
-          return;
-        }
-        saveRawSourceOverride(datasetId, file.name, parsedRows);
-        setOverrideRev((r) => r + 1);
-        setActiveTab('before');
-        setCurrentPage(1);
-        setUploadNotice(`✅ นำเข้าไฟล์ต้นฉบับจริง "${file.name}" (${parsedRows.length} แถว) และประมวลผล 6 ขั้นตอนใหม่เรียบร้อยแล้ว`);
-        setTimeout(() => setUploadNotice(null), 5000);
-      } catch (err: any) {
-        alert(`อ่านไฟล์ต้นฉบับไม่สำเร็จ: ${err.message}`);
-      }
-    };
-    reader.readAsBinaryString(file);
     e.target.value = '';
+    try {
+      const parsed = await parseSpreadsheetFile(file);
+      const parsedRows = parsed.rows;
+      if (!parsedRows || parsedRows.length === 0) {
+        alert('ไม่พบแถวข้อมูลในไฟล์ที่อัปโหลด');
+        return;
+      }
+      saveRawSourceOverride(datasetId, file.name, parsedRows);
+      setOverrideRev((r) => r + 1);
+      setActiveTab('before');
+      setCurrentPage(1);
+      const headerNote = parsed.headerRowIndex > 0 ? ` • หัวตารางแถวที่ ${parsed.headerRowIndex + 1}` : '';
+      setUploadNotice(
+        `✅ นำเข้าไฟล์ต้นฉบับจริง "${file.name}" (${parsedRows.length} แถว × ${parsed.columns.length} คอลัมน์${headerNote}) และประมวลผล 6 ขั้นตอนใหม่เรียบร้อยแล้ว`
+      );
+      setTimeout(() => setUploadNotice(null), 5000);
+    } catch (err: any) {
+      alert(`อ่านไฟล์ต้นฉบับไม่สำเร็จ: ${err?.message || err}`);
+    }
   };
 
   // Active rows & columns for Before vs After table tab

@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
+import { parseSpreadsheetFile } from '../data/smartSpreadsheetParser';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -219,32 +219,23 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheet = workbook.SheetNames[0];
-          const sheet = workbook.Sheets[firstSheet];
-          const json = XLSX.utils.sheet_to_json<Record<string, any>>(sheet);
-
-          const cols = json.length > 0 ? Object.keys(json[0]) : ['คอลัมน์ 1', 'คอลัมน์ 2'];
-          const newItem: InternalDatasetInput = {
-            id: `custom_int_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name.replace(/\.[^/.]+$/, ''),
-            sourceType: `ไฟล์ ${file.name.endsWith('.csv') ? 'CSV' : 'Excel'} ภายใน`,
-            category: 'ข้อมูลศูนย์คุณธรรมนำเข้าใหม่',
-            columns: cols,
-            rowCount: json.length,
-            dataSnippet: json.slice(0, 5)
-          };
-          setUploadedInternalFiles((prev) => [newItem, ...prev]);
-        } catch (err) {
-          alert(`เกิดข้อผิดพลาดในการอ่านไฟล์ ${file.name}`);
-        }
-      };
-      reader.readAsArrayBuffer(file);
+    Array.from(files).forEach(async (file) => {
+      try {
+        const parsed = await parseSpreadsheetFile(file);
+        const cols = parsed.columns.length > 0 ? parsed.columns : ['คอลัมน์ 1', 'คอลัมน์ 2'];
+        const newItem: InternalDatasetInput = {
+          id: `custom_int_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          sourceType: `ไฟล์ ${file.name.endsWith('.csv') ? 'CSV' : 'Excel'} ภายใน`,
+          category: 'ข้อมูลศูนย์คุณธรรมนำเข้าใหม่',
+          columns: cols,
+          rowCount: parsed.rows.length,
+          dataSnippet: parsed.rows.slice(0, 5)
+        };
+        setUploadedInternalFiles((prev) => [newItem, ...prev]);
+      } catch {
+        alert(`เกิดข้อผิดพลาดในการอ่านไฟล์ ${file.name}`);
+      }
     });
   };
 
@@ -253,32 +244,23 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheet = workbook.SheetNames[0];
-          const sheet = workbook.Sheets[firstSheet];
-          const json = XLSX.utils.sheet_to_json<Record<string, any>>(sheet);
-
-          const cols = json.length > 0 ? Object.keys(json[0]) : ['คอลัมน์ 1', 'คอลัมน์ 2'];
-          const newItem: ExternalDatasetInput = {
-            id: `custom_ext_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name.replace(/\.[^/.]+$/, ''),
-            sourceAgency: 'หน่วยงานภายนอก (นำเข้าผ่านไฟล์)',
-            category: 'ข้อมูลภายนอก',
-            columns: cols,
-            rowCount: json.length,
-            dataSnippet: json.slice(0, 5)
-          };
-          setUploadedExternalFiles((prev) => [newItem, ...prev]);
-        } catch (err) {
-          alert(`เกิดข้อผิดพลาดในการอ่านไฟล์ภายนอก ${file.name}`);
-        }
-      };
-      reader.readAsArrayBuffer(file);
+    Array.from(files).forEach(async (file) => {
+      try {
+        const parsed = await parseSpreadsheetFile(file);
+        const cols = parsed.columns.length > 0 ? parsed.columns : ['คอลัมน์ 1', 'คอลัมน์ 2'];
+        const newItem: ExternalDatasetInput = {
+          id: `custom_ext_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          sourceAgency: parsed.suggestedAgency || 'หน่วยงานภายนอก (นำเข้าผ่านไฟล์)',
+          category: 'ข้อมูลภายนอก',
+          columns: cols,
+          rowCount: parsed.rows.length,
+          dataSnippet: parsed.rows.slice(0, 5)
+        };
+        setUploadedExternalFiles((prev) => [newItem, ...prev]);
+      } catch {
+        alert(`เกิดข้อผิดพลาดในการอ่านไฟล์ภายนอก ${file.name}`);
+      }
     });
   };
 

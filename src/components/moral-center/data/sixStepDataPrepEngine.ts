@@ -12,6 +12,7 @@ import {
   type CleansingLogItem,
   type TransformationAuditRecord
 } from './dataCleansingService';
+import { collectUnionColumnKeys } from './smartSpreadsheetParser';
 
 export interface StepChangeDetail {
   rowLabel: string;
@@ -375,7 +376,7 @@ export function runSixStepDataPrepPipeline(
 
   // Deep-clone Read-only Raw Backup (Step 1)
   const rawRows: Record<string, any>[] = (incomingRawRows || []).map((r) => ({ ...r }));
-  const rawColumns = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
+  const rawColumns = collectUnionColumnKeys(rawRows);
   const logEntries: PrepLogEntry[] = [];
   let logSeq = 1;
 
@@ -428,12 +429,12 @@ export function runSixStepDataPrepPipeline(
   pushLog(1, 'INFO', 'STAGING_INIT', `รวบรวมข้อมูลต้นทางจากแหล่ง "${sourceAgency}" (${rawCsvFileName}) จำนวน ${rawRows.length} แถว × ${rawColumns.length} คอลัมน์`);
   pushLog(1, 'SUCCESS', 'RAW_BACKUP_LOCK', `สำรองข้อมูลดิบต้นฉบับแบบอ่านอย่างเดียว (Read-only Raw Backup) เก็บไว้ที่ staging/${rawCsvFileName}`);
 
-  // Identify completely empty trailing/garbage columns (e.g., __EMPTY columns from Excel merged cells)
+  // Identify completely empty trailing/garbage columns ONLY when all rows are blank
+  // (Never drop populated columns such as unnamed sequence or province columns in BOT/government CSVs)
   const droppedEmptyColNames: string[] = [];
   const keptRawCols = rawColumns.filter((col) => {
-    const isEmptyHeader = col.startsWith('__EMPTY') || col.trim() === '';
     const allBlank = rawRows.every((r) => r[col] === null || r[col] === undefined || String(r[col]).trim() === '');
-    if (isEmptyHeader || allBlank) {
+    if (allBlank) {
       droppedEmptyColNames.push(col);
       return false;
     }

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Database,
   Plus,
@@ -125,6 +124,12 @@ import {
   type SixStepPrepReport,
   type PrepLogEntry
 } from '../data/sixStepDataPrepEngine';
+import {
+  parseSpreadsheetFile,
+  buildParsedTableFromMatrix,
+  collectUnionColumnKeys,
+  type SmartSpreadsheetParseResult
+} from '../data/smartSpreadsheetParser';
 import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfterPanel';
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
@@ -262,6 +267,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Manual Upload & Cleansing State
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadedRawData, setUploadedRawData] = useState<Record<string, any>[] | null>(null);
+  const [uploadedParseInfo, setUploadedParseInfo] = useState<SmartSpreadsheetParseResult | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [cleansingResult, setCleansingResult] = useState<{
     cleansedData: Record<string, any>[];
@@ -1486,13 +1492,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
   // Columns and Paginated Rows for Live Raw Table and Cleansed Comparison Table
   const rawColumns = useMemo(() => {
+    if (uploadedParseInfo && uploadedParseInfo.columns.length > 0) {
+      return uploadedParseInfo.columns;
+    }
     if (!uploadedRawData || uploadedRawData.length === 0) return [];
-    return Object.keys(uploadedRawData[0]);
-  }, [uploadedRawData]);
+    return collectUnionColumnKeys(uploadedRawData);
+  }, [uploadedParseInfo, uploadedRawData]);
 
   const cleansedColumns = useMemo(() => {
     if (!cleansingResult || !cleansingResult.cleansedData || cleansingResult.cleansedData.length === 0) return [];
-    return Object.keys(cleansingResult.cleansedData[0]);
+    return collectUnionColumnKeys(cleansingResult.cleansedData);
   }, [cleansingResult]);
 
   const totalRawPages = useMemo(() => {
@@ -1517,8 +1526,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return cleansingResult.cleansedData.slice(start, start + 8);
   }, [cleansingResult, cleansedPreviewPage]);
 
-  // Handle Incoming File Processing (From Dropzone or File Input)
-  const processIncomingFile = (file: File) => {
+  // Handle Incoming File Processing (Smart Multi-Header + Thai Encoding Detection)
+  const processIncomingFile = async (file: File) => {
     const baseName = file.name.replace(/\.[^/.]+$/, '');
     setUploadedFileName(file.name);
     if (!importMeta.datasetName) {
@@ -1537,22 +1546,49 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setRawPreviewPage(1);
     setCleansedPreviewPage(1);
 
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsname = wb.SheetNames[0];
-        const ws = wb.Sheets[wsname];
-        const rawJson: Record<string, any>[] = XLSX.utils.sheet_to_json(ws);
+    try {
+      const parsed = await parseSpreadsheetFile(file);
+      setUploadedParseInfo(parsed);
+      setUploadedRawData(parsed.rows);
 
-        setUploadedRawData(rawJson);
-        showToast(`📥 นำเข้าไฟล์ "${file.name}" สำเร็จ! พบข้อมูลดิบ ${rawJson.length} แถว พร้อมตรวจสอบ`);
-      } catch (err: any) {
-        alert(`เกิดข้อผิดพลาดในการอ่านไฟล์: ${err.message}`);
+      if (importDrawer === 'file' && parsed.suggestedAgency && !importMeta.sourceAgency.trim()) {
+        setImportMeta((prev) => ({
+          ...prev,
+          sourceAgency: prev.sourceAgency.trim() || parsed.suggestedAgency || ''
+        }));
       }
-    };
-    reader.readAsBinaryString(file);
+
+      const metaNote =
+        parsed.headerRowIndex > 0
+          ? ` (ข้ามแถวหัวรายงานอัตโนมัติ → ใช้หัวตารางแถวที่ ${parsed.headerRowIndex + 1})`
+          : '';
+      showToast(
+        `📥 นำเข้าไฟล์ "${file.name}" สำเร็จ! พบ ${parsed.rows.length} แถว × ${parsed.columns.length} คอลัมน์${metaNote}`
+      );
+    } catch (err: any) {
+      alert(`เกิดข้อผิดพลาดในการอ่านไฟล์: ${err?.message || err}`);
+    }
+  };
+
+  // Allow user to manually override detected Header Row immediately without re-uploading
+  const handleOverrideUploadedHeaderRow = (newHeaderRowIndex: number) => {
+    if (!uploadedParseInfo) return;
+    const reparsed = buildParsedTableFromMatrix(
+      uploadedParseInfo.rawMatrix,
+      uploadedParseInfo.fileName,
+      uploadedParseInfo.sheetName,
+      uploadedParseInfo.detectedEncoding,
+      newHeaderRowIndex
+    );
+    setUploadedParseInfo(reparsed);
+    setUploadedRawData(reparsed.rows);
+    setCleansingResult(null);
+    setSixStepReport(null);
+    setRawPreviewPage(1);
+    setCleansedPreviewPage(1);
+    showToast(
+      `🔄 เปลี่ยนแถวหัวตารางเป็นแถวที่ ${newHeaderRowIndex + 1} แล้ว (${reparsed.rows.length} แถว × ${reparsed.columns.length} คอลัมน์)`
+    );
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1737,7 +1773,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           : `📥 บันทึกชุดข้อมูลดิบ "${dsName}" เรียบร้อยแล้ว (สามารถกด Clean 6 ขั้นตอนได้ทุกเมื่อ)`
       );
       setImportDrawer('none');
-      setUploadedRawData(null);
+      setUploadedRawData(null); setUploadedParseInfo(null);
       setCleansingResult(null);
       setSixStepReport(null);
       setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
@@ -2974,7 +3010,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         <button
                           onClick={() => {
                             setImportDrawer('none');
-                            setUploadedRawData(null);
+                            setUploadedRawData(null); setUploadedParseInfo(null);
                             setCleansingResult(null);
                             setSixStepReport(null);
                             setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
@@ -3280,6 +3316,131 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               </button>
                             </div>
                           </div>
+
+                          {/* Smart Table Structure Detection Banner (Metadata, Header Row Selector, Inferred Columns, Footnotes) */}
+                          {uploadedParseInfo && (
+                            <div
+                              style={{
+                                padding: '10px 14px',
+                                borderRadius: '10px',
+                                background: '#f0f9ff',
+                                border: '1px solid #bae6fd',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '7px',
+                                fontSize: '11.5px',
+                                color: '#0c4a6e'
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  flexWrap: 'wrap',
+                                  gap: '8px'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                                  <span
+                                    style={{
+                                      fontWeight: 800,
+                                      color: '#0369a1',
+                                      background: '#e0f2fe',
+                                      border: '1px solid #7dd3fc',
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      fontSize: '10.5px'
+                                    }}
+                                  >
+                                    ✨ Smart Table Parser ({uploadedParseInfo.detectedEncoding})
+                                  </span>
+                                  {uploadedParseInfo.inferredColumns.length > 0 && (
+                                    <span
+                                      style={{
+                                        fontWeight: 700,
+                                        color: '#047857',
+                                        background: '#d1fae5',
+                                        padding: '2px 8px',
+                                        borderRadius: '999px',
+                                        fontSize: '10.5px'
+                                      }}
+                                    >
+                                      เติมชื่อหัวคอลัมน์ว่างอัตโนมัติ: {uploadedParseInfo.inferredColumns.map((i) => i.assignedName).join(', ')}
+                                    </span>
+                                  )}
+                                  {uploadedParseInfo.prunedEmptyColumnCount > 0 && (
+                                    <span style={{ fontSize: '10.5px', color: '#475569' }}>
+                                      • ตัดคอลัมน์ว่างท้ายตาราง {uploadedParseInfo.prunedEmptyColumnCount} คอลัมน์
+                                    </span>
+                                  )}
+                                  {uploadedParseInfo.footnotes.length > 0 && (
+                                    <span style={{ fontSize: '10.5px', color: '#475569' }}>
+                                      • แยกหมายเหตุท้ายตาราง {uploadedParseInfo.footnotes.length} บรรทัด
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                  <label
+                                    htmlFor="raw-header-row-override"
+                                    style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', whiteSpace: 'nowrap' }}
+                                  >
+                                    แถวหัวตาราง:
+                                  </label>
+                                  <select
+                                    id="raw-header-row-override"
+                                    value={uploadedParseInfo.headerRowIndex}
+                                    onChange={(e) => handleOverrideUploadedHeaderRow(Number(e.target.value))}
+                                    style={{
+                                      padding: '3px 8px',
+                                      borderRadius: '7px',
+                                      border: '1px solid #38bdf8',
+                                      background: '#ffffff',
+                                      color: '#0f172a',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      maxWidth: '280px',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    {uploadedParseInfo.rawMatrix.slice(0, 25).map((rowArr, rIdx) => {
+                                      const preview = rowArr
+                                        .map((c) => c.trim())
+                                        .filter((c) => c !== '')
+                                        .slice(0, 3)
+                                        .join(' | ');
+                                      if (!preview && rIdx !== uploadedParseInfo.headerRowIndex) return null;
+                                      const isAuto = rIdx === uploadedParseInfo.autoDetectedHeaderRowIndex;
+                                      return (
+                                        <option key={rIdx} value={rIdx}>
+                                          แถวที่ {rIdx + 1}
+                                          {isAuto ? ' (อัตโนมัติ)' : ''}: {(preview || '(แถวว่าง)').slice(0, 44)}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+                              </div>
+
+                              {uploadedParseInfo.reportMetadata.length > 0 && (
+                                <div
+                                  style={{
+                                    padding: '6px 10px',
+                                    borderRadius: '7px',
+                                    background: '#ffffff',
+                                    border: '1px solid #e0f2fe',
+                                    color: '#334155',
+                                    fontSize: '11px',
+                                    lineHeight: 1.45
+                                  }}
+                                >
+                                  <strong style={{ color: '#0369a1' }}>📋 หัวรายงานที่แยกออกจากตาราง ({uploadedParseInfo.reportMetadata.length} บรรทัด):</strong>{' '}
+                                  {uploadedParseInfo.reportMetadata.join(' • ')}
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                           {/* Raw Table Preview */}
                           <div style={{ overflowX: 'auto', maxHeight: '280px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#ffffff' }}>
@@ -3651,7 +3812,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             <button
                               type="button"
                               onClick={() => {
-                                setUploadedRawData(null);
+                                setUploadedRawData(null); setUploadedParseInfo(null);
                                 setCleansingResult(null);
                                 setUploadedFileName('');
                                 setCleansingProgress(0);
