@@ -17,6 +17,7 @@ import {
   type SixStepPrepReport,
   type PrepLogEntry
 } from '../data/sixStepDataPrepEngine';
+import { StepOutputAuditTable } from './StepOutputAuditTable';
 
 export interface SixStepUploadPipelineCardProps {
   isRunning: boolean;
@@ -77,12 +78,10 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
 
   // Per-step inline detail drawer: 'actions' (ดำเนินการ) | 'output' (ผลลัพธ์)
   const [openStepPanels, setOpenStepPanels] = useState<Record<number, 'actions' | 'output' | null>>({});
-  const [expandedAllOutputSteps, setExpandedAllOutputSteps] = useState<Record<number, boolean>>({});
 
   // Reset expanded panels whenever a fresh cleansing run starts or a new report arrives
   useEffect(() => {
     setOpenStepPanels({});
-    setExpandedAllOutputSteps({});
   }, [report?.generatedAt, isRunning]);
 
   const toggleStepDetailPanel = (stepNum: number, kind: 'actions' | 'output') => {
@@ -226,8 +225,6 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
             const isOutputOpen = activePanel === 'output';
             const actionsList = completedStepDetail?.actionsPerformed || [];
             const changeList = completedStepDetail?.changeDetails || [];
-            const isExpandedAll = Boolean(expandedAllOutputSteps[meta.step]);
-            const visibleChanges = isExpandedAll ? changeList : changeList.slice(0, 20);
 
             return (
               <div
@@ -523,171 +520,13 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
                     )}
 
                     {activePanel === 'output' && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {/* Summary headline */}
-                        <div
-                          style={{
-                            padding: '8px 11px',
-                            borderRadius: '8px',
-                            background: '#ffffff',
-                            border: '1px solid #a7f3d0',
-                            color: '#065f46',
-                            fontWeight: 700,
-                            lineHeight: 1.5
-                          }}
-                        >
-                          ✅ {completedStepDetail.outputLabel}
-                        </div>
-
-                        {changeList.length === 0 ? (
-                          <div
-                            style={{
-                              padding: '10px 12px',
-                              borderRadius: '8px',
-                              background: '#ffffff',
-                              border: '1px dashed #86efac',
-                              color: '#047857',
-                              fontSize: '12px'
-                            }}
-                          >
-                            ตรวจสอบครบทุกแถว ({report.reconciliation.rawRowCount} แถว) และทุกคอลัมน์ ({report.reconciliation.cleanColCount} คอลัมน์) แล้ว — ไม่พบจุดผิดปกติที่ต้องปรับแก้เพิ่มเติมในขั้นตอนนี้
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                flexWrap: 'wrap',
-                                gap: '8px',
-                                fontSize: '11px',
-                                color: '#065f46',
-                                fontWeight: 700
-                              }}
-                            >
-                              <span>
-                                พบรายการปรับแก้/ตรวจสอบจริงทั้งหมด {changeList.length.toLocaleString()} รายการ
-                                {changeList.length > 20 && !isExpandedAll ? ' (แสดง 20 รายการแรก)' : ''}
-                              </span>
-                              {changeList.length > 20 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedAllOutputSteps((prev) => ({
-                                      ...prev,
-                                      [meta.step]: !prev[meta.step]
-                                    }))
-                                  }
-                                  style={{
-                                    padding: '3px 9px',
-                                    borderRadius: '6px',
-                                    border: '1px solid #6ee7b7',
-                                    background: '#ffffff',
-                                    color: '#047857',
-                                    fontSize: '11px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  {isExpandedAll
-                                    ? 'ย่อเหลือ 20 รายการ'
-                                    : `ดูทั้งหมด (${changeList.length.toLocaleString()} รายการ)`}
-                                </button>
-                              )}
-                            </div>
-
-                            <div
-                              style={{
-                                overflowX: 'auto',
-                                maxHeight: '280px',
-                                overflowY: 'auto',
-                                borderRadius: '9px',
-                                border: '1px solid #a7f3d0',
-                                background: '#ffffff'
-                              }}
-                            >
-                              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
-                                <thead>
-                                  <tr style={{ background: '#f0fdf4', borderBottom: '1.5px solid #bbf7d0', position: 'sticky', top: 0, zIndex: 1 }}>
-                                    <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>แถว (Row)</th>
-                                    <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>คอลัมน์ (Column)</th>
-                                    <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46', whiteSpace: 'nowrap' }}>สิ่งที่ปรับแก้</th>
-                                    <th style={{ padding: '7px 10px', fontWeight: 800, color: '#065f46' }}>ค่าเดิม → ค่าใหม่</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {visibleChanges.map((item, cIdx) => {
-                                    const sevBg =
-                                      item.severity === 'remove'
-                                        ? '#fef2f2'
-                                        : item.severity === 'security'
-                                          ? '#eff6ff'
-                                          : item.severity === 'fix'
-                                            ? '#fffbeb'
-                                            : '#f0fdf4';
-                                    const sevColor =
-                                      item.severity === 'remove'
-                                        ? '#b91c1c'
-                                        : item.severity === 'security'
-                                          ? '#1d4ed8'
-                                          : item.severity === 'fix'
-                                            ? '#b45309'
-                                            : '#047857';
-                                    const sevBorder =
-                                      item.severity === 'remove'
-                                        ? '#fecaca'
-                                        : item.severity === 'security'
-                                          ? '#bfdbfe'
-                                          : item.severity === 'fix'
-                                            ? '#fde68a'
-                                            : '#bbf7d0';
-
-                                    return (
-                                      <tr
-                                        key={`${meta.step}_${cIdx}`}
-                                        style={{
-                                          borderBottom: '1px solid #f1f5f9',
-                                          background: cIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
-                                          verticalAlign: 'top'
-                                        }}
-                                      >
-                                        <td style={{ padding: '7px 10px', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                                          {item.rowLabel}
-                                        </td>
-                                        <td style={{ padding: '7px 10px', fontWeight: 700, color: '#1e3a8a' }}>
-                                          {item.columnName}
-                                        </td>
-                                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>
-                                          <span
-                                            style={{
-                                              display: 'inline-block',
-                                              padding: '2px 7px',
-                                              borderRadius: '6px',
-                                              fontSize: '10px',
-                                              fontWeight: 800,
-                                              background: sevBg,
-                                              color: sevColor,
-                                              border: `1px solid ${sevBorder}`
-                                            }}
-                                          >
-                                            {item.changeType}
-                                          </span>
-                                        </td>
-                                        <td style={{ padding: '7px 10px', color: '#334155', lineHeight: 1.45 }}>
-                                          <span style={{ color: '#64748b' }}>{item.beforeValue}</span>
-                                          <span style={{ margin: '0 6px', color: '#059669', fontWeight: 800 }}>→</span>
-                                          <span style={{ color: '#065f46', fontWeight: 700 }}>{item.afterValue}</span>
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      <StepOutputAuditTable
+                        stepNumber={meta.step}
+                        outputLabel={completedStepDetail.outputLabel}
+                        changes={changeList}
+                        rawRowCount={report.reconciliation.rawRowCount}
+                        cleanColCount={report.reconciliation.cleanColCount}
+                      />
                     )}
                   </div>
                 )}

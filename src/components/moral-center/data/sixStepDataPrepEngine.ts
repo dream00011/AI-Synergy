@@ -20,6 +20,7 @@ export interface StepChangeDetail {
   changeType: string;
   beforeValue: string;
   afterValue: string;
+  howFixed?: string;
   severity?: 'info' | 'fix' | 'remove' | 'security' | 'verified';
 }
 
@@ -415,12 +416,58 @@ export function runSixStepDataPrepPipeline(
     return s.length > 44 ? `${s.slice(0, 44)}…` : s;
   };
 
+  const cleanTypeThaiLabel = (cleanType: string): string => {
+    switch (cleanType) {
+      case 'BIGINT':
+        return 'ตัวเลขจำนวนเต็ม';
+      case 'DOUBLE':
+        return 'ตัวเลขทศนิยม';
+      case 'INTEGER (พ.ศ.)':
+        return 'ปี พ.ศ. (ตัวเลข 4 หลัก)';
+      case 'DATE (ISO)':
+        return 'วันที่มาตรฐานสากล (YYYY-MM-DD)';
+      case 'TEXT (Masked PII)':
+        return 'ข้อความที่ปกปิดข้อมูลส่วนบุคคลแล้ว';
+      default:
+        return 'ข้อความ';
+    }
+  };
+
   const summarizeRowPreview = (row: Record<string, any>): string => {
     const entries = Object.entries(row)
       .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
       .slice(0, 3)
       .map(([k, v]) => `${k}: ${String(v).trim().slice(0, 20)}`);
     return entries.length > 0 ? entries.join(' • ') : '(แถวข้อมูลว่าง)';
+  };
+
+  // Detect primary human-readable entity column (Province / Region / Name) for instant reverse traceability
+  const primaryEntityCol =
+    rawColumns.find((c) => isProvinceColumnName(c)) ||
+    rawColumns.find((c) => c.toLowerCase().includes('ภูมิภาค') || c.toLowerCase().includes('region')) ||
+    rawColumns.find(
+      (c) =>
+        c.toLowerCase().includes('ชื่อ') ||
+        c.toLowerCase().includes('หน่วยงาน') ||
+        c.toLowerCase().includes('รายการ') ||
+        c.toLowerCase().includes('title') ||
+        c.toLowerCase().includes('name')
+    ) ||
+    rawColumns.find((c) => {
+      const lc = c.toLowerCase();
+      return !lc.includes('ลำดับ') && lc !== 'id' && lc !== 'no' && lc !== 'rank';
+    }) ||
+    null;
+
+  const formatTraceRowLabel = (rIdx: number, row?: Record<string, any>): string => {
+    const base = `แถวที่ ${rIdx + 1}`;
+    if (!row || !primaryEntityCol) return base;
+    const rawEntity = row[primaryEntityCol];
+    if (rawEntity === null || rawEntity === undefined) return base;
+    const cleaned = String(rawEntity).replace(/\s+/g, ' ').trim();
+    if (!cleaned || cleaned === '-') return base;
+    const shortEntity = cleaned.length > 24 ? `${cleaned.slice(0, 24)}…` : cleaned;
+    return `${base} (${shortEntity})`;
   };
 
   // =========================================================================
@@ -445,9 +492,10 @@ export function runSixStepDataPrepPipeline(
     step1Changes.push({
       rowLabel: `ทุกแถว (1–${rawRows.length})`,
       columnName: col || '(คอลัมน์ว่าง)',
-      changeType: 'ตัดคอลัมน์ว่าง/ขยะออก',
-      beforeValue: 'คอลัมน์ว่าง / ขยะจากการ Export',
-      afterValue: 'ลบคอลัมน์ออก',
+      changeType: 'ตัดคอลัมน์ว่างที่ไม่มีข้อมูล',
+      beforeValue: 'คอลัมน์ว่างทุกแถวจากการ Export ไฟล์',
+      afterValue: 'นำคอลัมน์ว่างออก',
+      howFixed: 'ตรวจสอบครบทุกแถวแล้วไม่พบข้อมูลในคอลัมน์นี้ จึงตัดออกเพื่อให้ตารางสะอาด',
       severity: 'remove'
     });
   });
@@ -455,9 +503,10 @@ export function runSixStepDataPrepPipeline(
   step1Changes.push({
     rowLabel: `ทุกแถว (1–${rawRows.length})`,
     columnName: `${keptRawCols.length} คอลัมน์ (${keptRawCols.slice(0, 4).join(', ')}${keptRawCols.length > 4 ? ` และอีก ${keptRawCols.length - 4}` : ''})`,
-    changeType: 'สำรองข้อมูลดิบ (Read-Only Raw Backup)',
-    beforeValue: `ต้นทาง ${rawRows.length} แถว × ${rawColumns.length} คอลัมน์`,
-    afterValue: `ล็อกสำเนาอ่านอย่างเดียวที่ ${rawCsvFileName}`,
+    changeType: 'สำรองไฟล์ต้นฉบับก่อนแก้ไข',
+    beforeValue: `ข้อมูลต้นทาง ${rawRows.length.toLocaleString()} แถว × ${rawColumns.length} คอลัมน์`,
+    afterValue: `เก็บสำเนาต้นฉบับแบบอ่านอย่างเดียว (${rawCsvFileName})`,
+    howFixed: 'สำรองข้อมูลดิบเดิมไว้ก่อนปรับแก้ เพื่อให้ตรวจสอบย้อนกลับเทียบกับต้นฉบับได้ทุกเมื่อ',
     severity: 'info'
   });
 
@@ -495,6 +544,8 @@ export function runSixStepDataPrepPipeline(
   let rawTotalCells = 0;
   let rawMissingCells = 0;
   let numericTextTypeMismatchCount = 0;
+  let dirtyNumericCellsCount = 0;
+  let csvNumericColsCount = 0;
   const numericProfileCols: string[] = [];
 
   const dataDictionary: DataDictionaryColumn[] = keptRawCols.map((col) => {
@@ -503,13 +554,15 @@ export function runSixStepDataPrepPipeline(
     const nonEmpty: any[] = [];
     let numCount = 0;
     let numStringCount = 0;
+    let cleanCsvNumStringCount = 0;
     const numValues: number[] = [];
     const colMissingRows: Array<{ rIdx: number; val: any }> = [];
-    const colNumStringRows: Array<{ rIdx: number; val: any }> = [];
+    const colDirtyNumRows: Array<{ rIdx: number; val: any; reason: string; cleanPreview: string }> = [];
 
     values.forEach((v, rIdx) => {
       rawTotalCells++;
-      const str = v === null || v === undefined ? '' : String(v).trim();
+      const rawStr = v === null || v === undefined ? '' : String(v);
+      const str = rawStr.trim();
       if (str === '' || str === '-' || str === 'N/A' || str === 'n/a' || str === 'null' || str === 'NULL' || str === 'ไม่มีข้อมูล') {
         missingCount++;
         rawMissingCells++;
@@ -525,11 +578,23 @@ export function runSixStepDataPrepPipeline(
           if (/^-?\d+(\.\d+)?$/.test(stripped)) {
             numStringCount++;
             numericTextTypeMismatchCount++;
-            numValues.push(parseFloat(stripped));
-            if (stripped !== str) {
-              dirtyCellKeys[`${rIdx}::${col}`] = 'ตัวเลขติดรูปแบบข้อความ/ลูกน้ำ';
+            const parsedNum = parseFloat(stripped);
+            numValues.push(parsedNum);
+            const hasExtraSpaces = rawStr !== str;
+            const hasSymbolsOrCommas = stripped !== str;
+            if (hasSymbolsOrCommas || hasExtraSpaces) {
+              dirtyNumericCellsCount++;
+              const reason =
+                hasSymbolsOrCommas && hasExtraSpaces
+                  ? 'มีช่องว่างและลูกน้ำ/สัญลักษณ์ปนในตัวเลข'
+                  : hasSymbolsOrCommas
+                    ? 'มีลูกน้ำหรือสัญลักษณ์ (฿/%) ปนในตัวเลข'
+                    : 'มีช่องว่างส่วนเกินหน้า-หลังตัวเลข';
+              dirtyCellKeys[`${rIdx}::${col}`] = reason;
+              colDirtyNumRows.push({ rIdx, val: v, reason, cleanPreview: String(parsedNum) });
+            } else {
+              cleanCsvNumStringCount++;
             }
-            colNumStringRows.push({ rIdx, val: v });
           }
         }
       }
@@ -555,32 +620,53 @@ export function runSixStepDataPrepPipeline(
             : 'VARCHAR';
 
     const cleanColLabel = col.replace(/\s+/g, ' ').trim();
+    const minVal = numValues.length > 0 ? Math.min(...numValues).toLocaleString() : '-';
+    const maxVal = numValues.length > 0 ? Math.max(...numValues).toLocaleString() : '-';
+    const thaiTargetType = cleanTypeThaiLabel(cleanType);
+
+    // 1. Real missing values -> log exact traceable cell
     colMissingRows.forEach(({ rIdx, val }) => {
       step3Changes.push({
-        rowLabel: `แถวที่ ${rIdx + 1}`,
+        rowLabel: formatTraceRowLabel(rIdx, rawRows[rIdx]),
         columnName: cleanColLabel,
-        changeType: 'ตรวจพบค่าว่าง / สัญลักษณ์แทนค่าว่าง',
+        changeType: 'พบช่องว่างหรือสัญลักษณ์ไม่มีข้อมูล',
         beforeValue: formatCellPreview(val, '(ค่าว่าง)'),
-        afterValue: `ระบุจุดบกพร่องเพื่อแก้ไขในขั้นที่ 4 (${cleanType})`,
+        afterValue: `ส่งไปเติมค่ามาตรฐานในขั้นที่ 4 (${thaiTargetType})`,
+        howFixed: 'ระบุตำแหน่งช่องว่างเพื่อให้ขั้นตอนที่ 4 แทนค่าตามชนิดข้อมูลของคอลัมน์นี้อย่างเหมาะสม',
         severity: 'fix'
       });
     });
+
+    // 2. Real formatting issues on numeric cells (commas / currency / extra spaces) -> log exact traceable cell
     if (isMostlyNumeric || isYearColumnName(col)) {
-      colNumStringRows.forEach(({ rIdx, val }) => {
+      colDirtyNumRows.forEach(({ rIdx, val, reason, cleanPreview }) => {
         step3Changes.push({
-          rowLabel: `แถวที่ ${rIdx + 1}`,
+          rowLabel: formatTraceRowLabel(rIdx, rawRows[rIdx]),
           columnName: cleanColLabel,
-          changeType: 'ตรวจพบตัวเลขเก็บเป็นข้อความ/มีลูกน้ำ',
-          beforeValue: `${formatCellPreview(val)} (TEXT)`,
-          afterValue: `ต้องแปลงชนิดข้อมูลเป็น ${cleanType}`,
+          changeType: 'พบช่องว่างหรือลูกน้ำปนในตัวเลข',
+          beforeValue: `"${String(val)}"`,
+          afterValue: `${cleanPreview} (${thaiTargetType})`,
+          howFixed: `${reason} — ส่งไปลบอักขระส่วนเกินและแปลงเป็น${thaiTargetType}ในขั้นที่ 4`,
           severity: 'fix'
         });
       });
+
+      // 3. Clean CSV numeric text -> summarize cleanly as 1 column-level schema record (never flood 1,176 repetitive rows!)
+      if (cleanCsvNumStringCount > 0) {
+        csvNumericColsCount++;
+        step3Changes.push({
+          rowLabel: `ทั้งคอลัมน์ (แถว 1–${rawRows.length})`,
+          columnName: cleanColLabel,
+          changeType: 'ปรับชนิดคอลัมน์เป็นตัวเลข',
+          beforeValue: `ข้อความจากไฟล์ CSV (${cleanCsvNumStringCount.toLocaleString()} ช่อง • ต่ำสุด ${minVal} – สูงสุด ${maxVal})`,
+          afterValue: `แปลงเป็น${thaiTargetType}`,
+          howFixed: `ไฟล์ CSV เก็บค่าทุกช่องเป็นข้อความ ระบบจึงปรับชนิดข้อมูลทั้งคอลัมน์เป็น${thaiTargetType}เพื่อคำนวณผลรวมและแสดงกราฟได้ถูกต้อง`,
+          severity: 'info'
+        });
+      }
     }
 
     const { meaning, unit } = inferColumnMeaningAndUnit(col);
-    const minVal = numValues.length > 0 ? Math.min(...numValues).toLocaleString() : '-';
-    const maxVal = numValues.length > 0 ? Math.max(...numValues).toLocaleString() : '-';
 
     return {
       columnName: col.replace(/\s+/g, ' ').trim(),
@@ -602,9 +688,9 @@ export function runSixStepDataPrepPipeline(
   const missingPctOverall = rawTotalCells > 0 ? Number(((rawMissingCells / rawTotalCells) * 100).toFixed(1)) : 0;
   pushLog(
     3,
-    missingPctOverall > 0 || numericTextTypeMismatchCount > 0 ? 'WARN' : 'INFO',
+    missingPctOverall > 0 || dirtyNumericCellsCount > 0 ? 'WARN' : 'INFO',
     'DATA_PROFILING',
-    `สแกนสุขภาพข้อมูลครบ ${keptRawCols.length} คอลัมน์: พบค่าว่าง ${rawMissingCells} ช่อง (${missingPctOverall}%), ตัวเลขเก็บเป็นข้อความ ${numericTextTypeMismatchCount} ช่อง, จัดทำ Data Dictionary ครบทุกคอลัมน์`
+    `สแกนสุขภาพข้อมูลครบ ${keptRawCols.length} คอลัมน์ (${rawTotalCells.toLocaleString()} ช่อง): ค่าว่าง ${rawMissingCells.toLocaleString()} ช่อง (${missingPctOverall}%), ปรับชนิดข้อความ CSV เป็นตัวเลข ${csvNumericColsCount} คอลัมน์ (${numericTextTypeMismatchCount.toLocaleString()} ช่อง), พบตัวเลขมีช่องว่าง/ลูกน้ำรายช่อง ${dirtyNumericCellsCount.toLocaleString()} จุด`
   );
 
   // =========================================================================
@@ -651,15 +737,18 @@ export function runSixStepDataPrepPipeline(
   const cleansedRows: Record<string, any>[] = [];
 
   rawRows.forEach((rawRow, rIdx) => {
+    const traceRow = formatTraceRowLabel(rIdx, rawRow);
+
     // Step 5 check: embedded Total / Summary row
     if (isEmbeddedSummaryRow(rawRow)) {
       totalRowIndices.push(rIdx);
       step5Changes.push({
-        rowLabel: `แถวที่ ${rIdx + 1}`,
+        rowLabel: traceRow,
         columnName: 'ทั้งแถว (ทุกคอลัมน์)',
         changeType: 'ตัดแถวผลรวม (Total / Summary)',
         beforeValue: summarizeRowPreview(rawRow),
-        afterValue: 'ลบออกทั้งแถว (ป้องกันนับซ้ำ)',
+        afterValue: 'นำออกจากตาราง',
+        howFixed: 'ตัดแถวสรุปผลรวมที่แทรกอยู่ในตารางออก เพื่อป้องกันการนับยอดซ้ำซ้อนเวลาวิเคราะห์',
         severity: 'remove'
       });
       return;
@@ -682,11 +771,12 @@ export function runSixStepDataPrepPipeline(
         piiCellsMasked++;
         dirtyCellKeys[`${rIdx}::${rawCol}`] = `PII (${piiKindLabelTh(piiKind)}) — ต้องปกปิด`;
         rowStep2Changes.push({
-          rowLabel: `แถวที่ ${rIdx + 1}`,
+          rowLabel: traceRow,
           columnName: targetCol,
-          changeType: `ปกปิด PII (${piiKindLabelTh(piiKind)})`,
+          changeType: `ปกปิดข้อมูลส่วนบุคคล (${piiKindLabelTh(piiKind)})`,
           beforeValue: formatCellPreview(rawVal),
           afterValue: maskedVal,
+          howFixed: 'ปกปิด/แปลงรหัสแทนตัวตนตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA) เพื่อไม่ให้ระบุตัวบุคคลได้',
           severity: 'security'
         });
         return;
@@ -715,20 +805,22 @@ export function runSixStepDataPrepPipeline(
             normalizedProvincesCount++;
             dirtyCellKeys[`${rIdx}::${rawCol}`] = `ชื่อจังหวัดไม่มาตรฐาน → ${matched}`;
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: wasTrimmed ? 'ตัดช่องว่าง + ปรับชื่อจังหวัดมาตรฐาน 77 จว.' : 'ปรับชื่อจังหวัดมาตรฐาน 77 จว.',
+              changeType: wasTrimmed ? 'ลบช่องว่าง + ปรับชื่อจังหวัดมาตรฐาน 77 จว.' : 'ปรับชื่อจังหวัดมาตรฐาน 77 จว.',
               beforeValue: formatCellPreview(rawVal),
               afterValue: matched,
+              howFixed: 'เทียบคำย่อ/คำนำหน้าชื่อจังหวัดให้ตรงตามมาตรฐาน 77 จังหวัดของกรมการปกครอง (DOPA)',
               severity: 'fix'
             });
           } else if (wasTrimmed) {
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'ตัดช่องว่างส่วนเกิน / อักขระขยะ',
+              changeType: 'ลบช่องว่างส่วนเกินหน้า-หลังข้อความ',
               beforeValue: `"${String(rawVal)}"`,
               afterValue: `"${matched}"`,
+              howFixed: 'ตัดช่องว่างหรือย่อหน้าส่วนเกินหน้า-หลังชื่อพื้นที่ออก เพื่อให้จับคู่เชื่อมข้อมูลได้ตรงกัน',
               severity: 'fix'
             });
           }
@@ -737,20 +829,22 @@ export function runSixStepDataPrepPipeline(
           if (!workingVal) {
             missingFilledCount++;
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'แทนที่ค่าว่างคอลัมน์จังหวัด',
+              changeType: 'เติมค่าทดแทนช่องว่างคอลัมน์พื้นที่',
               beforeValue: formatCellPreview(rawVal, '(ค่าว่าง)'),
               afterValue: 'ไม่ระบุ',
+              howFixed: 'พบช่องชื่อพื้นที่ว่าง จึงเติมคำว่า "ไม่ระบุ" เพื่อไม่ให้แถวข้อมูลตกหล่น',
               severity: 'fix'
             });
           } else if (wasTrimmed) {
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'ตัดช่องว่างส่วนเกิน / อักขระขยะ',
+              changeType: 'ลบช่องว่างส่วนเกินหน้า-หลังข้อความ',
               beforeValue: `"${String(rawVal)}"`,
               afterValue: `"${String(cleanRow[targetCol])}"`,
+              howFixed: 'ตัดช่องว่างหรือย่อหน้าส่วนเกินออก เพื่อให้ชื่อรายการเป็นระเบียบและค้นหาตรงกัน',
               severity: 'fix'
             });
           }
@@ -768,20 +862,22 @@ export function runSixStepDataPrepPipeline(
             yearConvertedCount++;
             dirtyCellKeys[`${rIdx}::${rawCol}`] = `ปี ค.ศ./ย่อ → พ.ศ. ${yearBE}`;
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'ปรับมาตรฐานปี ค.ศ./ย่อ → พ.ศ.',
+              changeType: 'แปลงปีเป็น พ.ศ. 4 หลักมาตรฐาน',
               beforeValue: formatCellPreview(rawVal),
               afterValue: String(yearBE),
+              howFixed: 'ปรับปี ค.ศ. หรือปี 2 หลักให้เป็นปี พ.ศ. 4 หลักเหมือนกันทั้งตาราง',
               severity: 'fix'
             });
           } else if (wasTrimmed) {
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'ตัดช่องว่างและแปลงปีเป็นตัวเลข',
+              changeType: 'ลบช่องว่างและแปลงปีเป็นตัวเลข',
               beforeValue: `"${String(rawVal)}"`,
               afterValue: String(yearBE),
+              howFixed: 'ตัดช่องว่างส่วนเกินและจัดเก็บปีเป็นตัวเลข 4 หลัก',
               severity: 'fix'
             });
           }
@@ -789,11 +885,12 @@ export function runSixStepDataPrepPipeline(
           cleanRow[targetCol] = workingVal || 2568;
           missingFilledCount++;
           rowStep4Changes.push({
-            rowLabel: `แถวที่ ${rIdx + 1}`,
+            rowLabel: traceRow,
             columnName: targetCol,
-            changeType: 'แทนที่ค่าว่างคอลัมน์ปี',
+            changeType: 'เติมค่าทดแทนช่องว่างคอลัมน์ปี',
             beforeValue: formatCellPreview(rawVal, '(ค่าว่าง)'),
             afterValue: String(cleanRow[targetCol]),
+            howFixed: 'เติมปีอ้างอิงมาตรฐานแทนช่องว่างเพื่อให้เปรียบเทียบตามช่วงเวลาได้',
             severity: 'fix'
           });
         }
@@ -808,20 +905,22 @@ export function runSixStepDataPrepPipeline(
           dateStandardizedCount++;
           dirtyCellKeys[`${rIdx}::${rawCol}`] = `ปรับรูปแบบวันที่ → ${value}`;
           rowStep4Changes.push({
-            rowLabel: `แถวที่ ${rIdx + 1}`,
+            rowLabel: traceRow,
             columnName: targetCol,
-            changeType: 'ปรับรูปแบบวันที่มาตรฐาน ISO',
+            changeType: 'ปรับรูปแบบวันที่เป็นมาตรฐานสากล',
             beforeValue: formatCellPreview(rawVal),
             afterValue: value,
+            howFixed: 'จัดรูปแบบวันที่ให้เป็น YYYY-MM-DD เหมือนกันทั้งหมดเพื่อเรียงลำดับเวลาได้ถูกต้อง',
             severity: 'fix'
           });
         } else if (wasTrimmed) {
           rowStep4Changes.push({
-            rowLabel: `แถวที่ ${rIdx + 1}`,
+            rowLabel: traceRow,
             columnName: targetCol,
-            changeType: 'ตัดช่องว่างส่วนเกินคอลัมน์วันที่',
+            changeType: 'ลบช่องว่างส่วนเกินในคอลัมน์วันที่',
             beforeValue: `"${String(rawVal)}"`,
             afterValue: String(cleanRow[targetCol]),
+            howFixed: 'ตัดช่องว่างหน้า-หลังข้อความวันที่ออก',
             severity: 'fix'
           });
         }
@@ -841,30 +940,33 @@ export function runSixStepDataPrepPipeline(
             if (wasEmptyMarker) {
               missingFilledCount++;
               rowStep4Changes.push({
-                rowLabel: `แถวที่ ${rIdx + 1}`,
+                rowLabel: traceRow,
                 columnName: targetCol,
-                changeType: 'แทนที่ค่าว่างคอลัมน์ตัวเลข',
+                changeType: 'แทนที่ช่องว่างคอลัมน์ตัวเลขด้วย 0',
                 beforeValue: formatCellPreview(rawVal, '(ค่าว่าง)'),
                 afterValue: String(val),
+                howFixed: 'แทนที่ค่าว่างหรือขีด (-) เป็นเลข 0 เพื่อให้คำนวณผลรวมและค่าเฉลี่ยได้ไม่คลาดเคลื่อน',
                 severity: 'fix'
               });
             } else {
               rowStep4Changes.push({
-                rowLabel: `แถวที่ ${rIdx + 1}`,
+                rowLabel: traceRow,
                 columnName: targetCol,
-                changeType: 'คลีนข้อความ/ลูกน้ำเป็นตัวเลข',
+                changeType: 'ลบลูกน้ำ/สัญลักษณ์และแปลงเป็นตัวเลข',
                 beforeValue: formatCellPreview(rawVal),
                 afterValue: String(val),
+                howFixed: 'ลบเครื่องหมายลูกน้ำ (,) หรือสัญลักษณ์หน่วยออก เพื่อให้เป็นตัวเลขคำนวณได้จริง',
                 severity: 'fix'
               });
             }
           } else if (wasTrimmed) {
             rowStep4Changes.push({
-              rowLabel: `แถวที่ ${rIdx + 1}`,
+              rowLabel: traceRow,
               columnName: targetCol,
-              changeType: 'ตัดช่องว่างส่วนเกินคอลัมน์ตัวเลข',
+              changeType: 'ลบช่องว่างหน้า-หลังตัวเลข',
               beforeValue: `"${String(rawVal)}"`,
               afterValue: String(val),
+              howFixed: 'ตัดช่องว่างที่ติดมากับตัวเลขออกและแปลงเป็นชนิดตัวเลข',
               severity: 'fix'
             });
           }
@@ -872,11 +974,12 @@ export function runSixStepDataPrepPipeline(
           cleanRow[targetCol] = 0;
           missingFilledCount++;
           rowStep4Changes.push({
-            rowLabel: `แถวที่ ${rIdx + 1}`,
+            rowLabel: traceRow,
             columnName: targetCol,
-            changeType: 'แทนที่ค่าว่าง/ไม่ถูกต้องด้วย 0',
+            changeType: 'แทนที่ค่าไม่ถูกต้องในคอลัมน์ตัวเลขด้วย 0',
             beforeValue: formatCellPreview(rawVal, '(ค่าว่าง)'),
             afterValue: '0',
+            howFixed: 'ค่าเดิมไม่สามารถแปลงเป็นตัวเลขได้ จึงแทนด้วย 0 เพื่อป้องกันข้อผิดพลาดในการคำนวณ',
             severity: 'fix'
           });
         }
@@ -888,22 +991,24 @@ export function runSixStepDataPrepPipeline(
         cleanRow[targetCol] = '-';
         missingFilledCount++;
         rowStep4Changes.push({
-          rowLabel: `แถวที่ ${rIdx + 1}`,
+          rowLabel: traceRow,
           columnName: targetCol,
-          changeType: 'จัดการค่าว่าง (Missing Value)',
+          changeType: 'เติมขีด (-) แทนช่องข้อความว่าง',
           beforeValue: formatCellPreview(rawVal, '(ค่าว่าง)'),
           afterValue: '-',
+          howFixed: 'เติมสัญลักษณ์ "-" แทนช่องว่างเพื่อความสมบูรณ์ของตาราง',
           severity: 'fix'
         });
       } else {
         cleanRow[targetCol] = workingVal;
         if (wasTrimmed) {
           rowStep4Changes.push({
-            rowLabel: `แถวที่ ${rIdx + 1}`,
+            rowLabel: traceRow,
             columnName: targetCol,
-            changeType: 'ตัดช่องว่างส่วนเกิน / อักขระขยะ',
+            changeType: 'ลบช่องว่างส่วนเกินหน้า-หลังข้อความ',
             beforeValue: `"${String(rawVal)}"`,
             afterValue: `"${String(workingVal)}"`,
+            howFixed: 'ตัดช่องว่างหรืออักขระเว้นวรรคส่วนเกินหน้า-หลังข้อความออก',
             severity: 'fix'
           });
         }
@@ -916,11 +1021,12 @@ export function runSixStepDataPrepPipeline(
     if (existingFirstIdx !== undefined) {
       duplicateRowIndices.push(rIdx);
       step4Changes.push({
-        rowLabel: `แถวที่ ${rIdx + 1}`,
+        rowLabel: traceRow,
         columnName: 'ทั้งแถว (ทุกคอลัมน์)',
-        changeType: 'ลบแถวข้อมูลซ้ำซ้อน (Deduplication)',
+        changeType: 'ลบแถวข้อมูลซ้ำซ้อน',
         beforeValue: `ซ้ำกับแถวที่ ${existingFirstIdx + 1} (${summarizeRowPreview(rawRow)})`,
         afterValue: 'ลบออกทั้งแถว',
+        howFixed: `ตรวจพบว่าข้อมูลทุกคอลัมน์ซ้ำกับแถวที่ ${existingFirstIdx + 1} จึงเก็บไว้เพียง 1 แถวเพื่อป้องกันการนับซ้ำ`,
         severity: 'remove'
       });
       return;
@@ -1085,17 +1191,29 @@ export function runSixStepDataPrepPipeline(
       title: '3. สำรวจสภาพข้อมูลเบื้องต้น',
       shortTitle: 'สำรวจสภาพข้อมูล',
       englishTitle: 'Data Profiling & Dictionary',
-      inputLabel: `ตารางข้อมูลดิบ ${rawRows.length} แถว × ${keptRawCols.length} คอลัมน์`,
-      outputLabel: `รายงานจุดบกพร่อง (Missing ${missingPctOverall}%) + ตรวจสอบชนิดข้อมูลครบ ${dataDictionary.length} คอลัมน์`,
+      inputLabel: `ตารางข้อมูลดิบ ${rawRows.length.toLocaleString()} แถว × ${keptRawCols.length} คอลัมน์ (${rawTotalCells.toLocaleString()} ช่อง)`,
+      outputLabel: `ตรวจสอบครบทุกช่อง (${rawRows.length.toLocaleString()} แถว × ${dataDictionary.length} คอลัมน์ = ${rawTotalCells.toLocaleString()} ช่อง): ${
+        rawMissingCells === 0 ? 'ไม่พบค่าว่าง (0%)' : `พบค่าว่าง ${rawMissingCells.toLocaleString()} ช่อง (${missingPctOverall}%)`
+      }${
+        csvNumericColsCount > 0
+          ? ` • ปรับชนิดข้อความจาก CSV เป็นตัวเลข ${csvNumericColsCount} คอลัมน์ (${numericTextTypeMismatchCount.toLocaleString()} ช่อง)`
+          : ''
+      }${
+        dirtyNumericCellsCount > 0
+          ? ` • พบตัวเลขมีช่องว่าง/ลูกน้ำรายช่อง ${dirtyNumericCellsCount.toLocaleString()} จุด`
+          : ''
+      }`,
       actionsPerformed: [
-        `ตรวจชนิดข้อมูล (Data Types): พบตัวเลขที่ถูกเก็บเป็นข้อความ/มีลูกน้ำ ${numericTextTypeMismatchCount} ช่อง`,
-        `สแกนจุดบกพร่อง: นับได้ ${rawRows.length} แถว, ค่าว่าง/สัญลักษณ์แทนค่าว่าง ${rawMissingCells} ช่อง (${missingPctOverall}%), ค่า Min/Max ครบทุกคอลัมน์ตัวเลข`,
-        `จัดทำโครงสร้างข้อมูล ระบุความหมาย ชนิดข้อมูล และหน่วยวัดครบทั้ง ${dataDictionary.length} คอลัมน์`
+        `ตรวจสอบโครงสร้างและชนิดข้อมูลครบทั้ง ${dataDictionary.length} คอลัมน์ (${rawTotalCells.toLocaleString()} ช่อง): ระบุชนิดข้อมูลที่เหมาะสม (ตัวเลขจำนวนเต็ม, ทศนิยม, ข้อความ, วันที่) และค่าต่ำสุด–สูงสุดครบทุกคอลัมน์ตัวเลข`,
+        csvNumericColsCount > 0
+          ? `ตรวจพบคอลัมน์ตัวเลขที่อ่านมาเป็นข้อความจากไฟล์ CSV จำนวน ${csvNumericColsCount} คอลัมน์ (รวม ${numericTextTypeMismatchCount.toLocaleString()} ช่อง) — เตรียมแปลงเป็นตัวเลขรายคอลัมน์เพื่อให้คำนวณผลรวมและแสดงกราฟได้ถูกต้อง`
+          : `ตรวจสอบชนิดตัวเลขทุกคอลัมน์เรียบร้อย ไม่พบความผิดปกติของชนิดข้อมูล`,
+        `สแกนหาจุดบกพร่องรายช่อง: พบช่องว่าง/สัญลักษณ์ไม่มีข้อมูล ${rawMissingCells.toLocaleString()} ช่อง (${missingPctOverall}%) และพบตัวเลขที่มีช่องว่างหรือลูกน้ำปน ${dirtyNumericCellsCount.toLocaleString()} จุด`
       ],
       changeDetails: step3Changes,
-      impactCount: dataDictionary.length,
+      impactCount: step3Changes.length,
       progressPercent: 100,
-      status: rawMissingCells > 0 ? 'warning' : 'completed'
+      status: rawMissingCells > 0 || dirtyNumericCellsCount > 0 ? 'warning' : 'completed'
     },
     {
       stepNumber: 4,
