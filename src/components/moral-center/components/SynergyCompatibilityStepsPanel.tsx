@@ -197,11 +197,11 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
             <div>
               <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
                 {!isRunCompleted
-                  ? `กำลังตรวจสอบความเข้ากันได้ของข้อมูล 5 ขั้นตอน... (ขั้นที่ ${activeRunningStep ?? 1}/${result.steps.length})`
-                  : `สรุปผลการตรวจสอบความเข้ากันได้ของข้อมูลครบทั้ง ${result.steps.length} ขั้นตอน (สิ่งที่ดำเนินการ → ผลลัพธ์ที่ได้)`}
+                  ? `กำลังตรวจสอบความเข้ากันของข้อมูล (${result.steps.length} ขั้นตอนมาตรฐานสำหรับ Synergy)... ขั้นที่ ${activeRunningStep ?? 1}/${result.steps.length}`
+                  : `ขั้นตอนการตรวจสอบความเข้ากันของข้อมูล (${result.steps.length} ขั้นตอนมาตรฐานสำหรับ Synergy)`}
               </div>
               <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
-                กดปุ่ม <strong>ดำเนินการ</strong> เพื่อดูเกณฑ์และขั้นตอนตรวจสอบ หรือกด <strong>ผลลัพธ์</strong> เพื่อดูผลลัพธ์ที่ตรวจสอบจริงของแต่ละขั้นตอน
+                กดปุ่ม <strong>ดำเนินการ</strong> เพื่อดูเกณฑ์และขั้นตอนตรวจทั้งฝั่งศูนย์คุณธรรมและข้อมูลภายนอก หรือกด <strong>ผลลัพธ์</strong> เพื่อดูผลการตรวจจริงรายชุดข้อมูล
               </div>
             </div>
           </div>
@@ -237,16 +237,14 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
               style={{
                 fontSize: '11px',
                 fontWeight: 800,
-                color: isRunCompleted ? result.statusColor : '#1d4ed8',
-                background: '#ffffff',
-                border: '1px solid #cbd5e1',
-                padding: '3px 10px',
+                color: '#4338ca',
+                background: '#eef2ff',
+                border: '1px solid #c7d2fe',
+                padding: '3px 9px',
                 borderRadius: '999px'
               }}
             >
-              {isRunCompleted
-                ? `คะแนนความเข้ากันได้รวม ${result.overallScore}% (${result.statusBadge})`
-                : `คืบหน้า ${overallRunPercent}%`}
+              🔗 ตรวจครบ {result.totalPairCount} คู่ความสัมพันธ์
             </span>
             {hasAnyOpenPanel && (
               <button

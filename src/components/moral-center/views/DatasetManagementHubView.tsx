@@ -269,10 +269,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
   // Synergy Multi-Dataset Pending Dropdown Selections & Compatibility Steps Panel State
   const [pendingInternalTableId, setPendingInternalTableId] = useState<string>('');
+  const [pendingExternalAgency, setPendingExternalAgency] = useState<string>('');
   const [pendingExternalTableId, setPendingExternalTableId] = useState<string>('');
   const [showCompatibilityStepsPanel, setShowCompatibilityStepsPanel] = useState<boolean>(false);
   const [compatRunTriggerKey, setCompatRunTriggerKey] = useState<number>(0);
-  const [compatCheckedByInit, setCompatCheckedByInit] = useState<Record<string, boolean>>({});
 
   // Inline "+ เพิ่มหัวข้อ" form under "ภาพรวม" in left Synergy Sub-tree
   const [addingSubTopicTarget, setAddingSubTopicTarget] = useState<{ domainId: string; dimensionId: string } | null>(null);
@@ -290,6 +290,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
   useEffect(() => {
     setPendingInternalTableId('');
+    setPendingExternalAgency('');
     setPendingExternalTableId('');
     setShowCompatibilityStepsPanel(false);
   }, [activeInitiativeId]);
@@ -849,17 +850,49 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return firstUnselected ? firstUnselected.id : '';
   }, [pendingInternalTableId, selectedInternalIdSet, availableDomainSpatialTables, otherImportedMdcTables]);
 
+  const externalAgenciesForSynergy = useMemo(() => {
+    const grouped = new Map<string, any[]>();
+    for (const d of readyExternalPoolDatasets) {
+      const agencyName = String(d.sourceAgency || 'หน่วยงานพันธมิตร').trim() || 'หน่วยงานพันธมิตร';
+      if (!grouped.has(agencyName)) grouped.set(agencyName, []);
+      grouped.get(agencyName)!.push(d);
+    }
+    return Array.from(grouped.entries())
+      .map(([agency, datasets]) => ({
+        agency,
+        datasets,
+        remainingCount: datasets.filter((d) => !selectedExternalIdSet.has(d.id)).length
+      }))
+      .sort((a, b) => a.agency.localeCompare(b.agency, 'th'));
+  }, [readyExternalPoolDatasets, selectedExternalIdSet]);
+
+  const effectivePendingExternalAgency = useMemo(() => {
+    if (
+      pendingExternalAgency &&
+      externalAgenciesForSynergy.some((g) => g.agency === pendingExternalAgency)
+    ) {
+      return pendingExternalAgency;
+    }
+    const firstWithAvailable = externalAgenciesForSynergy.find((g) => g.remainingCount > 0);
+    return firstWithAvailable?.agency || externalAgenciesForSynergy[0]?.agency || '';
+  }, [pendingExternalAgency, externalAgenciesForSynergy]);
+
+  const datasetsForSelectedExternalAgency = useMemo(() => {
+    const found = externalAgenciesForSynergy.find((g) => g.agency === effectivePendingExternalAgency);
+    return found ? found.datasets : [];
+  }, [externalAgenciesForSynergy, effectivePendingExternalAgency]);
+
   const effectivePendingExternalId = useMemo(() => {
     if (
       pendingExternalTableId &&
       !selectedExternalIdSet.has(pendingExternalTableId) &&
-      readyExternalPoolDatasets.some((d) => d.id === pendingExternalTableId)
+      datasetsForSelectedExternalAgency.some((d) => d.id === pendingExternalTableId)
     ) {
       return pendingExternalTableId;
     }
-    const firstUnselected = readyExternalPoolDatasets.find((d) => !selectedExternalIdSet.has(d.id));
+    const firstUnselected = datasetsForSelectedExternalAgency.find((d) => !selectedExternalIdSet.has(d.id));
     return firstUnselected ? firstUnselected.id : '';
-  }, [pendingExternalTableId, selectedExternalIdSet, readyExternalPoolDatasets]);
+  }, [pendingExternalTableId, selectedExternalIdSet, datasetsForSelectedExternalAgency]);
 
   const internalDatasets = useMemo(() => {
     return selectedInternalTableIds.map((id) => resolveDatasetMeta(id));
@@ -8171,10 +8204,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
                           <Compass size={14} color="#0284c7" />
-                          📍 ข้อมูลของศูนย์คุณธรรม ในเชิงพื้นที่ (ตัวตั้งหลัก)
+                          ข้อมูลของศูนย์คุณธรรม ในเชิงพื้นที่ (ตัวตั้งหลัก)
                         </span>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', background: '#bae6fd', padding: '3px 8px', borderRadius: '8px' }}>
-                          🗺️ 77 จังหวัด / ภูมิภาค • เลือกแล้ว {internalDatasets.length} ชุด
+                          77 จังหวัด / ภูมิภาค • เลือกแล้ว {internalDatasets.length} ชุด
                         </span>
                       </div>
 
@@ -8212,7 +8245,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               return (
                                 <option key={t.id} value={t.id} disabled={isPicked}>
                                   {isPicked ? '✓ เลือกแล้ว — ' : ''}
-                                  {t.id.includes('regional') ? '📍 [เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '📍 [เชิงพื้นที่] '}
+                                  {t.id.includes('regional') ? '[เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '[เชิงพื้นที่] '}
                                   {t.name} ({t.rowCount} แถว • {t.engine})
                                 </option>
                               );
@@ -8377,14 +8410,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </div>
                   </div>
 
-                  {/* Right Box: External Dataset Multi-Selector Box */}
+                  {/* Right Box: External Dataset 2-Step Selector Box (Agency -> Dataset) with Emerald Theme */}
                   <div
                     style={{
                       padding: '20px',
                       borderRadius: '16px',
-                      background: '#f8fafc',
-                      border: '1.5px solid #cbd5e1',
-                      boxShadow: '0 4px 14px rgba(0,0,0,0.03)',
+                      background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+                      border: '1.5px solid #6ee7b7',
+                      boxShadow: '0 4px 14px rgba(5, 150, 105, 0.08)',
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -8393,84 +8426,121 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   >
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
-                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 800, color: '#047857', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
                           <Globe size={14} color="#059669" />
-                          🌐 ข้อมูลภายนอกที่นำมา Synergy (ตัวเทียบเคียง)
+                          ข้อมูลภายนอกที่นำมา Synergy (ตัวเทียบเคียง)
                         </span>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#059669', background: '#d1fae5', padding: '3px 8px', borderRadius: '8px' }}>
-                          🔒 Ready for Synergy ({readyCount} ชุด) • เลือกแล้ว {externalDatasets.length} ชุด
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#047857', background: '#a7f3d0', padding: '3px 8px', borderRadius: '8px' }}>
+                          Ready for Synergy ({readyCount} ชุด) • เลือกแล้ว {externalDatasets.length} ชุด
                         </span>
                       </div>
 
-                      <div style={{ fontSize: '12px', color: '#475569', marginBottom: '8px', fontWeight: 600 }}>
-                        เลือกชุดข้อมูลสถิติภายนอกที่ผ่านการ Cleansing จาก Drop Down แล้วกดปุ่ม <strong>+ เลือก</strong> (เพิ่มได้หลายชุดข้อมูล):
+                      <div style={{ fontSize: '12px', color: '#065f46', marginBottom: '8px', fontWeight: 600 }}>
+                        เลือกหน่วยงานภายนอกก่อน แล้วเลือกชุดข้อมูลของหน่วยงานนั้น จากนั้นกดปุ่ม <strong>+ เลือก</strong>:
                       </div>
 
-                      {/* Dropdown + Add Button Row */}
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
+                      {/* 2-Step Cascading Dropdowns: Step 1 Agency -> Step 2 Dataset + Add Button */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <select
-                          aria-label="เลือกชุดข้อมูลภายนอกสำหรับ Synergy"
-                          value={effectivePendingExternalId}
-                          onChange={(e) => setPendingExternalTableId(e.target.value)}
+                          aria-label="เลือกหน่วยงานภายนอกสำหรับ Synergy"
+                          value={effectivePendingExternalAgency}
+                          onChange={(e) => {
+                            setPendingExternalAgency(e.target.value);
+                            setPendingExternalTableId('');
+                          }}
                           style={{
-                            flex: 1,
-                            minWidth: 0,
-                            padding: '10px 12px',
+                            width: '100%',
+                            padding: '9px 12px',
                             borderRadius: '10px',
-                            border: '1.5px solid #059669',
+                            border: '1.5px solid #10b981',
                             background: '#ffffff',
                             fontSize: '12.5px',
                             fontWeight: 700,
-                            color: '#0f172a',
-                            cursor: 'pointer'
+                            color: '#064e3b',
+                            cursor: 'pointer',
+                            boxSizing: 'border-box'
                           }}
                         >
-                          {!effectivePendingExternalId && (
+                          {externalAgenciesForSynergy.length === 0 && (
                             <option value="" disabled>
-                              -- เลือกครบทุกชุดข้อมูลภายนอกที่พร้อมใช้แล้ว --
+                              -- ยังไม่มีหน่วยงานที่มีชุดข้อมูลพร้อมใช้ --
                             </option>
                           )}
-                          {readyExternalPoolDatasets.map((d) => {
-                            const isPicked = selectedExternalIdSet.has(d.id);
-                            return (
-                              <option key={d.id} value={d.id} disabled={isPicked}>
-                                {isPicked ? '✓ เลือกแล้ว — ' : ''}
-                                {d.name} ({d.sourceAgency})
-                              </option>
-                            );
-                          })}
+                          {externalAgenciesForSynergy.map((g) => (
+                            <option key={g.agency} value={g.agency}>
+                              หน่วยงาน: {g.agency} ({g.datasets.length} ชุด{g.remainingCount === 0 ? ' • เลือกครบแล้ว' : ''})
+                            </option>
+                          ))}
                         </select>
 
-                        <button
-                          type="button"
-                          onClick={handleAddExternalDataset}
-                          disabled={!effectivePendingExternalId}
-                          style={{
-                            padding: '10px 16px',
-                            borderRadius: '10px',
-                            border: 'none',
-                            background: effectivePendingExternalId
-                              ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
-                              : '#94a3b8',
-                            color: '#ffffff',
-                            fontSize: '13px',
-                            fontWeight: 800,
-                            cursor: effectivePendingExternalId ? 'pointer' : 'not-allowed',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                            boxShadow: effectivePendingExternalId ? '0 2px 8px rgba(5, 150, 105, 0.25)' : 'none'
-                          }}
-                          title="เพิ่มชุดข้อมูลภายนอกที่เลือกลงรายการ Synergy"
-                        >
-                          <Plus size={15} />
-                          <span>เลือก</span>
-                        </button>
+                        <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
+                          <select
+                            aria-label="เลือกชุดข้อมูลภายนอกของหน่วยงานที่เลือก"
+                            value={effectivePendingExternalId}
+                            onChange={(e) => setPendingExternalTableId(e.target.value)}
+                            disabled={datasetsForSelectedExternalAgency.length === 0}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              border: '1.5px solid #059669',
+                              background: '#ffffff',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              color: '#0f172a',
+                              cursor: datasetsForSelectedExternalAgency.length > 0 ? 'pointer' : 'not-allowed'
+                            }}
+                          >
+                            {!effectivePendingExternalId && (
+                              <option value="" disabled>
+                                {datasetsForSelectedExternalAgency.length === 0
+                                  ? '-- ไม่มีชุดข้อมูลในหน่วยงานนี้ --'
+                                  : '-- เลือกครบทุกชุดข้อมูลของหน่วยงานนี้แล้ว --'}
+                              </option>
+                            )}
+                            {datasetsForSelectedExternalAgency.map((d) => {
+                              const isPicked = selectedExternalIdSet.has(d.id);
+                              return (
+                                <option key={d.id} value={d.id} disabled={isPicked}>
+                                  {isPicked ? '✓ เลือกแล้ว — ' : ''}
+                                  {d.name} ({Number(d.rowCount || 0).toLocaleString()} แถว)
+                                </option>
+                              );
+                            })}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={handleAddExternalDataset}
+                            disabled={!effectivePendingExternalId}
+                            style={{
+                              padding: '10px 16px',
+                              borderRadius: '10px',
+                              border: 'none',
+                              background: effectivePendingExternalId
+                                ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
+                                : '#94a3b8',
+                              color: '#ffffff',
+                              fontSize: '13px',
+                              fontWeight: 800,
+                              cursor: effectivePendingExternalId ? 'pointer' : 'not-allowed',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                              boxShadow: effectivePendingExternalId ? '0 2px 8px rgba(5, 150, 105, 0.25)' : 'none'
+                            }}
+                            title="เพิ่มชุดข้อมูลภายนอกที่เลือกลงรายการ Synergy"
+                          >
+                            <Plus size={15} />
+                            <span>เลือก</span>
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Selected External Datasets List (1-Column Vertical Stack) */}
+                      {/* Selected External Datasets List (1-Column Vertical Stack with Crisp Emerald Green Border) */}
                       <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
                         <div style={{ fontSize: '11px', fontWeight: 800, color: '#047857', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span>รายการชุดข้อมูลภายนอกที่เลือกไว้ ({externalDatasets.length} ชุด)</span>
@@ -8497,7 +8567,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             }}
                           >
                             <AlertTriangle size={15} color="#dc2626" style={{ flexShrink: 0 }} />
-                            <span>ยังไม่ได้เลือกชุดข้อมูลภายนอก กรุณาเลือกจาก Drop Down และกดปุ่ม <strong>+ เลือก</strong> อย่างน้อย 1 ชุดก่อน Synergy</span>
+                            <span>ยังไม่ได้เลือกชุดข้อมูลภายนอก กรุณาเลือกหน่วยงานและชุดข้อมูลจาก Drop Down แล้วกดปุ่ม <strong>+ เลือก</strong> อย่างน้อย 1 ชุด</span>
                           </div>
                         ) : (
                           externalDatasets.map((ds, idx) => (
@@ -8507,12 +8577,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 padding: '9px 12px',
                                 borderRadius: '10px',
                                 background: '#ffffff',
-                                border: '1px solid #a7f3d0',
+                                border: '1.5px solid #059669',
                                 display: 'flex',
                                 alignItems: 'flex-start',
                                 justifyContent: 'space-between',
                                 gap: '10px',
-                                boxShadow: '0 1px 4px rgba(5, 150, 105, 0.05)'
+                                boxShadow: '0 2px 6px rgba(5, 150, 105, 0.12)'
                               }}
                             >
                               <div style={{ minWidth: 0, flex: 1 }}>
@@ -8533,9 +8603,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                     style={{
                                       fontSize: '10px',
                                       fontWeight: 800,
-                                      color: '#065f46',
-                                      background: '#ecfdf5',
-                                      border: '1px solid #a7f3d0',
+                                      color: '#ffffff',
+                                      background: '#059669',
                                       padding: '1px 7px',
                                       borderRadius: '6px'
                                     }}
@@ -8621,13 +8690,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 </div>
               </div>
 
-              {/* SECTION 1: ปุ่มตรวจสอบความเข้ากันได้ของข้อมูล -> ตาราง Progress Bar 5 ขั้นตอน -> ปุ่มดำเนินการ Synergy ข้อมูล -> Prompt & Preview/Public */}
+              {/* SECTION 1: เหลือเฉพาะปุ่ม "ตรวจสอบความเข้ากันได้ของข้อมูล" -> ตาราง 5 ขั้นตอน (เมื่อกด) -> ปุ่ม "ดำเนินการ Synergy ข้อมูล" -> Prompt & Preview/Public */}
               {(() => {
                 const draftRecord = generatedSynergyByInit[currentInitiative.id] || null;
                 const isPromptOpen = Boolean(showSynergyPromptByInit[currentInitiative.id]) || Boolean(draftRecord);
                 const isGeneratingThis = generatingSynergyInitId === currentInitiative.id;
                 const genError = synergyGenErrorByInit[currentInitiative.id] || '';
-                const hasCheckedCompat = Boolean(compatCheckedByInit[currentInitiative.id]);
 
                 return (
                   <div
@@ -8635,174 +8703,109 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       background: '#ffffff',
                       borderRadius: '20px',
                       border: '1px solid #e2e8f0',
-                      padding: '24px 28px',
+                      padding: '20px 24px',
                       boxShadow: '0 4px 18px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '18px'
+                      gap: '16px'
                     }}
                   >
-                    {/* Top Row: Compatibility Title + Primary Button "ตรวจสอบความเข้ากันได้ของข้อมูล" directly below Dataset Pairing */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '12px'
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span
-                            style={{
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              color: '#0284c7',
-                              background: '#e0f2fe',
-                              padding: '3px 10px',
-                              borderRadius: '12px'
-                            }}
-                          >
-                            {compatibilityResult.domainTitle}
-                          </span>
-                          <span style={{ fontSize: '13px', color: '#64748b' }}>
-                            ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด
-                          </span>
-                        </div>
-                        <h3 style={{ margin: '6px 0 0 0', fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
-                          ขั้นตอนที่ 1: ตรวจสอบความเข้ากันได้ของข้อมูล (Data Compatibility Assessment)
-                        </h3>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-                        <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>คะแนนความพร้อมรวม</div>
-                          <div style={{ fontSize: '24px', fontWeight: 800, color: compatibilityResult.statusColor }}>
-                            {compatibilityResult.overallScore}%
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={handleRunCompatibilityCheck}
-                          style={{
-                            background: 'linear-gradient(135deg, #4338ca 0%, #4f46e5 100%)',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '11px 20px',
-                            borderRadius: '12px',
-                            fontSize: '13.5px',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            boxShadow: '0 4px 12px rgba(79, 70, 229, 0.28)',
-                            transition: 'all 0.16s ease'
-                          }}
-                          title="เริ่มตรวจสอบความเข้ากันได้ของข้อมูล 5 ขั้นตอน พร้อม Progress Bar และผลลัพธ์รายขั้นตอน"
-                        >
-                          <ShieldCheck size={16} />
-                          <span>
-                            {showCompatibilityStepsPanel
-                              ? 'ตรวจสอบความเข้ากันได้ของข้อมูลอีกครั้ง'
-                              : 'ตรวจสอบความเข้ากันได้ของข้อมูล'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Readiness Summary Callout */}
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '10px',
-                        background: compatibilityResult.hasMissingSide ? '#fef2f2' : '#f0fdf4',
-                        border: compatibilityResult.hasMissingSide ? '1px solid #fecaca' : '1px solid #bbf7d0',
-                        fontSize: '12.5px',
-                        color: compatibilityResult.hasMissingSide ? '#991b1b' : '#166534',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                      }}
-                    >
-                      {compatibilityResult.hasMissingSide ? (
-                        <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
-                      ) : (
-                        <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
-                      )}
-                      <span>
-                        {compatibilityResult.hasMissingSide ? (
-                          <>
-                            <strong>ยังไม่พร้อมสำหรับการ Synergy:</strong> กรุณาเลือกชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและฝั่งข้อมูลภายนอกอย่างน้อยฝั่งละ 1 ชุด แล้วกดปุ่ม <strong>ตรวจสอบความเข้ากันได้ของข้อมูล</strong>
-                          </>
-                        ) : (
-                          <>
-                            <strong>ข้อสรุปความพร้อม:</strong> ข้อมูลที่เลือก (<strong>ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด</strong>) มีความเข้ากันได้ระดับ <strong>{compatibilityResult.statusBadge}</strong> (อัตราการจับคู่พื้นที่ 77 จังหวัดสำเร็จ {compatibilityResult.innerJoinMatchRate}%)
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    {/* 5-Step Animated Progress Bar Compatibility Table (Identical format to 6-Step Data Prep Summary) */}
-                    {showCompatibilityStepsPanel && (
-                      <SynergyCompatibilityStepsPanel
-                        result={compatibilityResult}
-                        runTriggerKey={compatRunTriggerKey}
-                        onRunComplete={() =>
-                          setCompatCheckedByInit((prev) => ({ ...prev, [currentInitiative.id]: true }))
-                        }
-                        onClose={() => setShowCompatibilityStepsPanel(false)}
-                      />
-                    )}
-
-                    {/* ปุ่ม "⚡ ดำเนินการ Synergy ข้อมูล" อยู่ด้านล่างตารางขั้นตอนการตรวจสอบความเข้ากันได้ของข้อมูล */}
-                    <div
-                      style={{
-                        paddingTop: '14px',
-                        borderTop: '1.5px dashed #cbd5e1',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: '12px'
-                      }}
-                    >
-                      <div style={{ fontSize: '13px', color: '#475569' }}>
-                        <strong style={{ color: '#0f172a' }}>ขั้นตอนที่ 2:</strong>{' '}
-                        {hasCheckedCompat
-                          ? 'ตรวจสอบความเข้ากันได้ครบทั้ง 5 ขั้นตอนแล้ว — กดปุ่มดำเนินการ Synergy ข้อมูลเพื่อสร้างต้นแบบ Dashboard'
-                          : 'เมื่อตรวจสอบความเข้ากันได้ของข้อมูลเรียบร้อยแล้ว กดปุ่มดำเนินการ Synergy ข้อมูลด้านขวาเพื่อสร้าง Dashboard'}
-                      </div>
-
+                    {/* ปุ่ม ตรวจสอบความเข้ากันได้ของข้อมูล (คลีน ไม่มีข้อความคะแนน/มิติ 5 ด้าน/ข้อสรุปความพร้อมรบกวน) */}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        onClick={handleReSynergy}
-                        disabled={compatibilityResult.hasMissingSide}
+                        onClick={handleRunCompatibilityCheck}
                         style={{
-                          background: compatibilityResult.hasMissingSide
-                            ? '#94a3b8'
-                            : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                          background: 'linear-gradient(135deg, #4338ca 0%, #4f46e5 100%)',
                           color: '#ffffff',
                           border: 'none',
-                          padding: '12px 24px',
+                          padding: '12px 22px',
                           borderRadius: '12px',
                           fontSize: '14px',
                           fontWeight: 800,
-                          cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
+                          cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '8px',
-                          boxShadow: compatibilityResult.hasMissingSide
-                            ? 'none'
-                            : '0 4px 14px rgba(2, 132, 199, 0.32)'
+                          boxShadow: '0 4px 12px rgba(79, 70, 229, 0.28)',
+                          transition: 'all 0.16s ease'
                         }}
+                        title="ตรวจสอบความเข้ากันได้ของข้อมูล 5 ขั้นตอนมาตรฐานสำหรับ Synergy"
                       >
-                        <Sparkles size={16} />
-                        <span>⚡ ดำเนินการ Synergy ข้อมูล</span>
+                        <ShieldCheck size={17} />
+                        <span>ตรวจสอบความเข้ากันได้ของข้อมูล</span>
                       </button>
+
+                      {!showCompatibilityStepsPanel && (
+                        <button
+                          type="button"
+                          onClick={handleReSynergy}
+                          disabled={compatibilityResult.hasMissingSide}
+                          style={{
+                            background: compatibilityResult.hasMissingSide
+                              ? '#94a3b8'
+                              : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '12px 24px',
+                            borderRadius: '12px',
+                            fontSize: '14px',
+                            fontWeight: 800,
+                            cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            boxShadow: compatibilityResult.hasMissingSide
+                              ? 'none'
+                              : '0 4px 14px rgba(2, 132, 199, 0.32)'
+                          }}
+                        >
+                          <Sparkles size={16} />
+                          <span>⚡ ดำเนินการ Synergy ข้อมูล</span>
+                        </button>
+                      )}
                     </div>
+
+                    {/* เมื่อกดปุ่ม ตรวจสอบความเข้ากันได้ของข้อมูล -> แสดงตาราง 5 ขั้นตอนมาตรฐานทันที */}
+                    {showCompatibilityStepsPanel && (
+                      <>
+                        <SynergyCompatibilityStepsPanel
+                          result={compatibilityResult}
+                          runTriggerKey={compatRunTriggerKey}
+                          onClose={() => setShowCompatibilityStepsPanel(false)}
+                        />
+
+                        {/* ปุ่ม "⚡ ดำเนินการ Synergy ข้อมูล" อยู่ด้านล่างตาราง 5 ขั้นตอน */}
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={handleReSynergy}
+                            disabled={compatibilityResult.hasMissingSide}
+                            style={{
+                              background: compatibilityResult.hasMissingSide
+                                ? '#94a3b8'
+                                : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                              color: '#ffffff',
+                              border: 'none',
+                              padding: '12px 24px',
+                              borderRadius: '12px',
+                              fontSize: '14px',
+                              fontWeight: 800,
+                              cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              boxShadow: compatibilityResult.hasMissingSide
+                                ? 'none'
+                                : '0 4px 14px rgba(2, 132, 199, 0.32)'
+                            }}
+                          >
+                            <Sparkles size={16} />
+                            <span>⚡ ดำเนินการ Synergy ข้อมูล</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
 
                     {/* Prompt เบื้องต้นในการสร้าง Dashboard Synergy + ปุ่มสร้างต้นแบบ + ปุ่ม Preview / Public */}
                     {isPromptOpen && (
