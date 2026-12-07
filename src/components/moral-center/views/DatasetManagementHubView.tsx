@@ -578,13 +578,25 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     [poolDatasets]
   );
 
-  // Unified MDC Core Topics list: 4 System Topics + User-created Custom Topics from PostgreSQL DB-MDC
+  // Unified MDC Core Topics list: 4 System Topics (with live PostgreSQL overrides) + Custom Topics from PostgreSQL DB-MDC
   const allMdcTopics = useMemo(() => {
-    const systemTopics = MDC_CORE_DATASETS.map((d) => ({
-      ...d,
-      domainId: d.domainId as string,
-      isSystem: true
-    }));
+    const dbTopicById = new Map<string, MdcCoreTopicRecord>();
+    for (const t of customMdcTopics) {
+      if (t && t.id) dbTopicById.set(t.id, t);
+    }
+
+    const systemTopics = MDC_CORE_DATASETS.map((d) => {
+      const override = dbTopicById.get(d.domainId);
+      return {
+        ...d,
+        domainId: d.domainId as string,
+        domainTitle: override?.title || d.domainTitle,
+        description: override ? override.description : d.description,
+        iconName: override?.iconName || d.iconName,
+        color: override?.color || d.color,
+        isSystem: true
+      };
+    });
     const systemIdSet = new Set(systemTopics.map((t) => t.domainId));
 
     const customList = customMdcTopics
@@ -932,21 +944,38 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return agencies.size;
   }, [externalPoolDatasets, customExternalAgencies]);
 
-  // Safe metadata lookup for both 4 System Synergy Domains AND any user-created Custom MDC Topics
+  // Safe metadata lookup for all Synergy Menus (4 System Topics with PostgreSQL overrides + Custom MDC Topics)
   const getSynergyTopicBadgeMeta = (topicId: string) => {
+    const liveTopic = allMdcTopics.find((t) => t.domainId === topicId);
+    const dbOverride = customMdcTopics.find((t) => t.id === topicId);
     if (topicId in SYNERGY_DOMAIN_META) {
+      const base = SYNERGY_DOMAIN_META[topicId as DomainId];
+      if (dbOverride) {
+        const hex = dbOverride.color || base.color;
+        return {
+          label: dbOverride.title || base.label,
+          shortLabel: dbOverride.title || base.shortLabel,
+          icon: base.icon,
+          iconName: dbOverride.iconName || liveTopic?.iconName || 'FolderKanban',
+          color: hex,
+          bg: hex.toLowerCase() === base.color.toLowerCase() ? base.bg : `${hex}18`,
+          border: hex.toLowerCase() === base.color.toLowerCase() ? base.border : `${hex}55`,
+          isCustom: false
+        };
+      }
       return {
-        ...SYNERGY_DOMAIN_META[topicId as DomainId],
+        ...base,
+        iconName: liveTopic?.iconName || 'FolderKanban',
         isCustom: false
       };
     }
-    const customTopic = allMdcTopics.find((t) => t.domainId === topicId);
-    if (customTopic) {
-      const hex = customTopic.color || '#0891b2';
+    if (liveTopic) {
+      const hex = liveTopic.color || '#0891b2';
       return {
-        label: customTopic.domainTitle,
-        shortLabel: customTopic.domainTitle,
-        icon: '✨',
+        label: liveTopic.domainTitle,
+        shortLabel: liveTopic.domainTitle,
+        icon: '',
+        iconName: liveTopic.iconName || 'FolderKanban',
         color: hex,
         bg: `${hex}14`,
         border: `${hex}4d`,
@@ -956,7 +985,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return {
       label: topicId,
       shortLabel: topicId,
-      icon: '📌',
+      icon: '',
+      iconName: 'FolderKanban',
       color: '#475569',
       bg: '#f1f5f9',
       border: '#cbd5e1',
@@ -1325,15 +1355,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Delete Custom MDC Core Topic (system 4 topics cannot be deleted)
-  const handleDeleteMdcTopic = async (topic: { domainId: string; domainTitle: string; allImportedDatasets: any[] }) => {
-    const childCount = topic.allImportedDatasets.length;
-    const msg =
-      childCount > 0
-        ? `ยืนยันการลบหัวข้อ "${topic.domainTitle}" หรือไม่?\n\n⚠️ หัวข้อนี้มีชุดข้อมูลที่นำเข้าอยู่ ${childCount} ชุด — การลบหัวข้อจะลบชุดข้อมูลทั้ง ${childCount} ชุดนี้ออกจากฐานข้อมูลด้วย`
-        : `ยืนยันการลบหัวข้อ "${topic.domainTitle}" ออกจากฐานข้อมูลหรือไม่?`;
-    if (!confirm(msg)) return;
-    const res = await deleteMdcCoreTopicFromApi(topic.domainId, true);
+  // Delete MDC Core Topic (allowed ONLY when the topic has 0 datasets inside)
+  const handleDeleteMdcTopic = async (topic: {
+    domainId: string;
+    domainTitle: string;
+    totalTableCount: number;
+    isSystem?: boolean;
+    allImportedDatasets: any[];
+  }) => {
+    if (topic.isSystem || topic.totalTableCount > 0) {
+      alert(
+        `ไม่สามารถลบหัวข้อ "${topic.domainTitle}" ได้ เนื่องจากยังมีชุดข้อมูลอยู่ ${topic.totalTableCount} ตาราง\n\nกรุณาลบชุดข้อมูลในหัวข้อนี้ให้หมดก่อนจึงจะลบหัวข้อได้`
+      );
+      return;
+    }
+    if (!confirm(`ยืนยันการลบหัวข้อ "${topic.domainTitle}" ออกจากฐานข้อมูลหรือไม่?`)) return;
+    const res = await deleteMdcCoreTopicFromApi(topic.domainId, false);
     if (!res.ok) {
       alert(`ไม่สามารถลบหัวข้อได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
       return;
@@ -2254,9 +2291,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       });
     };
 
-    const customTopics = allMdcTopics.filter((t) => !t.isSystem);
-    const builtInIds: DomainId[] = ['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'];
-
     return (
       <div
         style={{
@@ -2308,35 +2342,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {builtInIds.map((domId) => {
-            const meta = SYNERGY_DOMAIN_META[domId];
-            const isActive = importMeta.synergyDomains.includes(domId);
-            return (
-              <button
-                key={domId}
-                type="button"
-                onClick={() => toggleImportSynergyDomain(domId)}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: '999px',
-                  border: isActive ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
-                  background: isActive ? meta.bg : '#ffffff',
-                  color: isActive ? meta.color : '#475569',
-                  fontSize: '12px',
-                  fontWeight: isActive ? 800 : 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  transition: 'all 0.14s ease'
-                }}
-              >
-                {isActive && <Check size={12} />}
-                <span>{meta.icon} {meta.label}</span>
-              </button>
-            );
-          })}
-          {customTopics.map((topic) => {
+          {allMdcTopics.map((topic) => {
             const badge = getSynergyTopicBadgeMeta(topic.domainId);
             const isActive = importMeta.synergyDomains.includes(topic.domainId);
             return (
@@ -2347,9 +2353,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 style={{
                   padding: '5px 11px',
                   borderRadius: '999px',
-                  border: isActive ? `1.5px solid ${badge.color}` : '1px dashed #94a3b8',
+                  border: isActive ? `1.5px solid ${badge.color}` : '1px solid #cbd5e1',
                   background: isActive ? badge.bg : '#ffffff',
-                  color: isActive ? badge.color : '#334155',
+                  color: isActive ? badge.color : '#475569',
                   fontSize: '12px',
                   fontWeight: isActive ? 800 : 600,
                   cursor: 'pointer',
@@ -2359,8 +2365,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   transition: 'all 0.14s ease'
                 }}
               >
-                {isActive && <Check size={12} />}
-                <span>✨ {topic.domainTitle}</span>
+                {isActive ? <Check size={12} /> : renderDomainIcon(topic.iconName, 12, badge.color)}
+                <span>{badge.label}</span>
               </button>
             );
           })}
@@ -3285,12 +3291,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </button>
                       </div>
 
-                      {/* Ingestion Topic Selector for MDC Core (Drop Down List: 4 System Topics + All Custom Topics) */}
+                      {/* Ingestion Topic Selector for MDC Core (Unified Drop Down List for All Topics) */}
                       {importDrawer === 'mdc_file' && (() => {
                         const selectedTargetTopic =
                           allMdcTopics.find((t) => t.domainId === importMeta.targetDomain) || allMdcTopics[0];
-                        const systemTopics = allMdcTopics.filter((t) => t.isSystem);
-                        const customTopics = allMdcTopics.filter((t) => !t.isSystem);
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             <label
@@ -3338,22 +3342,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   outline: 'none'
                                 }}
                               >
-                                <optgroup label={`หัวข้อหลักของศูนย์คุณธรรม (${systemTopics.length} หัวข้อ)`}>
-                                  {systemTopics.map((topic) => (
-                                    <option key={topic.domainId} value={topic.domainId}>
-                                      {topic.domainTitle} ({topic.totalTableCount} ตาราง)
-                                    </option>
-                                  ))}
-                                </optgroup>
-                                {customTopics.length > 0 && (
-                                  <optgroup label={`หัวข้อที่สร้างเพิ่มเติม (${customTopics.length} หัวข้อ)`}>
-                                    {customTopics.map((topic) => (
-                                      <option key={topic.domainId} value={topic.domainId}>
-                                        ✨ {topic.domainTitle} ({topic.totalTableCount} ตาราง)
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                )}
+                                {allMdcTopics.map((topic) => (
+                                  <option key={topic.domainId} value={topic.domainId}>
+                                    {topic.domainTitle} ({topic.totalTableCount} ตาราง)
+                                  </option>
+                                ))}
                               </select>
                             </div>
                           </div>
@@ -4997,21 +4990,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
                                         {domain.domainTitle}
                                       </h4>
-                                      {!domain.isSystem && (
-                                        <span
-                                          style={{
-                                            fontSize: '10px',
-                                            fontWeight: 800,
-                                            padding: '2px 8px',
-                                            borderRadius: '999px',
-                                            background: '#ecfeff',
-                                            color: '#0e7490',
-                                            border: '1px solid #a5f3fc'
-                                          }}
-                                        >
-                                          ✨ หัวข้อที่สร้างเพิ่ม
-                                        </span>
-                                      )}
                                       {pendingInTopic > 0 && (
                                         <span
                                           style={{
@@ -5032,70 +5010,81 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, flexWrap: 'wrap' }}>
-                                  {!domain.isSystem && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setEditingMdcTopic({
-                                            id: domain.domainId,
-                                            title: domain.domainTitle,
-                                            description: domain.description,
-                                            iconName: domain.iconName,
-                                            color: domain.color,
-                                            isSystem: false
-                                          });
-                                          setIsTopicEditorOpen(true);
-                                          setImportDrawer('none');
-                                          setTimeout(() => {
-                                            mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                          }, 40);
-                                        }}
-                                        style={{
-                                          padding: '5px 9px',
-                                          borderRadius: '8px',
-                                          border: '1px solid #cbd5e1',
-                                          background: '#ffffff',
-                                          color: '#475569',
-                                          fontSize: '11px',
-                                          fontWeight: 700,
-                                          cursor: 'pointer',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '3px'
-                                        }}
-                                        title="แก้ไขชื่อ / คำอธิบาย / ไอคอน / สีของหัวข้อ"
-                                      >
-                                        <Edit2 size={12} />
-                                        <span>แก้ไข</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleDeleteMdcTopic(domain);
-                                        }}
-                                        style={{
-                                          padding: '5px 9px',
-                                          borderRadius: '8px',
-                                          border: '1px solid #fecaca',
-                                          background: '#fef2f2',
-                                          color: '#dc2626',
-                                          fontSize: '11px',
-                                          fontWeight: 700,
-                                          cursor: 'pointer',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '3px'
-                                        }}
-                                        title="ลบหัวข้อนี้"
-                                      >
-                                        <Trash2 size={12} />
-                                        <span>ลบ</span>
-                                      </button>
-                                    </>
-                                  )}
+                                  {(() => {
+                                    const canDeleteTopic = !domain.isSystem && domain.totalTableCount === 0;
+                                    return (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setEditingMdcTopic({
+                                              id: domain.domainId,
+                                              title: domain.domainTitle,
+                                              description: domain.description,
+                                              iconName: domain.iconName,
+                                              color: domain.color,
+                                              isSystem: domain.isSystem
+                                            });
+                                            setIsTopicEditorOpen(true);
+                                            setImportDrawer('none');
+                                            setTimeout(() => {
+                                              mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                            }, 40);
+                                          }}
+                                          style={{
+                                            padding: '5px 9px',
+                                            borderRadius: '8px',
+                                            border: '1px solid #cbd5e1',
+                                            background: '#ffffff',
+                                            color: '#475569',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '3px'
+                                          }}
+                                          title="แก้ไขชื่อ / คำอธิบาย / ไอคอน / สีของหัวข้อ"
+                                        >
+                                          <Edit2 size={12} />
+                                          <span>แก้ไข</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={!canDeleteTopic}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (canDeleteTopic) {
+                                              handleDeleteMdcTopic(domain);
+                                            }
+                                          }}
+                                          style={{
+                                            padding: '5px 9px',
+                                            borderRadius: '8px',
+                                            border: canDeleteTopic ? '1px solid #fecaca' : '1px solid #e2e8f0',
+                                            background: canDeleteTopic ? '#fef2f2' : '#f8fafc',
+                                            color: canDeleteTopic ? '#dc2626' : '#94a3b8',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: canDeleteTopic ? 'pointer' : 'not-allowed',
+                                            opacity: canDeleteTopic ? 1 : 0.72,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '3px'
+                                          }}
+                                          title={
+                                            canDeleteTopic
+                                              ? 'ลบหัวข้อนี้'
+                                              : `ลบได้เมื่อไม่มีชุดข้อมูลในหัวข้อนี้ (ปัจจุบันมี ${domain.totalTableCount} ตาราง — กรุณาลบตารางข้างในออกให้หมดก่อน)`
+                                          }
+                                        >
+                                          <Trash2 size={12} />
+                                          <span>ลบ</span>
+                                        </button>
+                                      </>
+                                    );
+                                  })()}
 
                                   <span
                                     style={{
@@ -5413,31 +5402,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   >
                                                     <Trash2 size={11} />
                                                   </button>
-                                                  <span
-                                                    style={{
-                                                      fontSize: '10px',
-                                                      fontWeight: 800,
-                                                      padding: '1px 7px',
-                                                      borderRadius: '999px',
-                                                      background: isReady ? '#d1fae5' : '#fef3c7',
-                                                      color: isReady ? '#047857' : '#b45309',
-                                                      border: isReady ? '1px solid #6ee7b7' : '1px solid #fcd34d'
-                                                    }}
-                                                  >
-                                                    {isReady ? '🟢 พร้อมใช้ (Cleansed)' : '🟡 ข้อมูลดิบ (รอ Clean)'}
-                                                  </span>
-                                                  <span
-                                                    style={{
-                                                      fontSize: '10px',
-                                                      fontWeight: 700,
-                                                      padding: '1px 6px',
-                                                      borderRadius: '999px',
-                                                      background: '#eff6ff',
-                                                      color: '#1d4ed8'
-                                                    }}
-                                                  >
-                                                    📥 นำเข้าเอง
-                                                  </span>
+                                                  {!isReady && (
+                                                    <span
+                                                      style={{
+                                                        fontSize: '10px',
+                                                        fontWeight: 800,
+                                                        padding: '1px 7px',
+                                                        borderRadius: '999px',
+                                                        background: '#fef3c7',
+                                                        color: '#b45309',
+                                                        border: '1px solid #fcd34d'
+                                                      }}
+                                                    >
+                                                      🟡 ข้อมูลดิบ (รอ Clean)
+                                                    </span>
+                                                  )}
                                                 </div>
                                                 <div style={{ fontSize: '11px', color: isSelectedImported ? '#3b82f6' : '#64748b', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                                   <span>
@@ -5780,11 +5759,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         )}
                       </div>
 
-                      {/* Right after Search Box: Synergy Menu Filter Drop Down List (4 System Topics + Dynamic Custom MDC Topics) */}
+                      {/* Right after Search Box: Synergy Menu Filter Drop Down List (Unified List of All MDC Topics) */}
                       {(() => {
                         const activeTopicMeta =
                           externalTopicFilter === 'all' ? null : getSynergyTopicBadgeMeta(externalTopicFilter);
-                        const customSynergyTopics = allMdcTopics.filter((t) => !t.isSystem);
                         return (
                           <select
                             id="external-synergy-menu-filter"
@@ -5812,25 +5790,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             <option value="all">
                               📌 เมนู Synergy: ทั้งหมด ({externalPoolDatasets.length} ตาราง)
                             </option>
-                            <optgroup label="หัวข้อหลักของศูนย์คุณธรรม (4 หัวข้อ)">
-                              {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
-                                const meta = SYNERGY_DOMAIN_META[domId];
-                                return (
-                                  <option key={domId} value={domId}>
-                                    {meta.icon} {meta.label} ({externalDomainCounts[domId] || 0} ตาราง)
-                                  </option>
-                                );
-                              })}
-                            </optgroup>
-                            {customSynergyTopics.length > 0 && (
-                              <optgroup label={`✨ หัวข้อที่สร้างเพิ่มเติม (${customSynergyTopics.length} หัวข้อ)`}>
-                                {customSynergyTopics.map((topic) => (
-                                  <option key={topic.domainId} value={topic.domainId}>
-                                    ✨ {topic.domainTitle} ({externalDomainCounts[topic.domainId] || 0} ตาราง)
-                                  </option>
-                                ))}
-                              </optgroup>
-                            )}
+                            {allMdcTopics.map((topic) => {
+                              const meta = getSynergyTopicBadgeMeta(topic.domainId);
+                              return (
+                                <option key={topic.domainId} value={topic.domainId}>
+                                  {meta.icon ? `${meta.icon} ` : ''}{meta.label} ({externalDomainCounts[topic.domainId] || 0} ตาราง)
+                                </option>
+                              );
+                            })}
                           </select>
                         );
                       })()}
@@ -6458,23 +6425,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   alignItems: 'center',
                                                   gap: '3px'
                                                 }}
-                                              >
-                                                {bMeta.icon} {bMeta.shortLabel}
-                                              </span>
-                                            );
-                                          })}
+                                                >
+                                                  {bMeta.icon ? `${bMeta.icon} ` : ''}{bMeta.shortLabel}
+                                                </span>
+                                              );
+                                            })}
+                                          </div>
                                         </div>
-                                      </div>
 
-                                      {/* Right: Action Buttons (Synergy Menu Tagging + Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
-                                        <button
-                                          type="button"
-                                          aria-expanded={isEditingSynergyDomains}
-                                          onClick={() =>
-                                            setEditingSynergyDomainsDatasetId((prev) => (prev === ds.id ? null : ds.id))
-                                          }
-                                          title="กำหนดเมนู Synergy (รวมหัวข้อที่สร้างเพิ่มเติม) สำหรับชุดข้อมูลนี้"
+                                        {/* Right: Action Buttons (Synergy Menu Tagging + Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                          <button
+                                            type="button"
+                                            aria-expanded={isEditingSynergyDomains}
+                                            onClick={() =>
+                                              setEditingSynergyDomainsDatasetId((prev) => (prev === ds.id ? null : ds.id))
+                                            }
+                                            title="กำหนดเมนู Synergy สำหรับชุดข้อมูลนี้"
                                           style={{
                                             background: isEditingSynergyDomains ? '#0f766e' : '#f0fdfa',
                                             color: isEditingSynergyDomains ? '#ffffff' : '#0f766e',
@@ -6725,21 +6692,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         </div>
 
                                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                          {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
-                                            const meta = SYNERGY_DOMAIN_META[domId];
-                                            const isLinked = assignedSynergyDomains.includes(domId);
+                                          {allMdcTopics.map((topic) => {
+                                            const bMeta = getSynergyTopicBadgeMeta(topic.domainId);
+                                            const isLinked = assignedSynergyDomains.includes(topic.domainId);
                                             return (
                                               <button
-                                                key={domId}
+                                                key={topic.domainId}
                                                 type="button"
                                                 disabled={isSavingSynergyDomains}
-                                                onClick={() => handleToggleDatasetSynergyDomain(ds, domId)}
+                                                onClick={() => handleToggleDatasetSynergyDomain(ds, topic.domainId)}
                                                 style={{
                                                   padding: '5px 11px',
                                                   borderRadius: '999px',
-                                                  border: isLinked ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
-                                                  background: isLinked ? meta.bg : '#ffffff',
-                                                  color: isLinked ? meta.color : '#475569',
+                                                  border: isLinked ? `1.5px solid ${bMeta.color}` : '1px solid #cbd5e1',
+                                                  background: isLinked ? bMeta.bg : '#ffffff',
+                                                  color: isLinked ? bMeta.color : '#475569',
                                                   fontSize: '12px',
                                                   fontWeight: isLinked ? 800 : 600,
                                                   cursor: isSavingSynergyDomains ? 'wait' : 'pointer',
@@ -6749,42 +6716,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   opacity: isSavingSynergyDomains ? 0.7 : 1
                                                 }}
                                               >
-                                                {isLinked && <Check size={12} />}
-                                                <span>{meta.icon} {meta.label}</span>
+                                                {isLinked ? <Check size={12} /> : renderDomainIcon(topic.iconName, 12, bMeta.color)}
+                                                <span>{bMeta.label}</span>
                                               </button>
                                             );
                                           })}
-                                          {allMdcTopics
-                                            .filter((t) => !t.isSystem)
-                                            .map((topic) => {
-                                              const bMeta = getSynergyTopicBadgeMeta(topic.domainId);
-                                              const isLinked = assignedSynergyDomains.includes(topic.domainId);
-                                              return (
-                                                <button
-                                                  key={topic.domainId}
-                                                  type="button"
-                                                  disabled={isSavingSynergyDomains}
-                                                  onClick={() => handleToggleDatasetSynergyDomain(ds, topic.domainId)}
-                                                  style={{
-                                                    padding: '5px 11px',
-                                                    borderRadius: '999px',
-                                                    border: isLinked ? `1.5px solid ${bMeta.color}` : '1px dashed #94a3b8',
-                                                    background: isLinked ? bMeta.bg : '#ffffff',
-                                                    color: isLinked ? bMeta.color : '#334155',
-                                                    fontSize: '12px',
-                                                    fontWeight: isLinked ? 800 : 600,
-                                                    cursor: isSavingSynergyDomains ? 'wait' : 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: '5px',
-                                                    opacity: isSavingSynergyDomains ? 0.7 : 1
-                                                  }}
-                                                >
-                                                  {isLinked && <Check size={12} />}
-                                                  <span>✨ {topic.domainTitle}</span>
-                                                </button>
-                                              );
-                                            })}
                                         </div>
                                       </div>
                                     )}
@@ -6940,10 +6876,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                       flexShrink: 0
                                                     }}
                                                   >
-                                                    {dMeta.icon} {dMeta.shortLabel}
+                                                    {dMeta.icon ? `${dMeta.icon} ` : ''}{dMeta.shortLabel}
                                                   </span>
                                                   <span style={{ fontWeight: 600 }}>
-                                                    เชื่อมโยงกับหัวข้อศูนย์คุณธรรมที่สร้างเพิ่มเติม ({dMeta.label})
+                                                    เชื่อมโยงกับเมนู Synergy ({dMeta.label})
                                                   </span>
                                                 </div>
                                               );

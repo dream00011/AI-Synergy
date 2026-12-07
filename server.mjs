@@ -4218,29 +4218,28 @@ async function handleApiRequest(req, res, urlObj) {
       const id = rawId
         ? rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
         : `mdc_topic_${Date.now()}`;
-      if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
-        res.statusCode = 403;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถแก้ไขหรือทับหัวข้อหลักของระบบได้' }));
-        return;
-      }
+      const isSystemTopic = SYSTEM_MDC_TOPIC_IDS.has(id);
       const description = String(b.description || '').trim();
       const iconName = String(b.iconName || b.icon_name || 'FolderKanban').trim().slice(0, 40);
       const color = /^#[0-9a-fA-F]{3,8}$/.test(String(b.color || '').trim()) ? String(b.color).trim() : '#0284c7';
-      const orderIndex = Number.isFinite(Number(b.orderIndex ?? b.order_index)) ? Number(b.orderIndex ?? b.order_index) : 100;
+      const defaultOrderMap = { 'moral-index': 1, 'life-capital': 2, 'moral-credit': 3, 'moral-lecturers': 4 };
+      const orderIndex = Number.isFinite(Number(b.orderIndex ?? b.order_index))
+        ? Number(b.orderIndex ?? b.order_index)
+        : (defaultOrderMap[id] ?? 100);
       const now = new Date().toISOString();
 
       await pgMdcPool.query(`
         INSERT INTO mdc_core_topics (id, title, description, icon_name, color, order_index, is_system, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           description = EXCLUDED.description,
           icon_name = EXCLUDED.icon_name,
           color = EXCLUDED.color,
           order_index = EXCLUDED.order_index,
+          is_system = EXCLUDED.is_system,
           updated_at = EXCLUDED.updated_at
-      `, [id, title, description, iconName, color, orderIndex, now, now]);
+      `, [id, title, description, iconName, color, orderIndex, isSystemTopic ? 1 : 0, now, now]);
 
       const topic = {
         id,
@@ -4249,7 +4248,7 @@ async function handleApiRequest(req, res, urlObj) {
         iconName,
         color,
         orderIndex,
-        isSystem: false,
+        isSystem: isSystemTopic,
         createdAt: now,
         updatedAt: now
       };
@@ -4276,15 +4275,26 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
       if (SYSTEM_MDC_TOPIC_IDS.has(id)) {
-        res.statusCode = 403;
+        res.statusCode = 409;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถลบ 4 หัวข้อหลักของศูนย์คุณธรรมได้' }));
+        res.end(JSON.stringify({ ok: false, error: 'ไม่สามารถลบหัวข้อนี้ได้ เนื่องจากยังมีชุดข้อมูลหลักอยู่ในหัวข้อนี้' }));
+        return;
+      }
+      const cntRes = await pgMdcPool.query(
+        "SELECT COUNT(*)::int AS cnt FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = $1",
+        [id]
+      );
+      const existingDatasetsCount = Number(cntRes.rows?.[0]?.cnt || 0);
+      if (existingDatasetsCount > 0) {
+        res.statusCode = 409;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({
+          ok: false,
+          error: `ไม่สามารถลบหัวข้อนี้ได้ เนื่องจากยังมีชุดข้อมูลอยู่ ${existingDatasetsCount} ตาราง กรุณาลบชุดข้อมูลในหัวข้อนี้ให้หมดก่อน`
+        }));
         return;
       }
       await pgMdcPool.query('DELETE FROM mdc_core_topics WHERE id = $1', [id]);
-      if (deleteDatasets) {
-        await pgMdcPool.query("DELETE FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = $1", [id]);
-      }
       // Clean up deleted custom topic ID from any external datasets' synergy_domains_json tags
       try {
         const taggedRows = (await pgMdcPool.query('SELECT id, synergy_domains_json FROM central_dataset_pool WHERE synergy_domains_json IS NOT NULL')).rows;
