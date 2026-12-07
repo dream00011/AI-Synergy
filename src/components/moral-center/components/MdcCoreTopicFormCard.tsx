@@ -12,14 +12,104 @@ import {
   Landmark,
   TrendingUp,
   Globe,
+  HeartHandshake,
+  Handshake,
+  Scale,
+  Smile,
+  HandHeart,
+  UserCheck,
+  UsersRound,
+  Home,
+  HouseHeart,
+  Baby,
+  PersonStanding,
+  Accessibility,
+  Ribbon,
+  Gift,
+  Award,
+  Trophy,
+  Medal,
+  Crown,
+  GraduationCap,
+  School,
+  Library,
+  NotebookPen,
+  BookMarked,
+  Brain,
+  Lightbulb,
+  Microscope,
+  Palette,
+  Music,
+  Drama,
+  Church,
+  ScrollText,
+  Feather,
+  Megaphone,
+  MessageCircleHeart,
+  Building,
+  Gavel,
+  Shield,
+  ShieldAlert,
+  BadgeCheck,
+  FileCheck2,
+  ClipboardCheck,
+  Map,
+  MapPin,
+  MapPinned,
+  Navigation,
+  Flag,
+  Signpost,
+  Route,
+  Earth,
+  Radar,
+  Coins,
+  Wallet,
+  PiggyBank,
+  Banknote,
+  Briefcase,
+  Store,
+  ShoppingBag,
+  Factory,
+  Sprout,
+  Leaf,
+  TreePine,
+  Trees,
+  Sun,
+  Droplets,
+  Recycle,
+  Wind,
+  Stethoscope,
+  Activity,
+  Hospital,
+  Pill,
+  Apple,
+  Utensils,
+  Car,
+  Bus,
+  TrainFront,
+  Bike,
+  Zap,
+  Flame,
+  BarChart3,
+  PieChart,
+  LineChart,
+  Table2,
+  FileSpreadsheet,
+  FolderKanban,
+  Network,
+  Cpu,
+  Server,
+  Workflow,
   Check,
   X,
   Plus,
-  UploadCloud
+  UploadCloud,
+  type LucideIcon
 } from 'lucide-react';
 import type { MdcCoreTopicRecord } from '../data/dataCleansingService';
 
 export const MDC_TOPIC_ICON_OPTIONS = [
+  // 1-12: ชุดไอคอนมาตรฐานเดิม (Backward compatible)
   { id: 'Database', label: 'ฐานข้อมูล' },
   { id: 'Layers', label: 'หมวดหมู่' },
   { id: 'Building2', label: 'องค์กรคุณธรรม' },
@@ -31,8 +121,211 @@ export const MDC_TOPIC_ICON_OPTIONS = [
   { id: 'Compass', label: 'นโยบาย/ยุทธศาสตร์' },
   { id: 'Landmark', label: 'ภาครัฐ/จังหวัด' },
   { id: 'TrendingUp', label: 'ตัวชี้วัด/KPI' },
-  { id: 'Globe', label: 'เครือข่ายสากล' }
+  { id: 'Globe', label: 'เครือข่ายสากล' },
+
+  // 13-30: คุณธรรม สังคม จิตอาสา ครอบครัว และเกียรติยศ
+  { id: 'HeartHandshake', label: 'จิตอาสาและความร่วมมือ' },
+  { id: 'Handshake', label: 'ภาคีเครือข่าย' },
+  { id: 'Scale', label: 'ความยุติธรรมและสุจริต' },
+  { id: 'Smile', label: 'ความสุขและสุขภาวะ' },
+  { id: 'HandHeart', label: 'การแบ่งปันและเอื้ออาทร' },
+  { id: 'UserCheck', label: 'ผู้ผ่านเกณฑ์/วิทยากร' },
+  { id: 'UsersRound', label: 'กลุ่มประชากรและสังคม' },
+  { id: 'Home', label: 'ครอบครัวและครัวเรือน' },
+  { id: 'HouseHeart', label: 'บ้านอบอุ่น/ชุมชนคุณธรรม' },
+  { id: 'Baby', label: 'เด็กปฐมวัย' },
+  { id: 'PersonStanding', label: 'พลเมืองและบุคคล' },
+  { id: 'Accessibility', label: 'กลุ่มเปราะบาง/ผู้พิการ' },
+  { id: 'Ribbon', label: 'การรณรงค์ทางสังคม' },
+  { id: 'Gift', label: 'การบริจาคและสวัสดิการ' },
+  { id: 'Award', label: 'รางวัลและต้นแบบ' },
+  { id: 'Trophy', label: 'ความเป็นเลิศ' },
+  { id: 'Medal', label: 'เกียรติบัตรคุณธรรม' },
+  { id: 'Crown', label: 'ผู้นำต้นแบบ' },
+
+  // 31-46: การศึกษา เยาวชน ศาสนา วัฒนธรรม และการสื่อสาร
+  { id: 'GraduationCap', label: 'การศึกษาและเยาวชน' },
+  { id: 'School', label: 'โรงเรียนคุณธรรม' },
+  { id: 'Library', label: 'แหล่งเรียนรู้' },
+  { id: 'NotebookPen', label: 'หลักสูตรและบันทึก' },
+  { id: 'BookMarked', label: 'คู่มือมาตรฐาน' },
+  { id: 'Brain', label: 'พฤติกรรมศาสตร์และปัญญา' },
+  { id: 'Lightbulb', label: 'แนวคิดและนวัตกรรม' },
+  { id: 'Microscope', label: 'งานวิจัยเชิงลึก' },
+  { id: 'Palette', label: 'ศิลปะและสร้างสรรค์' },
+  { id: 'Music', label: 'ดนตรีและสุนทรียะ' },
+  { id: 'Drama', label: 'วัฒนธรรมและการแสดง' },
+  { id: 'Church', label: 'ศาสนสถานและบวร' },
+  { id: 'ScrollText', label: 'กฎบัตรและข้อตกลง' },
+  { id: 'Feather', label: 'วรรณกรรมและสื่อสร้างสรรค์' },
+  { id: 'Megaphone', label: 'ประชาสัมพันธ์และสื่อสาร' },
+  { id: 'MessageCircleHeart', label: 'สื่อสารเชิงบวก' },
+
+  // 47-62: ภาครัฐ กฎหมาย ความปลอดภัย และข้อมูลเชิงพื้นที่
+  { id: 'Building', label: 'หน่วยงานและองค์กร' },
+  { id: 'Gavel', label: 'กฎหมายและระเบียบวินัย' },
+  { id: 'Shield', label: 'ภูมิคุ้มกันทางสังคม' },
+  { id: 'ShieldAlert', label: 'การเฝ้าระวังความเสี่ยง' },
+  { id: 'BadgeCheck', label: 'การรับรองมาตรฐาน' },
+  { id: 'FileCheck2', label: 'การตรวจประเมิน' },
+  { id: 'ClipboardCheck', label: 'แบบสำรวจและประเมินผล' },
+  { id: 'Map', label: 'แผนที่เชิงพื้นที่' },
+  { id: 'MapPin', label: 'พิกัดจังหวัด/อำเภอ' },
+  { id: 'MapPinned', label: 'พื้นที่เป้าหมาย' },
+  { id: 'Navigation', label: 'ทิศทางยุทธศาสตร์' },
+  { id: 'Flag', label: 'เป้าหมายระดับชาติ' },
+  { id: 'Signpost', label: 'แนวทางขับเคลื่อน' },
+  { id: 'Route', label: 'เส้นทางพัฒนาพฤติกรรม' },
+  { id: 'Earth', label: 'ความยั่งยืนระดับโลก' },
+  { id: 'Radar', label: 'ระบบตรวจจับพื้นที่เสี่ยง' },
+
+  // 63-78: เศรษฐกิจพอเพียง การเงิน อาชีพ และสิ่งแวดล้อม
+  { id: 'Coins', label: 'Moral Credit / การเงิน' },
+  { id: 'Wallet', label: 'วินัยทางการเงินครัวเรือน' },
+  { id: 'PiggyBank', label: 'การออมและพอเพียง' },
+  { id: 'Banknote', label: 'รายได้และเศรษฐกิจฐานราก' },
+  { id: 'Briefcase', label: 'อาชีพและแรงงาน' },
+  { id: 'Store', label: 'วิสาหกิจชุมชน/ธุรกิจ' },
+  { id: 'ShoppingBag', label: 'การบริโภคอย่างรับผิดชอบ' },
+  { id: 'Factory', label: 'ภาคอุตสาหกรรม' },
+  { id: 'Sprout', label: 'การเติบโตและต้นกล้า' },
+  { id: 'Leaf', label: 'สิ่งแวดล้อมและสีเขียว' },
+  { id: 'TreePine', label: 'ป่าไม้และทรัพยากร' },
+  { id: 'Trees', label: 'พื้นที่สีเขียวชุมชน' },
+  { id: 'Sun', label: 'พลังงานสะอาดและอากาศ' },
+  { id: 'Droplets', label: 'ทรัพยากรน้ำ' },
+  { id: 'Recycle', label: 'การจัดการขยะและรีไซเคิล' },
+  { id: 'Wind', label: 'คุณภาพอากาศ/PM2.5' },
+
+  // 79-90: สาธารณสุข โภชนาการ คมนาคม และพลังงาน
+  { id: 'Stethoscope', label: 'สาธารณสุขและการแพทย์' },
+  { id: 'Activity', label: 'ดัชนีสุขภาพและพลวัต' },
+  { id: 'Hospital', label: 'โรงพยาบาลและสถานพยาบาล' },
+  { id: 'Pill', label: 'การป้องกันยาเสพติด/ยา' },
+  { id: 'Apple', label: 'โภชนาการและสุขภาวะ' },
+  { id: 'Utensils', label: 'ความมั่นคงทางอาหาร' },
+  { id: 'Car', label: 'วินัยจราจรและอุบัติเหตุ' },
+  { id: 'Bus', label: 'ขนส่งสาธารณะ' },
+  { id: 'TrainFront', label: 'โครงสร้างพื้นฐานคมนาคม' },
+  { id: 'Bike', label: 'การเดินทางที่เป็นมิตร' },
+  { id: 'Zap', label: 'พลังงานและการขับเคลื่อน' },
+  { id: 'Flame', label: 'การป้องกันภัยและไฟป่า' },
+
+  // 91-100: ข้อมูล สถิติ เครือข่าย และเทคโนโลยี
+  { id: 'BarChart3', label: 'สถิติและกราฟแท่ง' },
+  { id: 'PieChart', label: 'สัดส่วนและโครงสร้างข้อมูล' },
+  { id: 'LineChart', label: 'แนวโน้มและอนุกรมเวลา' },
+  { id: 'Table2', label: 'ตารางข้อมูลมาตรฐาน' },
+  { id: 'FileSpreadsheet', label: 'ชุดข้อมูล CSV/Excel' },
+  { id: 'FolderKanban', label: 'แผนงานและโครงการ' },
+  { id: 'Network', label: 'การเชื่อมโยง Synergy' },
+  { id: 'Cpu', label: 'ปัญญาประดิษฐ์และประมวลผล' },
+  { id: 'Server', label: 'คลังข้อมูลกลาง PostgreSQL' },
+  { id: 'Workflow', label: 'กระบวนการและ Pipeline' }
 ] as const;
+
+const MDC_TOPIC_ICON_MAP: Record<string, LucideIcon> = {
+  Database,
+  Layers,
+  Building2,
+  Users,
+  BookOpen,
+  Heart,
+  ShieldCheck,
+  Sparkles,
+  Compass,
+  Landmark,
+  TrendingUp,
+  Globe,
+  HeartHandshake,
+  Handshake,
+  Scale,
+  Smile,
+  HandHeart,
+  UserCheck,
+  UsersRound,
+  Home,
+  HouseHeart,
+  Baby,
+  PersonStanding,
+  Accessibility,
+  Ribbon,
+  Gift,
+  Award,
+  Trophy,
+  Medal,
+  Crown,
+  GraduationCap,
+  School,
+  Library,
+  NotebookPen,
+  BookMarked,
+  Brain,
+  Lightbulb,
+  Microscope,
+  Palette,
+  Music,
+  Drama,
+  Church,
+  ScrollText,
+  Feather,
+  Megaphone,
+  MessageCircleHeart,
+  Building,
+  Gavel,
+  Shield,
+  ShieldAlert,
+  BadgeCheck,
+  FileCheck2,
+  ClipboardCheck,
+  Map,
+  MapPin,
+  MapPinned,
+  Navigation,
+  Flag,
+  Signpost,
+  Route,
+  Earth,
+  Radar,
+  Coins,
+  Wallet,
+  PiggyBank,
+  Banknote,
+  Briefcase,
+  Store,
+  ShoppingBag,
+  Factory,
+  Sprout,
+  Leaf,
+  TreePine,
+  Trees,
+  Sun,
+  Droplets,
+  Recycle,
+  Wind,
+  Stethoscope,
+  Activity,
+  Hospital,
+  Pill,
+  Apple,
+  Utensils,
+  Car,
+  Bus,
+  TrainFront,
+  Bike,
+  Zap,
+  Flame,
+  BarChart3,
+  PieChart,
+  LineChart,
+  Table2,
+  FileSpreadsheet,
+  FolderKanban,
+  Network,
+  Cpu,
+  Server,
+  Workflow
+};
 
 export const MDC_TOPIC_COLOR_OPTIONS = [
   { hex: '#0284c7', label: 'น้ำเงิน' },
@@ -46,32 +339,8 @@ export const MDC_TOPIC_COLOR_OPTIONS = [
 ] as const;
 
 export function renderMdcTopicIcon(iconName: string, size = 16, color = '#ffffff') {
-  switch (iconName) {
-    case 'Layers':
-      return <Layers size={size} color={color} />;
-    case 'Building2':
-      return <Building2 size={size} color={color} />;
-    case 'Users':
-      return <Users size={size} color={color} />;
-    case 'BookOpen':
-      return <BookOpen size={size} color={color} />;
-    case 'Heart':
-      return <Heart size={size} color={color} />;
-    case 'ShieldCheck':
-      return <ShieldCheck size={size} color={color} />;
-    case 'Sparkles':
-      return <Sparkles size={size} color={color} />;
-    case 'Compass':
-      return <Compass size={size} color={color} />;
-    case 'Landmark':
-      return <Landmark size={size} color={color} />;
-    case 'TrendingUp':
-      return <TrendingUp size={size} color={color} />;
-    case 'Globe':
-      return <Globe size={size} color={color} />;
-    default:
-      return <Database size={size} color={color} />;
-  }
+  const IconComp = MDC_TOPIC_ICON_MAP[iconName] || Database;
+  return <IconComp size={size} color={color} />;
 }
 
 export interface MdcCoreTopicFormCardProps {
@@ -269,36 +538,64 @@ export const MdcCoreTopicFormCard: React.FC<MdcCoreTopicFormCardProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', alignItems: 'start' }}>
         <div>
-          <label style={{ display: 'block', fontSize: '11px', fontWeight: 800, color: '#475569', marginBottom: '6px' }}>
-            เลือกไอคอนประจำหัวข้อ
-          </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
+            <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569' }}>
+              เลือกไอคอนประจำหัวข้อ ({MDC_TOPIC_ICON_OPTIONS.length} ไอคอน)
+            </label>
+            <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
+              เลื่อนขึ้น-ลงเพื่อเลือก
+            </span>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="เลือกไอคอนประจำหัวข้อ 100 ไอคอน"
+            style={{
+              height: '156px',
+              maxHeight: '156px',
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              padding: '8px',
+              borderRadius: '10px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(36px, 1fr))',
+              gap: '6px',
+              alignContent: 'start',
+              boxSizing: 'border-box'
+            }}
+          >
             {MDC_TOPIC_ICON_OPTIONS.map((opt) => {
               const active = iconName === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-label={`${opt.label} (${opt.id})`}
                   onClick={() => setIconName(opt.id)}
-                  title={opt.label}
+                  title={`${opt.label} (${opt.id})`}
                   style={{
-                    padding: '5px 9px',
+                    width: '100%',
+                    height: '36px',
+                    padding: 0,
                     borderRadius: '8px',
-                    border: active ? `2px solid ${color}` : '1px solid #cbd5e1',
-                    background: active ? `${color}15` : '#ffffff',
+                    border: active ? `2px solid ${color}` : '1px solid #e2e8f0',
+                    background: active ? `${color}18` : '#f8fafc',
                     color: active ? color : '#475569',
-                    fontSize: '11px',
-                    fontWeight: 700,
                     cursor: 'pointer',
-                    display: 'inline-flex',
+                    display: 'flex',
                     alignItems: 'center',
-                    gap: '4px'
+                    justifyContent: 'center',
+                    boxShadow: active ? `0 0 0 2px ${color}25` : 'none',
+                    transition: 'all 0.12s ease',
+                    boxSizing: 'border-box'
                   }}
                 >
-                  {renderMdcTopicIcon(opt.id, 13, active ? color : '#64748b')}
-                  <span>{opt.label}</span>
+                  {renderMdcTopicIcon(opt.id, 18, active ? color : '#475569')}
                 </button>
               );
             })}
