@@ -14,9 +14,9 @@ import { THAILAND_PROVINCE_ID_TO_TH } from '../components/Thailand3dShadedMap';
  */
 export function buildDefaultMdcOverviewPrompt(topicTitle: string): string {
   return [
-    `สร้าง Dashboard ภาพรวมของ "${topicTitle}" ให้มีโครงสร้างครบทุกส่วนเหมือนหน้าภาพรวมของหัวข้อหลักศูนย์คุณธรรม จากข้อมูลจริงทั้งหมดในชุดข้อมูล:`,
-    `1. การ์ดตัวชี้วัดหลัก (KPI Summary Cards) 4–5 ใบ แสดงยอดรวม ค่าเฉลี่ย ค่าสูงสุด-ต่ำสุด และขอบเขตข้อมูล`,
-    `2. แผนที่ประเทศไทยเชิงพื้นที่ (กรณีมีข้อมูลจังหวัดหรือภูมิภาค) แสดงการกระจายตัวและจัดอันดับรายพื้นที่`,
+    `สร้าง Dashboard ภาพรวมของ "${topicTitle}" ให้มีโครงสร้าง ตำแหน่ง และรูปแบบเหมือนหน้าภาพรวมของหัวข้อหลักศูนย์คุณธรรม จากข้อมูลจริงทั้งหมดในชุดข้อมูล:`,
+    `1. การ์ดตัวชี้วัดหลัก (KPI Summary Cards) 4–5 ใบด้านบนสุด แสดงยอดรวม ค่าเฉลี่ย ค่าสูงสุด-ต่ำสุด และขอบเขตข้อมูล`,
+    `2. แผนที่ประเทศไทย 3 มิติขนาดใหญ่ (912px) ตำแหน่งและรูปแบบมาตรฐานศูนย์คุณธรรม พร้อมปุ่มสลับตัวชี้วัดบนแผนที่, ป้ายสรุป 6 ภูมิภาค, กล่องเกณฑ์สี 5 ระดับมุมล่างขวา และแผงคลิกเจาะลึกรายจังหวัด + อันดับ Top 15 ฝั่งขวา (กรณีมีคอลัมน์จังหวัดหรือภูมิภาค)`,
     `3. ชุดกราฟสรุปหลากหลายรูปแบบ 3–4 กราฟ ได้แก่ กราฟวงกลม (Donut/Pie) แสดงสัดส่วนหลัก, กราฟแท่งจัดอันดับ Top 10–12 สูงสุด, กราฟผสม/กราฟเส้นเปรียบเทียบตัวชี้วัดสำคัญ และกราฟวิเคราะห์เชิงลึก`,
     `4. บทสรุปภาพรวมผู้บริหาร (Executive Summary) และประเด็นค้นพบสำคัญ (Key Insights) 4–5 ข้อ`,
     `5. ตารางสำรวจข้อมูลจริงแบบ Interactive พร้อมค้นหา เรียงลำดับ และส่งออก CSV`
@@ -95,6 +95,21 @@ export interface ComputedSpatialRegionStat {
   provinceCount: number;
 }
 
+export interface ComputedSpatialMetricLayer {
+  key: string;
+  column: string;
+  label: string;
+  unit: string;
+  aggregation: AggregationOp;
+  accentColor: string;
+  provinceValues: Record<string, number>;
+  regionValues: Record<string, ComputedSpatialRegionStat>;
+  minValue: number;
+  maxValue: number;
+  avgValue: number;
+  totalValue: number;
+}
+
 export interface ComputedSpatialMapData {
   mode: 'province' | 'region';
   title: string;
@@ -111,6 +126,7 @@ export interface ComputedSpatialMapData {
   maxValue: number;
   avgValue: number;
   coveredProvincesCount: number;
+  metrics?: ComputedSpatialMetricLayer[];
 }
 
 export interface GeneratedDashboardSpec {
@@ -1081,71 +1097,102 @@ export function detectAndComputeSpatialMap(
       }
 
       if (provBuckets.size >= 4) {
-        const metricCol = prof.numericColumns[0];
-        const op: AggregationOp = metricCol
-          ? (metricCol.isPercentageLike ? 'avg' : 'sum')
-          : 'count';
-        const unit = metricCol ? inferUnit(metricCol) : 'รายการ';
-        const provinceValues: Record<string, number> = {};
-        const regionBuckets = new Map<string, { nums: number[]; provinces: Set<string>; rowCount: number }>();
-
-        for (const [provName, pRows] of provBuckets.entries()) {
-          let val = pRows.length;
-          if (metricCol && op !== 'count') {
-            const nums = pRows
-              .map((r) => parseNumericValue(r?.[metricCol.name]))
-              .filter((n): n is number => n !== null);
-            val = aggregateNumbers(nums, op);
-          }
-          provinceValues[provName] = val;
-
-          const pId = CANONICAL_PROVINCE_TO_ID.get(provName) || '';
-          const rKey = PROVINCE_TO_MDC_REGION[pId] || 'Central';
-          if (!regionBuckets.has(rKey)) {
-            regionBuckets.set(rKey, { nums: [], provinces: new Set(), rowCount: 0 });
-          }
-          const rb = regionBuckets.get(rKey)!;
-          rb.nums.push(val);
-          rb.provinces.add(provName);
-          rb.rowCount += pRows.length;
-        }
-
-        const regionValues: Record<string, ComputedSpatialRegionStat> = {};
-        for (const [rKey, rb] of regionBuckets.entries()) {
-          const regionVal =
-            op === 'avg'
-              ? aggregateNumbers(rb.nums, 'avg')
-              : aggregateNumbers(rb.nums, 'sum');
-          regionValues[rKey] = {
-            regionKey: rKey,
-            regionName: REGION_THAI_NAMES[rKey] || rKey,
-            value: regionVal,
-            count: rb.rowCount,
-            provinceCount: rb.provinces.size
+        // Prioritize headline summary/total/ratio numeric columns for the interactive Map Metric Switcher (up to 6 layers)
+        const rankedMetrics = [...prof.numericColumns].sort((a, b) => {
+          const scoreCol = (c: ColumnProfile) => {
+            let s = 0;
+            if (/^(รวม|จำนวน|คะแนน|ดัชนี|สัดส่วน|อัตรา|total|sum|score)/i.test(c.name)) s += 20;
+            if (c.isPercentageLike) s += 8;
+            return s;
           };
-        }
+          return scoreCol(b) - scoreCol(a);
+        });
 
-        const allVals = Object.values(provinceValues);
-        const minValue = allVals.length > 0 ? Math.min(...allVals) : 0;
-        const maxValue = allVals.length > 0 ? Math.max(...allVals) : 0;
-        const avgValue = allVals.length > 0 ? aggregateNumbers(allVals, 'avg') : 0;
+        const selectedMetricCols: Array<ColumnProfile | null> =
+          rankedMetrics.length > 0 ? rankedMetrics.slice(0, 6) : [null];
 
+        const metricLayers: ComputedSpatialMetricLayer[] = selectedMetricCols.map((mCol, mIdx) => {
+          const op: AggregationOp = mCol ? (mCol.isPercentageLike ? 'avg' : 'sum') : 'count';
+          const unit = mCol ? inferUnit(mCol) : 'รายการ';
+          const provinceValues: Record<string, number> = {};
+          const regionBuckets = new Map<string, { nums: number[]; provinces: Set<string>; rowCount: number }>();
+
+          for (const [provName, pRows] of provBuckets.entries()) {
+            let val = pRows.length;
+            if (mCol && op !== 'count') {
+              const nums = pRows
+                .map((r) => parseNumericValue(r?.[mCol.name]))
+                .filter((n): n is number => n !== null);
+              val = aggregateNumbers(nums, op);
+            }
+            provinceValues[provName] = val;
+
+            const pId = CANONICAL_PROVINCE_TO_ID.get(provName) || '';
+            const rKey = PROVINCE_TO_MDC_REGION[pId] || 'Central';
+            if (!regionBuckets.has(rKey)) {
+              regionBuckets.set(rKey, { nums: [], provinces: new Set(), rowCount: 0 });
+            }
+            const rb = regionBuckets.get(rKey)!;
+            rb.nums.push(val);
+            rb.provinces.add(provName);
+            rb.rowCount += pRows.length;
+          }
+
+          const regionValues: Record<string, ComputedSpatialRegionStat> = {};
+          for (const [rKey, rb] of regionBuckets.entries()) {
+            const regionVal =
+              op === 'avg'
+                ? aggregateNumbers(rb.nums, 'avg')
+                : aggregateNumbers(rb.nums, 'sum');
+            regionValues[rKey] = {
+              regionKey: rKey,
+              regionName: REGION_THAI_NAMES[rKey] || rKey,
+              value: regionVal,
+              count: rb.rowCount,
+              provinceCount: rb.provinces.size
+            };
+          }
+
+          const allVals = Object.values(provinceValues);
+          const minValue = allVals.length > 0 ? Math.min(...allVals) : 0;
+          const maxValue = allVals.length > 0 ? Math.max(...allVals) : 0;
+          const avgValue = allVals.length > 0 ? aggregateNumbers(allVals, 'avg') : 0;
+          const totalValue = allVals.length > 0 ? aggregateNumbers(allVals, op === 'avg' ? 'avg' : 'sum') : 0;
+
+          return {
+            key: `metric_${mIdx}`,
+            column: mCol ? mCol.name : col.name,
+            label: mCol ? mCol.name : 'จำนวนรายการ',
+            unit,
+            aggregation: op,
+            accentColor: CHART_PALETTE[mIdx % CHART_PALETTE.length],
+            provinceValues,
+            regionValues,
+            minValue,
+            maxValue,
+            avgValue,
+            totalValue
+          };
+        });
+
+        const primaryLayer = metricLayers[0];
         return {
           mode: 'province',
-          title: `แผนที่ประเทศไทยเชิงพื้นที่ — ${metricCol ? metricCol.name : topicTitle}`,
-          description: `การกระจายตัวของ "${metricCol ? metricCol.name : 'จำนวนรายการ'}" ครอบคลุม ${provBuckets.size} จังหวัด จากชุดข้อมูล "${ds.name}"`,
+          title: `แผนที่แสดงข้อมูลเชิงพื้นที่ — ${topicTitle}`,
+          description: `การกระจายตัวเชิงพื้นที่ครอบคลุม ${provBuckets.size} จังหวัด จากชุดข้อมูล "${ds.name}" (คลิกปุ่มด้านบนเพื่อสลับตัวชี้วัด หรือคลิกจังหวัดบนแผนที่เพื่อเจาะลึก)`,
           datasetName: ds.name,
           locationColumn: col.name,
-          metricColumn: metricCol ? metricCol.name : col.name,
-          metricLabel: metricCol ? metricCol.name : 'จำนวนรายการ',
-          unit,
-          aggregation: op,
-          provinceValues,
-          regionValues,
-          minValue,
-          maxValue,
-          avgValue,
-          coveredProvincesCount: provBuckets.size
+          metricColumn: primaryLayer.column,
+          metricLabel: primaryLayer.label,
+          unit: primaryLayer.unit,
+          aggregation: primaryLayer.aggregation,
+          provinceValues: primaryLayer.provinceValues,
+          regionValues: primaryLayer.regionValues,
+          minValue: primaryLayer.minValue,
+          maxValue: primaryLayer.maxValue,
+          avgValue: primaryLayer.avgValue,
+          coveredProvincesCount: provBuckets.size,
+          metrics: metricLayers
         };
       }
     }
@@ -1394,7 +1441,7 @@ export function buildSmartFallbackBlueprint(
   }
 
   const keyInsights: string[] = [
-    `ประมวลผลตามคำสั่ง "${prompt.trim()}" จากข้อมูลจริงทั้งหมด ${profiles.reduce((a, x) => a + x.filteredRowCount, 0).toLocaleString()} แถว ใน ${profiles.length} ชุดข้อมูล`,
+    `วิเคราะห์ครอบคลุมข้อมูลจริงทั้งหมด ${profiles.reduce((a, x) => a + x.filteredRowCount, 0).toLocaleString()} แถว จาก ${profiles.length} ชุดข้อมูล`,
     ...prioritizedNumerics.slice(0, 3).map((nc) => {
       const u = inferUnit(nc);
       return `${nc.name}: ค่าเฉลี่ย ${formatThaiMetricNumber(nc.avg, u)}${u ? ` ${u}` : ''} (ต่ำสุด ${formatThaiMetricNumber(nc.min, u)} • สูงสุด ${formatThaiMetricNumber(nc.max, u)})`;
@@ -1403,7 +1450,7 @@ export function buildSmartFallbackBlueprint(
 
   return {
     dashboardTitle: `แดชบอร์ดภาพรวม — ${topicTitle}`,
-    subtitle: `วิเคราะห์ตามโจทย์: ${prompt.trim()}`,
+    subtitle: `แดชบอร์ดสรุปภาพรวมและตัวชี้วัดสำคัญของ${topicTitle}`,
     executiveSummary: `สรุปผลการวิเคราะห์ข้อมูลในหมวด "${topicTitle}" จากชุดข้อมูลทั้งหมด ${profiles.length} ชุด ครอบคลุมข้อมูลจริง ${profiles.reduce((a, x) => a + x.filteredRowCount, 0).toLocaleString()} แถว โดยจัดทำ KPI หลักและกราฟเปรียบเทียบตัวชี้วัดสำคัญตามโจทย์ที่กำหนด`,
     keyInsights,
     kpis,

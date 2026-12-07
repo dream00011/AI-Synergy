@@ -23,16 +23,10 @@ import {
   Legend
 } from 'recharts';
 import {
-  Sparkles,
   BarChart3,
   Table2,
   Lightbulb,
-  Database,
-  Search,
-  SlidersHorizontal,
-  AlertTriangle,
-  Clock,
-  Cpu
+  Search
 } from 'lucide-react';
 import {
   fetchGeneratedDashboardsFromApi,
@@ -42,7 +36,6 @@ import {
   type ComputedChartBlock,
   type DashboardChartType
 } from '../data/aiDashboardGeneratorService';
-import { renderMdcTopicIcon } from './MdcCoreTopicFormCard';
 import { GeneratedSpatialMapCard } from './GeneratedSpatialMapCard';
 import { GeneratedTopicDatasetTableViewer } from './GeneratedTopicDatasetTableViewer';
 
@@ -396,8 +389,7 @@ export interface GeneratedTopicDashboardRendererProps {
 
 export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRendererProps> = ({
   record,
-  isEmbedded = false,
-  onOpenDatasetHub
+  isEmbedded = false
 }) => {
   const [tableSearch, setTableSearch] = useState<string>('');
   const spec = record.dashboardSpec;
@@ -412,18 +404,23 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
     );
   }, [spec, tableSearch]);
 
-  if (!spec) return null;
+  const sanitizedInsights = useMemo(() => {
+    const raw = Array.isArray(spec?.keyInsights) ? spec.keyInsights : [];
+    return raw
+      .map((ins) => {
+        const s = String(ins || '').trim();
+        if (!s) return '';
+        if (/^ประมวลผลตามคำสั่ง\s+"[\s\S]*"/i.test(s)) {
+          const totalRows = Number(record.sourceSummary?.totalRows || 0).toLocaleString();
+          const dsCount = record.sourceSummary?.datasetCount || 1;
+          return `วิเคราะห์ครอบคลุมข้อมูลจริงทั้งหมด ${totalRows} แถว จาก ${dsCount} ชุดข้อมูล`;
+        }
+        return s;
+      })
+      .filter(Boolean);
+  }, [spec, record.sourceSummary]);
 
-  const updatedLabel = (() => {
-    try {
-      return new Date(record.updatedAt).toLocaleString('th-TH', {
-        dateStyle: 'medium',
-        timeStyle: 'short'
-      });
-    } catch {
-      return record.updatedAt;
-    }
-  })();
+  if (!spec) return null;
 
   return (
     <div
@@ -445,184 +442,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
           : {})
       }}
     >
-      {/* 1. Executive Header Card */}
-      <div
-        style={{
-          background: `linear-gradient(135deg, ${accent}14 0%, #ffffff 60%, #f8fafc 100%)`,
-          borderRadius: '18px',
-          border: `1.5px solid ${accent}40`,
-          padding: '20px 22px',
-          boxShadow: '0 4px 18px rgba(15, 23, 42, 0.04)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px'
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: '14px',
-            flexWrap: 'wrap'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, flex: '1 1 320px' }}>
-            <div
-              style={{
-                width: '46px',
-                height: '46px',
-                borderRadius: '14px',
-                background: accent,
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                boxShadow: `0 6px 16px ${accent}38`
-              }}
-            >
-              {renderMdcTopicIcon(record.topicIcon || 'BarChart3', 23, '#ffffff')}
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0f172a', lineHeight: 1.25 }}>
-                  {spec.dashboardTitle || record.topicTitle}
-                </h2>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    padding: '2px 9px',
-                    borderRadius: '999px',
-                    background: record.aiEngineMode === 'openrouter' ? '#eff6ff' : '#ecfdf5',
-                    color: record.aiEngineMode === 'openrouter' ? '#1d4ed8' : '#047857',
-                    border: record.aiEngineMode === 'openrouter' ? '1px solid #bfdbfe' : '1px solid #a7f3d0',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
-                >
-                  {record.aiEngineMode === 'openrouter' ? <Sparkles size={11} /> : <Cpu size={11} />}
-                  {record.aiEngineMode === 'openrouter'
-                    ? `AI Dashboard (${record.modelUsed || 'OpenRouter'})`
-                    : 'Smart Data Dashboard'}
-                </span>
-              </div>
-              <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
-                {spec.subtitle}
-              </p>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                color: '#475569',
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                padding: '5px 10px',
-                borderRadius: '9px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-            >
-              <Database size={12} color={accent} />
-              <span>
-                {record.sourceSummary?.datasetCount || 1} ชุดข้อมูล •{' '}
-                {Number(record.sourceSummary?.totalRows || 0).toLocaleString()} แถว (100%)
-              </span>
-            </span>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 600,
-                color: '#64748b',
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                padding: '5px 10px',
-                borderRadius: '9px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-            >
-              <Clock size={12} />
-              <span>อัปเดต {updatedLabel}</span>
-            </span>
-            {onOpenDatasetHub && (
-              <button
-                type="button"
-                onClick={onOpenDatasetHub}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '9px',
-                  border: `1px solid ${accent}66`,
-                  background: '#ffffff',
-                  color: accent,
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px'
-                }}
-              >
-                <SlidersHorizontal size={12} />
-                <span>ปรับ Prompt / สร้างใหม่</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Prompt Tag */}
-        {record.prompt && (
-          <div
-            style={{
-              padding: '9px 13px',
-              borderRadius: '10px',
-              background: '#ffffff',
-              border: '1px solid #e2e8f0',
-              fontSize: '12px',
-              color: '#334155',
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: '8px',
-              lineHeight: 1.5
-            }}
-          >
-            <span style={{ fontWeight: 800, color: accent, flexShrink: 0 }}>Prompt:</span>
-            <span>{record.prompt}</span>
-          </div>
-        )}
-
-        {/* Notice if raw datasets were used */}
-        {(record.sourceSummary?.rawFallbackCount || 0) > 0 && (
-          <div
-            style={{
-              padding: '8px 12px',
-              borderRadius: '9px',
-              background: '#fffbeb',
-              border: '1px solid #fde68a',
-              color: '#92400e',
-              fontSize: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '7px'
-            }}
-          >
-            <AlertTriangle size={14} />
-            <span>
-              หมายเหตุ: มีชุดข้อมูล {record.sourceSummary.rawFallbackCount} ชุดที่ยังไม่ได้ผ่านการ Clean 6 ขั้นตอน ระบบจึงคำนวณจากข้อมูลดิบต้นทาง สามารถทำ Clean และกด Generate Dashboard ใหม่ได้ทุกเมื่อ
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* 2. Section 1: Executive KPI Summary Cards (4–5 Cards matching Moral Credit / Moral Lecturers) */}
+      {/* Section 1: Executive KPI Summary Cards (4–5 Cards matching Moral Credit / Moral Lecturers) */}
       {spec.kpis && spec.kpis.length > 0 && (
         <div
           style={{
@@ -700,7 +520,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
       )}
 
       {/* 5. Section 4: Executive Summary & AI Key Insights */}
-      {(spec.executiveSummary || (spec.keyInsights && spec.keyInsights.length > 0)) && (
+      {(spec.executiveSummary || sanitizedInsights.length > 0) && (
         <div
           style={{
             display: 'grid',
@@ -738,7 +558,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
             </div>
           )}
 
-          {spec.keyInsights && spec.keyInsights.length > 0 && (
+          {sanitizedInsights.length > 0 && (
             <div
               style={{
                 background: '#ffffff',
@@ -774,7 +594,7 @@ export const GeneratedTopicDashboardRenderer: React.FC<GeneratedTopicDashboardRe
                   lineHeight: 1.55
                 }}
               >
-                {spec.keyInsights.map((ins, idx) => (
+                {sanitizedInsights.map((ins, idx) => (
                   <li key={idx}>{ins}</li>
                 ))}
               </ul>
