@@ -60,6 +60,8 @@ export interface ResolvedDatasetMeta {
   columnCount: number;
   description: string;
   isExternal: boolean;
+  columns?: string[];
+  isReadyForSynergy?: boolean;
 }
 
 const STORAGE_HIERARCHICAL_REGISTRY_KEY = 'mdc_hierarchical_synergy_registry_v4';
@@ -1045,14 +1047,22 @@ export function deleteSynergyInitiative(initiativeId: string): void {
   }
 }
 
-export function removeTableFromInitiative(initiativeId: string, tableId: string): void {
+export function removeTableFromInitiative(
+  initiativeId: string,
+  tableId: string,
+  side?: 'internal' | 'external'
+): SynergyInitiative | null {
   const configs = getHierarchicalDomainConfigs();
   for (const domain of configs) {
     for (const dim of domain.dimensions) {
       const init = dim.initiatives.find((i) => i.id === initiativeId);
       if (init) {
-        init.internalTableIds = init.internalTableIds.filter((id) => id !== tableId);
-        init.externalTableIds = init.externalTableIds.filter((id) => id !== tableId);
+        if (!side || side === 'internal') {
+          init.internalTableIds = init.internalTableIds.filter((id) => id !== tableId);
+        }
+        if (!side || side === 'external') {
+          init.externalTableIds = init.externalTableIds.filter((id) => id !== tableId);
+        }
         saveHierarchicalConfigs(configs);
 
         // Also sync updated table list to published synergy
@@ -1068,13 +1078,18 @@ export function removeTableFromInitiative(initiativeId: string, tableId: string)
           };
           publishSynergy(updatedPub);
         }
-        return;
+        return init;
       }
     }
   }
+  return null;
 }
 
-export function addTableToInitiative(initiativeId: string, tableId: string, isExternal = false): void {
+export function addTableToInitiative(
+  initiativeId: string,
+  tableId: string,
+  isExternal = false
+): SynergyInitiative | null {
   const configs = getHierarchicalDomainConfigs();
   for (const domain of configs) {
     for (const dim of domain.dimensions) {
@@ -1104,10 +1119,11 @@ export function addTableToInitiative(initiativeId: string, tableId: string, isEx
           };
           publishSynergy(updatedPub);
         }
-        return;
+        return init;
       }
     }
   }
+  return null;
 }
 
 export function getAllInitiativesForAnalysis(): SynergyInitiative[] {
@@ -1133,7 +1149,10 @@ export function onUnifiedSynergySync(callback: () => void): () => void {
   };
 }
 
-export function reSynergizeInitiative(initiativeId: string): SynergyInitiative | null {
+export function reSynergizeInitiative(
+  initiativeId: string,
+  overrideScore?: number
+): SynergyInitiative | null {
   const configs = getHierarchicalDomainConfigs();
   for (const domain of configs) {
     for (const dim of domain.dimensions) {
@@ -1144,13 +1163,19 @@ export function reSynergizeInitiative(initiativeId: string): SynergyInitiative |
           now.getDate()
         ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-        // Re-evaluate compatibility score with dynamic jitter between 86% and 95%
-        const newScore = Math.floor(Math.random() * 10) + 86;
+        const newScore =
+          typeof overrideScore === 'number' && Number.isFinite(overrideScore)
+            ? Math.max(0, Math.min(100, Math.round(overrideScore)))
+            : Math.floor(Math.random() * 10) + 86;
         init.compatibilityScore = newScore;
         init.lastSynergizedAt = dateStr;
         init.summaryHeadline = `การประมวลผล Synergy รอบใหม่ (${dateStr}): สังเคราะห์ข้อมูล ${
+          init.internalTableIds.length
+        } ชุดศูนย์คุณธรรม × ${
+          init.externalTableIds.length
+        } ชุดภายนอก (รวม ${
           init.internalTableIds.length + init.externalTableIds.length
-        } ตาราง พบความสอดคล้องเชิงพฤติกรรมศาสตร์ในระดับสูง (${newScore}%) พร้อมส่งออกผลสู่นโยบาย`;
+        } ชุดข้อมูล) พบความสอดคล้องเชิงพฤติกรรมศาสตร์ (${newScore}%) พร้อมส่งออกผลสู่นโยบาย`;
 
         saveHierarchicalConfigs(configs);
 
@@ -1250,6 +1275,13 @@ export function syncDynamicCentralPoolDatasetsToRegistry(datasets: Array<any>) {
   for (const ds of datasets) {
     if (!ds || !ds.id) continue;
     const isMdc = ds.category === 'mdc_core' || String(ds.id).startsWith('mdc_custom_');
+    const inferredCols: string[] = Array.isArray(ds.columns) && ds.columns.length > 0
+      ? ds.columns.map((c: any) => String(c))
+      : Array.isArray(ds.headers) && ds.headers.length > 0
+        ? ds.headers.map((c: any) => String(c))
+        : Array.isArray(ds.dataSnippet) && ds.dataSnippet.length > 0 && ds.dataSnippet[0]
+          ? Object.keys(ds.dataSnippet[0])
+          : [];
     dynamicApiPoolDatasetMap.set(ds.id, {
       id: ds.id,
       name: ds.name || ds.id,
@@ -1257,9 +1289,11 @@ export function syncDynamicCentralPoolDatasetsToRegistry(datasets: Array<any>) {
       sourceType: ds.sourceType || 'CSV/Excel',
       sourceAgency: ds.sourceAgency || (isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานพันธมิตร'),
       rowCount: Number(ds.rowCount || 0),
-      columnCount: Number(ds.columnCount || 0),
+      columnCount: Number(ds.columnCount || inferredCols.length || 0),
       description: `ชุดข้อมูล${isMdc ? 'ภายในศูนย์คุณธรรม' : 'จากหน่วยงานพันธมิตร'} (${ds.sourceType || 'CSV/Excel'})`,
-      isExternal: !isMdc
+      isExternal: !isMdc,
+      columns: inferredCols.length > 0 ? inferredCols : undefined,
+      isReadyForSynergy: typeof ds.isReadyForSynergy === 'boolean' ? ds.isReadyForSynergy : true
     });
   }
 }
@@ -1280,6 +1314,10 @@ export function resolveDatasetMeta(tableId: string): ResolvedDatasetMeta {
       foundInPool.sourceAgency.includes('สำนักงาน') ||
       foundInPool.sourceAgency.includes('ธปท') ||
       foundInPool.sourceAgency.includes('พม');
+    const snippetCols =
+      Array.isArray((foundInPool as any).dataSnippet) && (foundInPool as any).dataSnippet[0]
+        ? Object.keys((foundInPool as any).dataSnippet[0])
+        : undefined;
     return {
       id: foundInPool.id,
       name: foundInPool.name,
@@ -1289,7 +1327,9 @@ export function resolveDatasetMeta(tableId: string): ResolvedDatasetMeta {
       rowCount: foundInPool.rowCount,
       columnCount: foundInPool.columnCount,
       description: foundInPool.description,
-      isExternal: isExt
+      isExternal: isExt,
+      columns: snippetCols,
+      isReadyForSynergy: typeof (foundInPool as any).isReadyForSynergy === 'boolean' ? (foundInPool as any).isReadyForSynergy : true
     };
   }
 
@@ -1297,16 +1337,21 @@ export function resolveDatasetMeta(tableId: string): ResolvedDatasetMeta {
   const foundDuck = ALL_DUCKDB_TABLES_META.find((d) => d.tableName === tableId);
   if (foundDuck) {
     const isExt = foundDuck.module === 'external_synergy' || tableId.startsWith('ext_');
+    const duckCols = Array.isArray(foundDuck.columns)
+      ? foundDuck.columns.map((c: any) => (typeof c === 'string' ? c : c.name || String(c)))
+      : undefined;
     return {
       id: foundDuck.tableName,
       name: foundDuck.displayName,
       category: foundDuck.category || (isExt ? 'ข้อมูลภายนอก' : 'คุณธรรม'),
       sourceType: 'DuckDB',
-      sourceAgency: foundDuck.sourceAgency || 'ศูนย์คุณธรรม',
+      sourceAgency: foundDuck.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
       rowCount: foundDuck.rowCount,
       columnCount: (foundDuck as any).columnCount || (foundDuck.columns ? foundDuck.columns.length : 6),
       description: foundDuck.description,
-      isExternal: isExt
+      isExternal: isExt,
+      columns: duckCols,
+      isReadyForSynergy: true
     };
   }
 
@@ -1320,7 +1365,8 @@ export function resolveDatasetMeta(tableId: string): ResolvedDatasetMeta {
     rowCount: 20,
     columnCount: 6,
     description: `ตารางข้อมูล ${tableId} สำหรับการวิเคราะห์คุณธรรม`,
-    isExternal: tableId.startsWith('ext_')
+    isExternal: tableId.startsWith('ext_'),
+    isReadyForSynergy: true
   };
 }
 

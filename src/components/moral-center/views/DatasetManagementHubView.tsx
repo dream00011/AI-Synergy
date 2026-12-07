@@ -65,6 +65,7 @@ import {
   resolveDatasetMeta,
   syncDynamicCentralPoolDatasetsToRegistry,
   reSynergizeInitiative,
+  addTableToInitiative,
   removeTableFromInitiative,
   deleteSynergyInitiative,
   type DomainId,
@@ -74,8 +75,7 @@ import {
   type ResolvedDatasetMeta
 } from '../data/domainSynergyRegistryService';
 import {
-  evaluateDataCompatibility,
-  type CompatibilityAssessmentResult,
+  evaluateMultiDatasetCompatibility,
   type InternalDatasetInput,
   type ExternalDatasetInput
 } from '../data/dataCompatibilityEvaluator';
@@ -129,6 +129,7 @@ import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfte
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
+import { SynergyCompatibilityStepsPanel } from '../components/SynergyCompatibilityStepsPanel';
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
 
@@ -236,6 +237,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [activeDomainId, setActiveDomainId] = useState<DomainId>('moral-index');
   const [activeDimensionId, setActiveDimensionId] = useState<string>('discipline');
   const [activeInitiativeId, setActiveInitiativeId] = useState<string>('syn_discipline_traffic');
+
+  // Synergy Multi-Dataset Pending Dropdown Selections & Compatibility Steps Panel Toggle
+  const [pendingInternalTableId, setPendingInternalTableId] = useState<string>('');
+  const [pendingExternalTableId, setPendingExternalTableId] = useState<string>('');
+  const [showCompatibilityStepsPanel, setShowCompatibilityStepsPanel] = useState<boolean>(false);
+
+  useEffect(() => {
+    setPendingInternalTableId('');
+    setPendingExternalTableId('');
+  }, [activeInitiativeId]);
 
   // Synergy Dashboard 3-Level Tab: 'policy' | 'driver' | 'citizen'
   const [synergyLevelTab, setSynergyLevelTab] = useState<'policy' | 'driver' | 'citizen'>('policy');
@@ -546,20 +557,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setExpandedDimensions((prev) => ({ ...prev, [dimId]: !prev[dimId] }));
   };
 
-  // Current active internal spatial table ID for the initiative (ensuring spatial table is primary baseline)
-  const currentInternalSpatialTableId = useMemo(() => {
-    if (!currentInitiative || !currentInitiative.internalTableIds || currentInitiative.internalTableIds.length === 0) {
-      if (currentDomain.domainId === 'life-capital') return 'mdc_lifecapital_regional_breakdown';
-      if (currentDomain.domainId === 'moral-credit') return 'moral_credit_provinces';
-      if (currentDomain.domainId === 'moral-lecturers') return 'moral_lecturers_provinces';
-      return 'mdc_moral_regional_breakdown';
-    }
-    const firstId = currentInitiative.internalTableIds[0];
-    if (firstId === 'mdc_moral_national_overview') return 'mdc_moral_regional_breakdown';
-    if (firstId === 'mdc_lifecapital_national_overview') return 'mdc_lifecapital_regional_breakdown';
-    return firstId;
-  }, [currentInitiative, currentDomain.domainId]);
-
   // Separate MDC Core imported datasets from External Agency datasets cleanly
   const mdcCoreImportedDatasets = useMemo(
     () => poolDatasets.filter((d) => d.category === 'mdc_core'),
@@ -693,63 +690,161 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }));
   }, [allMdcTopics, mdcCoreImportedDatasets, currentDomain.domainId]);
 
-  // Resolved datasets under current initiative
-  const internalDatasets = useMemo(() => {
-    if (!currentInitiative) return [];
-    const tableIds = currentInitiative.internalTableIds && currentInitiative.internalTableIds.length > 0
-      ? currentInitiative.internalTableIds
-      : [currentInternalSpatialTableId];
-    return tableIds.map((id) => resolveDatasetMeta(id));
-  }, [currentInitiative, currentInternalSpatialTableId]);
-
-  const externalDatasets = useMemo(() => {
-    if (!currentInitiative) return [];
-    return currentInitiative.externalTableIds.map((id) => resolveDatasetMeta(id));
+  // Resolved datasets under current initiative (supports multiple datasets on both MDC & External sides)
+  const selectedInternalTableIds = useMemo(() => {
+    if (!currentInitiative || !Array.isArray(currentInitiative.internalTableIds)) return [];
+    return currentInitiative.internalTableIds;
   }, [currentInitiative]);
 
-  // Dynamic Compatibility Evaluation (Domain-Adaptive 5D vs 6D vs Adaptive)
-  const compatibilityResult = useMemo(() => {
-    const intMeta = internalDatasets[0] || {
-      name: `ชุดข้อมูลดัชนีคุณธรรมด้าน ${currentDimension.title}`,
-      sourceType: 'DuckDB',
-      category: 'คุณธรรมหลัก',
-      columns: ['จังหวัด', 'ดัชนีคุณธรรม', 'ปี พ.ศ.']
-    };
-    const extMeta = externalDatasets[0] || {
-      name: currentInitiative?.title.split('x')[1]?.trim() || 'ชุดข้อมูลภายนอก',
-      sourceAgency: 'หน่วยงานพันธมิตร',
-      category: 'สถิติสังคม',
-      columns: ['จังหวัด', 'ค่าสถิติ', 'ปี พ.ศ.']
-    };
+  const selectedExternalTableIds = useMemo(() => {
+    if (!currentInitiative || !Array.isArray(currentInitiative.externalTableIds)) return [];
+    return currentInitiative.externalTableIds;
+  }, [currentInitiative]);
 
-    return evaluateDataCompatibility(
-      {
-        id: intMeta.id,
-        name: intMeta.name,
-        sourceType: intMeta.sourceType,
-        category: intMeta.category,
-        columns: ['จังหวัด', 'ดัชนีคุณธรรม', 'ปี พ.ศ.']
-      },
-      {
-        id: extMeta.id,
-        name: extMeta.name,
-        sourceAgency: extMeta.sourceAgency || 'หน่วยงานพันธมิตร',
-        category: extMeta.category,
-        columns: ['จังหวัด', 'ค่าสถิติ', 'ปี พ.ศ.']
-      },
+  const selectedInternalIdSet = useMemo(() => new Set(selectedInternalTableIds), [selectedInternalTableIds]);
+  const selectedExternalIdSet = useMemo(() => new Set(selectedExternalTableIds), [selectedExternalTableIds]);
+
+  const readyExternalPoolDatasets = useMemo(
+    () => externalPoolDatasets.filter((d) => d.isReadyForSynergy),
+    [externalPoolDatasets]
+  );
+
+  // Effective pending dropdown values (always point to a valid unselected dataset when available)
+  const effectivePendingInternalId = useMemo(() => {
+    const allMdcOptions = [...availableDomainSpatialTables, ...otherImportedMdcTables];
+    if (
+      pendingInternalTableId &&
+      !selectedInternalIdSet.has(pendingInternalTableId) &&
+      allMdcOptions.some((t) => t.id === pendingInternalTableId)
+    ) {
+      return pendingInternalTableId;
+    }
+    const firstUnselected = allMdcOptions.find((t) => !selectedInternalIdSet.has(t.id));
+    return firstUnselected ? firstUnselected.id : '';
+  }, [pendingInternalTableId, selectedInternalIdSet, availableDomainSpatialTables, otherImportedMdcTables]);
+
+  const effectivePendingExternalId = useMemo(() => {
+    if (
+      pendingExternalTableId &&
+      !selectedExternalIdSet.has(pendingExternalTableId) &&
+      readyExternalPoolDatasets.some((d) => d.id === pendingExternalTableId)
+    ) {
+      return pendingExternalTableId;
+    }
+    const firstUnselected = readyExternalPoolDatasets.find((d) => !selectedExternalIdSet.has(d.id));
+    return firstUnselected ? firstUnselected.id : '';
+  }, [pendingExternalTableId, selectedExternalIdSet, readyExternalPoolDatasets]);
+
+  const internalDatasets = useMemo(() => {
+    return selectedInternalTableIds.map((id) => resolveDatasetMeta(id));
+  }, [selectedInternalTableIds, poolDatasets]);
+
+  const externalDatasets = useMemo(() => {
+    return selectedExternalTableIds.map((id) => resolveDatasetMeta(id));
+  }, [selectedExternalTableIds, poolDatasets]);
+
+  // Dynamic Multi-Dataset Compatibility Evaluation (Evaluates ALL selected MDC × ALL selected External datasets)
+  const compatibilityResult = useMemo(() => {
+    const internalInputs: InternalDatasetInput[] = internalDatasets.map((meta) => ({
+      id: meta.id,
+      name: meta.name,
+      sourceType: meta.sourceType,
+      sourceAgency: meta.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
+      category: meta.category,
+      columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ดัชนีคุณธรรม', 'ปี พ.ศ.'],
+      columnCount: meta.columnCount,
+      rowCount: meta.rowCount,
+      isReadyForSynergy: meta.isReadyForSynergy !== false
+    }));
+
+    const externalInputs: ExternalDatasetInput[] = externalDatasets.map((meta) => ({
+      id: meta.id,
+      name: meta.name,
+      sourceType: meta.sourceType,
+      sourceAgency: meta.sourceAgency || 'หน่วยงานพันธมิตร',
+      category: meta.category,
+      columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ค่าสถิติ', 'ปี พ.ศ.'],
+      columnCount: meta.columnCount,
+      rowCount: meta.rowCount,
+      isReadyForSynergy: meta.isReadyForSynergy !== false
+    }));
+
+    return evaluateMultiDatasetCompatibility(
+      internalInputs,
+      externalInputs,
       currentDomain.domainId,
       currentDimension.id
     );
-  }, [currentDomain, currentDimension, currentInitiative, internalDatasets, externalDatasets]);
+  }, [currentDomain, currentDimension, internalDatasets, externalDatasets]);
+
+  // Add / Remove Dataset Handlers (Instant local + PostgreSQL sync)
+  const handleAddInternalDataset = () => {
+    if (!currentInitiative || !effectivePendingInternalId) return;
+    if (selectedInternalIdSet.has(effectivePendingInternalId)) return;
+    const updated = addTableToInitiative(currentInitiative.id, effectivePendingInternalId, false);
+    if (updated) {
+      saveSynergyInitiativeToApi(updated);
+      setDomainConfigs(getHierarchicalDomainConfigs());
+      setPendingInternalTableId('');
+      const resolved = resolveDatasetMeta(effectivePendingInternalId);
+      showToast(
+        `📍 เพิ่ม "${resolved.name}" เข้ารายการข้อมูลศูนย์คุณธรรมแล้ว (รวม ${updated.internalTableIds.length} ชุด)`
+      );
+    }
+  };
+
+  const handleRemoveInternalDataset = (tableId: string, datasetName: string) => {
+    if (!currentInitiative) return;
+    const updated = removeTableFromInitiative(currentInitiative.id, tableId, 'internal');
+    if (updated) {
+      saveSynergyInitiativeToApi(updated);
+      setDomainConfigs(getHierarchicalDomainConfigs());
+      showToast(
+        `🗑️ นำ "${datasetName}" ออกจากรายการข้อมูลศูนย์คุณธรรมแล้ว (คงเหลือ ${updated.internalTableIds.length} ชุด)`
+      );
+    }
+  };
+
+  const handleAddExternalDataset = () => {
+    if (!currentInitiative || !effectivePendingExternalId) return;
+    if (selectedExternalIdSet.has(effectivePendingExternalId)) return;
+    const updated = addTableToInitiative(currentInitiative.id, effectivePendingExternalId, true);
+    if (updated) {
+      saveSynergyInitiativeToApi(updated);
+      setDomainConfigs(getHierarchicalDomainConfigs());
+      setPendingExternalTableId('');
+      const resolved = resolveDatasetMeta(effectivePendingExternalId);
+      showToast(
+        `🔗 เพิ่ม "${resolved.name}" เข้ารายการข้อมูลภายนอกแล้ว (รวม ${updated.externalTableIds.length} ชุด)`
+      );
+    }
+  };
+
+  const handleRemoveExternalDataset = (tableId: string, datasetName: string) => {
+    if (!currentInitiative) return;
+    const updated = removeTableFromInitiative(currentInitiative.id, tableId, 'external');
+    if (updated) {
+      saveSynergyInitiativeToApi(updated);
+      setDomainConfigs(getHierarchicalDomainConfigs());
+      showToast(
+        `🗑️ นำ "${datasetName}" ออกจากรายการข้อมูลภายนอกแล้ว (คงเหลือ ${updated.externalTableIds.length} ชุด)`
+      );
+    }
+  };
 
   // Handle Re-Synergy
   const handleReSynergy = () => {
     if (!currentInitiative) return;
-    const updated = reSynergizeInitiative(currentInitiative.id);
+    if (compatibilityResult.hasMissingSide) {
+      showToast('⚠️ กรุณาเลือกชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและฝั่งข้อมูลภายนอกอย่างน้อยฝั่งละ 1 ชุดก่อนดำเนินการ Synergy');
+      return;
+    }
+    const updated = reSynergizeInitiative(currentInitiative.id, compatibilityResult.overallScore);
     if (updated) {
+      saveSynergyInitiativeToApi(updated);
       setDomainConfigs(getHierarchicalDomainConfigs());
       showToast(
-        `🔄 ประมวลผล Synergy ใหม่อีกครั้งสำเร็จ! คะแนนความเข้ากันได้อัปเดตเป็น ${updated.compatibilityScore}%`
+        `🔄 ประมวลผล Synergy สำเร็จ (${updated.internalTableIds.length} ชุดศูนย์คุณธรรม × ${updated.externalTableIds.length} ชุดภายนอก)! คะแนนความเข้ากันได้ ${updated.compatibilityScore}%`
       );
     }
   };
@@ -6443,8 +6538,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   )}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
-                  {/* Left Box: ข้อมูลของศูนย์คุณธรรม ในเชิงพื้นที่ (ตัวตั้งหลัก - Spatial Baseline) */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
+                  {/* Left Box: ข้อมูลของศูนย์คุณธรรม ในเชิงพื้นที่ (ตัวตั้งหลัก - Multi-Dataset Selection) */}
                   <div
                     style={{
                       padding: '20px',
@@ -6459,61 +6554,205 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     }}
                   >
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
                           <Compass size={14} color="#0284c7" />
                           📍 ข้อมูลของศูนย์คุณธรรม ในเชิงพื้นที่ (ตัวตั้งหลัก)
                         </span>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', background: '#bae6fd', padding: '3px 8px', borderRadius: '8px' }}>
-                          🗺️ 77 จังหวัด / ภูมิภาค
+                          🗺️ 77 จังหวัด / ภูมิภาค • เลือกแล้ว {internalDatasets.length} ชุด
                         </span>
                       </div>
 
                       <div style={{ fontSize: '12px', color: '#0369a1', marginBottom: '8px', fontWeight: 600 }}>
-                        เลือกตารางข้อมูลเชิงพื้นที่ของศูนย์เพื่อใช้เป็นตัวตั้งในการจับคู่ Synergy:
+                        เลือกตารางข้อมูลเชิงพื้นที่ของศูนย์คุณธรรมจาก Drop Down แล้วกดปุ่ม <strong>+ เลือก</strong> (เพิ่มได้หลายชุดข้อมูล):
                       </div>
 
-                      <select
-                        value={currentInternalSpatialTableId}
-                        onChange={(e) => {
-                          const selectedTableId = e.target.value;
-                          currentInitiative.internalTableIds = [selectedTableId];
-                          reSynergizeInitiative(currentInitiative.id);
-                          saveSynergyInitiativeToApi(currentInitiative);
-                          setDomainConfigs(getHierarchicalDomainConfigs());
-                          const resolved = resolveDatasetMeta(selectedTableId);
-                          showToast(`📍 กำหนด "${resolved.name}" เป็นข้อมูลเชิงพื้นที่ตัวตั้งหลักแล้ว`);
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '10px 14px',
-                          borderRadius: '10px',
-                          border: '1.5px solid #0284c7',
-                          background: '#ffffff',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          color: '#0f172a',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <optgroup label={`🏛️ ชุดข้อมูลหลักในโดเมนนี้ (${availableDomainSpatialTables.length} ตาราง)`}>
-                          {availableDomainSpatialTables.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.id.includes('regional') ? '📍 [เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '📍 [เชิงพื้นที่] '}
-                              {t.name} ({t.rowCount} แถว • {t.engine})
+                      {/* Dropdown + Add Button Row */}
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
+                        <select
+                          aria-label="เลือกชุดข้อมูลศูนย์คุณธรรมสำหรับ Synergy"
+                          value={effectivePendingInternalId}
+                          onChange={(e) => setPendingInternalTableId(e.target.value)}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1.5px solid #0284c7',
+                            background: '#ffffff',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            color: '#0f172a',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {!effectivePendingInternalId && (
+                            <option value="" disabled>
+                              -- เลือกครบทุกชุดข้อมูลศูนย์คุณธรรมแล้ว --
                             </option>
-                          ))}
-                        </optgroup>
-                        {otherImportedMdcTables.length > 0 && (
-                          <optgroup label={`✨ ชุดข้อมูลศูนย์คุณธรรมที่นำเข้าเพิ่มเติมจากหัวข้ออื่น (${otherImportedMdcTables.length} ตาราง)`}>
-                            {otherImportedMdcTables.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                [{t.topicTitle}] {t.name} ({t.rowCount} แถว • {t.engine})
-                              </option>
-                            ))}
+                          )}
+                          <optgroup label={`🏛️ ชุดข้อมูลหลักในโดเมนนี้ (${availableDomainSpatialTables.length} ตาราง)`}>
+                            {availableDomainSpatialTables.map((t) => {
+                              const isPicked = selectedInternalIdSet.has(t.id);
+                              return (
+                                <option key={t.id} value={t.id} disabled={isPicked}>
+                                  {isPicked ? '✓ เลือกแล้ว — ' : ''}
+                                  {t.id.includes('regional') ? '📍 [เชิงพื้นที่ 77 จังหวัด - ตัวตั้งหลัก] ' : '📍 [เชิงพื้นที่] '}
+                                  {t.name} ({t.rowCount} แถว • {t.engine})
+                                </option>
+                              );
+                            })}
                           </optgroup>
+                          {otherImportedMdcTables.length > 0 && (
+                            <optgroup label={`✨ ชุดข้อมูลศูนย์คุณธรรมที่นำเข้าเพิ่มเติมจากหัวข้ออื่น (${otherImportedMdcTables.length} ตาราง)`}>
+                              {otherImportedMdcTables.map((t) => {
+                                const isPicked = selectedInternalIdSet.has(t.id);
+                                return (
+                                  <option key={t.id} value={t.id} disabled={isPicked}>
+                                    {isPicked ? '✓ เลือกแล้ว — ' : ''}
+                                    [{t.topicTitle}] {t.name} ({t.rowCount} แถว • {t.engine})
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          )}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={handleAddInternalDataset}
+                          disabled={!effectivePendingInternalId}
+                          style={{
+                            padding: '10px 16px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            background: effectivePendingInternalId
+                              ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)'
+                              : '#94a3b8',
+                            color: '#ffffff',
+                            fontSize: '13px',
+                            fontWeight: 800,
+                            cursor: effectivePendingInternalId ? 'pointer' : 'not-allowed',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                            boxShadow: effectivePendingInternalId ? '0 2px 8px rgba(2, 132, 199, 0.25)' : 'none'
+                          }}
+                          title="เพิ่มชุดข้อมูลศูนย์คุณธรรมที่เลือกลงรายการ Synergy"
+                        >
+                          <Plus size={15} />
+                          <span>เลือก</span>
+                        </button>
+                      </div>
+
+                      {/* Selected MDC Datasets List (1-Column Vertical Stack) */}
+                      <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#0369a1', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>รายการชุดข้อมูลศูนย์คุณธรรมที่เลือกไว้ ({internalDatasets.length} ชุด)</span>
+                          {internalDatasets.length > 0 && (
+                            <span style={{ fontSize: '10px', fontWeight: 700, color: '#0284c7' }}>
+                              ชุดที่ 1 = ตัวตั้งหลักเชิงพื้นที่
+                            </span>
+                          )}
+                        </div>
+
+                        {internalDatasets.length === 0 ? (
+                          <div
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              background: '#fef2f2',
+                              border: '1px dashed #fca5a5',
+                              color: '#b91c1c',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px'
+                            }}
+                          >
+                            <AlertTriangle size={15} color="#dc2626" style={{ flexShrink: 0 }} />
+                            <span>ยังไม่ได้เลือกชุดข้อมูลศูนย์คุณธรรม กรุณาเลือกจาก Drop Down และกดปุ่ม <strong>+ เลือก</strong> อย่างน้อย 1 ชุดก่อน Synergy</span>
+                          </div>
+                        ) : (
+                          internalDatasets.map((ds, idx) => (
+                            <div
+                              key={ds.id}
+                              style={{
+                                padding: '9px 12px',
+                                borderRadius: '10px',
+                                background: '#ffffff',
+                                border: idx === 0 ? '1.5px solid #0284c7' : '1px solid #bae6fd',
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                boxShadow: '0 1px 4px rgba(2, 132, 199, 0.06)'
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      color: '#0369a1',
+                                      background: '#e0f2fe',
+                                      padding: '1px 6px',
+                                      borderRadius: '6px'
+                                    }}
+                                  >
+                                    #{idx + 1}
+                                  </span>
+                                  {idx === 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: '10px',
+                                        fontWeight: 800,
+                                        color: '#ffffff',
+                                        background: '#0284c7',
+                                        padding: '1px 7px',
+                                        borderRadius: '6px'
+                                      }}
+                                    >
+                                      ตัวตั้งหลัก
+                                    </span>
+                                  )}
+                                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', lineHeight: 1.35 }}>
+                                    {ds.name}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#475569', marginTop: '3px' }}>
+                                  หน่วยงาน: <strong>{ds.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)'}</strong> • {ds.rowCount.toLocaleString()} แถว • {ds.columnCount} คอลัมน์ • {ds.sourceType}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveInternalDataset(ds.id, ds.name)}
+                                title={`นำ "${ds.name}" ออกจากรายการ`}
+                                style={{
+                                  padding: '4px 7px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #fecaca',
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))
                         )}
-                      </select>
+                      </div>
                     </div>
 
                     <div style={{ fontSize: '12px', color: '#0369a1', borderTop: '1px solid #bae6fd', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
@@ -6524,7 +6763,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </div>
                   </div>
 
-                  {/* Right Box: External Dataset Selector Box */}
+                  {/* Right Box: External Dataset Multi-Selector Box */}
                   <div
                     style={{
                       padding: '20px',
@@ -6539,58 +6778,199 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     }}
                   >
                     <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
                         <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>
                           <Globe size={14} color="#059669" />
                           🌐 ข้อมูลภายนอกที่นำมา Synergy (ตัวเทียบเคียง)
                         </span>
                         <span style={{ fontSize: '11px', fontWeight: 700, color: '#059669', background: '#d1fae5', padding: '3px 8px', borderRadius: '8px' }}>
-                          🔒 เฉพาะ Ready for Synergy ({readyCount} ชุด)
+                          🔒 Ready for Synergy ({readyCount} ชุด) • เลือกแล้ว {externalDatasets.length} ชุด
                         </span>
                       </div>
 
                       <div style={{ fontSize: '12px', color: '#475569', marginBottom: '8px', fontWeight: 600 }}>
-                        เลือกชุดข้อมูลสถิติภายนอกที่ผ่านการ Cleansing เพื่อเทียบเคียงในมิติพื้นที่เดียวกัน:
+                        เลือกชุดข้อมูลสถิติภายนอกที่ผ่านการ Cleansing จาก Drop Down แล้วกดปุ่ม <strong>+ เลือก</strong> (เพิ่มได้หลายชุดข้อมูล):
                       </div>
 
-                      <select
-                        value={currentInitiative.externalTableIds[0] || ''}
-                        onChange={(e) => {
-                          const selectedId = e.target.value;
-                          const selectedDs = externalPoolDatasets.find((d) => d.id === selectedId);
-                          if (selectedDs) {
-                            currentInitiative.externalTableIds = [selectedId];
-                            currentInitiative.title = `${currentDimension.title} x ${selectedDs.name.replace(/สถิติ|\(.*\)/g, '').trim()}`;
-                            reSynergizeInitiative(currentInitiative.id);
-                            saveSynergyInitiativeToApi(currentInitiative);
-                            setDomainConfigs(getHierarchicalDomainConfigs());
-                            showToast(`🔗 สลับจับคู่กับ "${selectedDs.name}" และประเมินความเข้ากันได้ใหม่แล้ว`);
-                          }
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '10px 14px',
-                          borderRadius: '10px',
-                          border: '1.5px solid #059669',
-                          background: '#ffffff',
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          color: '#0f172a',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        {externalPoolDatasets
-                          .filter((d) => d.isReadyForSynergy)
-                          .map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name} ({d.sourceAgency})
+                      {/* Dropdown + Add Button Row */}
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch' }}>
+                        <select
+                          aria-label="เลือกชุดข้อมูลภายนอกสำหรับ Synergy"
+                          value={effectivePendingExternalId}
+                          onChange={(e) => setPendingExternalTableId(e.target.value)}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            border: '1.5px solid #059669',
+                            background: '#ffffff',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            color: '#0f172a',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {!effectivePendingExternalId && (
+                            <option value="" disabled>
+                              -- เลือกครบทุกชุดข้อมูลภายนอกที่พร้อมใช้แล้ว --
                             </option>
-                          ))}
-                      </select>
+                          )}
+                          {readyExternalPoolDatasets.map((d) => {
+                            const isPicked = selectedExternalIdSet.has(d.id);
+                            return (
+                              <option key={d.id} value={d.id} disabled={isPicked}>
+                                {isPicked ? '✓ เลือกแล้ว — ' : ''}
+                                {d.name} ({d.sourceAgency})
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={handleAddExternalDataset}
+                          disabled={!effectivePendingExternalId}
+                          style={{
+                            padding: '10px 16px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            background: effectivePendingExternalId
+                              ? 'linear-gradient(135deg, #059669 0%, #047857 100%)'
+                              : '#94a3b8',
+                            color: '#ffffff',
+                            fontSize: '13px',
+                            fontWeight: 800,
+                            cursor: effectivePendingExternalId ? 'pointer' : 'not-allowed',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                            boxShadow: effectivePendingExternalId ? '0 2px 8px rgba(5, 150, 105, 0.25)' : 'none'
+                          }}
+                          title="เพิ่มชุดข้อมูลภายนอกที่เลือกลงรายการ Synergy"
+                        >
+                          <Plus size={15} />
+                          <span>เลือก</span>
+                        </button>
+                      </div>
+
+                      {/* Selected External Datasets List (1-Column Vertical Stack) */}
+                      <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 800, color: '#047857', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>รายการชุดข้อมูลภายนอกที่เลือกไว้ ({externalDatasets.length} ชุด)</span>
+                          {externalDatasets.length > 0 && (
+                            <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669' }}>
+                              ✓ ผ่านเกณฑ์ Ready for Synergy
+                            </span>
+                          )}
+                        </div>
+
+                        {externalDatasets.length === 0 ? (
+                          <div
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              background: '#fef2f2',
+                              border: '1px dashed #fca5a5',
+                              color: '#b91c1c',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px'
+                            }}
+                          >
+                            <AlertTriangle size={15} color="#dc2626" style={{ flexShrink: 0 }} />
+                            <span>ยังไม่ได้เลือกชุดข้อมูลภายนอก กรุณาเลือกจาก Drop Down และกดปุ่ม <strong>+ เลือก</strong> อย่างน้อย 1 ชุดก่อน Synergy</span>
+                          </div>
+                        ) : (
+                          externalDatasets.map((ds, idx) => (
+                            <div
+                              key={ds.id}
+                              style={{
+                                padding: '9px 12px',
+                                borderRadius: '10px',
+                                background: '#ffffff',
+                                border: '1px solid #a7f3d0',
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                boxShadow: '0 1px 4px rgba(5, 150, 105, 0.05)'
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      color: '#047857',
+                                      background: '#d1fae5',
+                                      padding: '1px 6px',
+                                      borderRadius: '6px'
+                                    }}
+                                  >
+                                    #{idx + 1}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      color: '#065f46',
+                                      background: '#ecfdf5',
+                                      border: '1px solid #a7f3d0',
+                                      padding: '1px 7px',
+                                      borderRadius: '6px'
+                                    }}
+                                  >
+                                    ตัวเทียบเคียง
+                                  </span>
+                                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', lineHeight: 1.35 }}>
+                                    {ds.name}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#475569', marginTop: '3px' }}>
+                                  หน่วยงาน: <strong>{ds.sourceAgency || 'หน่วยงานภายนอก'}</strong> • {ds.rowCount.toLocaleString()} แถว • {ds.columnCount} คอลัมน์
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveExternalDataset(ds.id, ds.name)}
+                                title={`นำ "${ds.name}" ออกจากรายการ`}
+                                style={{
+                                  padding: '4px 7px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #fecaca',
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
                     </div>
 
                     <div style={{ fontSize: '12px', color: '#64748b', borderTop: '1px solid #e2e8f0', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
-                      <span>หน่วยงาน: <strong>{externalDatasets[0]?.sourceAgency || 'หน่วยงานภายนอก'}</strong></span>
+                      <span>
+                        หน่วยงานภาคีที่เชื่อมโยง:{' '}
+                        <strong>
+                          {externalDatasets.length > 0
+                            ? `${new Set(externalDatasets.map((d) => d.sourceAgency || 'หน่วยงานภายนอก')).size} หน่วยงาน`
+                            : 'ยังไม่ได้เลือก'}
+                        </strong>
+                      </span>
                       <span style={{ color: '#059669', fontWeight: 700 }}>
                         ความสมบูรณ์: <strong>100% (ครอบคลุม 77 จว.)</strong>
                       </span>
@@ -6600,22 +6980,29 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   {/* Spatial Synergy Connection Banner */}
                   <div
                     style={{
-                      background: 'linear-gradient(135deg, #0284c7 0%, #059669 100%)',
+                      background: compatibilityResult.hasMissingSide
+                        ? 'linear-gradient(135deg, #d97706 0%, #dc2626 100%)'
+                        : 'linear-gradient(135deg, #0284c7 0%, #059669 100%)',
                       color: '#ffffff',
                       padding: '8px 16px',
                       borderRadius: '12px',
-                      fontSize: '11px',
+                      fontSize: '11.5px',
                       fontWeight: 800,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '8px',
                       gridColumn: '1 / -1',
-                      boxShadow: '0 2px 8px rgba(2, 132, 199, 0.2)'
+                      boxShadow: '0 2px 8px rgba(2, 132, 199, 0.2)',
+                      textAlign: 'center'
                     }}
                   >
-                    <Repeat size={14} />
-                    <span>⚡ มิติการจับคู่ SYNERGY: ข้อมูลเชิงพื้นที่ 77 จังหวัดของศูนย์คุณธรรม (ตัวตั้ง) ➔ เทียบเคียงมิติพื้นที่กับ ข้อมูลสถิติภายนอก (ตัวเทียบ)</span>
+                    <Repeat size={14} style={{ flexShrink: 0 }} />
+                    <span>
+                      {compatibilityResult.hasMissingSide
+                        ? `⚠️ รอจับคู่ชุดข้อมูลให้ครบทั้ง 2 ฝั่ง (ปัจจุบัน: ศูนย์คุณธรรม ${internalDatasets.length} ชุด • ข้อมูลภายนอก ${externalDatasets.length} ชุด)`
+                        : `⚡ มิติการจับคู่ SYNERGY: ข้อมูลศูนย์คุณธรรม ${internalDatasets.length} ชุด (ตัวตั้งหลัก 77 จังหวัด) ➔ เทียบเคียงกับ ข้อมูลสถิติภายนอก ${externalDatasets.length} ชุด (รวม ${compatibilityResult.totalPairCount} คู่ความสัมพันธ์)`}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -6632,7 +7019,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <span
                         style={{
                           fontSize: '12px',
@@ -6646,7 +7033,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         {compatibilityResult.domainTitle}
                       </span>
                       <span style={{ fontSize: '13px', color: '#64748b' }}>
-                        ตรวจความเข้ากันได้แบบจำเพาะ {compatibilityResult.dimensionCount} มิติ
+                        ตรวจความเข้ากันได้แบบจำเพาะ {compatibilityResult.dimensionCount} มิติ • ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ภายนอก {compatibilityResult.externalCount} ชุด
                       </span>
                     </div>
                     <h3 style={{ margin: '6px 0 0 0', fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
@@ -6654,8 +7041,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </h3>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ textAlign: 'right' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div style={{ textAlign: 'right', marginRight: '4px' }}>
                       <div style={{ fontSize: '11px', color: '#64748b' }}>คะแนนความพร้อมรวม</div>
                       <div style={{ fontSize: '24px', fontWeight: 800, color: compatibilityResult.statusColor }}>
                         {compatibilityResult.overallScore}%
@@ -6663,17 +7050,49 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     </div>
 
                     <button
-                      onClick={handleReSynergy}
+                      type="button"
+                      aria-expanded={showCompatibilityStepsPanel}
+                      onClick={() => setShowCompatibilityStepsPanel((prev) => !prev)}
                       style={{
-                        background: 'linear-gradient(135deg, #0284c7, #0369a1)',
+                        background: showCompatibilityStepsPanel
+                          ? 'linear-gradient(135deg, #4338ca, #4f46e5)'
+                          : '#eef2ff',
+                        color: showCompatibilityStepsPanel ? '#ffffff' : '#3730a3',
+                        border: showCompatibilityStepsPanel ? '1.5px solid #4338ca' : '1.5px solid #c7d2fe',
+                        padding: '10px 16px',
+                        borderRadius: '10px',
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        boxShadow: showCompatibilityStepsPanel ? '0 3px 10px rgba(79, 70, 229, 0.25)' : 'none',
+                        transition: 'all 0.16s ease'
+                      }}
+                      title="แสดงขั้นตอนการตรวจสอบความเข้ากันของข้อมูล 5 ขั้นตอน (ฝั่งศูนย์คุณธรรมและข้อมูลภายนอก)"
+                    >
+                      <ShieldCheck size={15} />
+                      <span>ตรวจสอบความเข้ากันของข้อมูล</span>
+                      {showCompatibilityStepsPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleReSynergy}
+                      disabled={compatibilityResult.hasMissingSide}
+                      style={{
+                        background: compatibilityResult.hasMissingSide
+                          ? '#94a3b8'
+                          : 'linear-gradient(135deg, #0284c7, #0369a1)',
                         color: '#ffffff',
                         border: 'none',
                         padding: '10px 18px',
                         borderRadius: '10px',
                         fontSize: '13px',
                         fontWeight: 700,
-                        cursor: 'pointer',
-                        display: 'flex',
+                        cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '6px'
                       }}
@@ -6684,7 +7103,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   </div>
                 </div>
 
-                {/* Specific Dimensions Grid */}
+                {/* Specific Dimensions Grid (Preserved Summary Cards) */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                   {compatibilityResult.evaluatedDimensionsList.map((dim) => (
                     <div
@@ -6702,7 +7121,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                         <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>{dim.thaiLabel}</span>
-                        <span style={{ fontSize: '12px', fontWeight: 800, color: '#0284c7' }}>{dim.score}%</span>
+                        <span style={{ fontSize: '12px', fontWeight: 800, color: compatibilityResult.hasMissingSide ? '#dc2626' : '#0284c7' }}>
+                          {dim.score}%
+                        </span>
                       </div>
                       <div style={{ fontSize: '11px', color: '#64748b', lineHeight: '1.4' }}>{dim.summary}</div>
                     </div>
@@ -6713,20 +7134,40 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   style={{
                     padding: '12px 16px',
                     borderRadius: '10px',
-                    background: '#f0fdf4',
-                    border: '1px solid #bbf7d0',
+                    background: compatibilityResult.hasMissingSide ? '#fef2f2' : '#f0fdf4',
+                    border: compatibilityResult.hasMissingSide ? '1px solid #fecaca' : '1px solid #bbf7d0',
                     fontSize: '12px',
-                    color: '#166534',
+                    color: compatibilityResult.hasMissingSide ? '#991b1b' : '#166534',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '8px'
                   }}
                 >
-                  <CheckCircle2 size={16} color="#16a34a" />
+                  {compatibilityResult.hasMissingSide ? (
+                    <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
+                  )}
                   <span>
-                    <strong>ข้อสรุปความพร้อม:</strong> ข้อมูลมีความเข้ากันได้ระดับ <strong>{compatibilityResult.statusBadge}</strong> (อัตราการจับคู่พื้นที่ 77 จังหวัดสำเร็จ {compatibilityResult.innerJoinMatchRate}%) ข้อมูลพร้อมนำไปแสดงผลบน Dashboard 3 ระดับอย่างสมบูรณ์
+                    {compatibilityResult.hasMissingSide ? (
+                      <>
+                        <strong>ยังไม่พร้อมสำหรับการ Synergy:</strong> กรุณาเลือกชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและฝั่งข้อมูลภายนอกอย่างน้อยฝั่งละ 1 ชุด แล้วกดปุ่ม <strong>ตรวจสอบความเข้ากันของข้อมูล</strong> เพื่อดูขั้นตอนการตรวจสอบรายชุดข้อมูล
+                      </>
+                    ) : (
+                      <>
+                        <strong>ข้อสรุปความพร้อม:</strong> ข้อมูลที่เลือกทั้งหมด (<strong>ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด</strong>) มีความเข้ากันได้ระดับ <strong>{compatibilityResult.statusBadge}</strong> (อัตราการจับคู่พื้นที่ 77 จังหวัดสำเร็จ {compatibilityResult.innerJoinMatchRate}%) ข้อมูลพร้อมนำไปแสดงผลบน Dashboard 3 ระดับอย่างสมบูรณ์
+                      </>
+                    )}
                   </span>
                 </div>
+
+                {/* Inline Expandable 5-Step Data Compatibility Taskbar Panel */}
+                {showCompatibilityStepsPanel && (
+                  <SynergyCompatibilityStepsPanel
+                    result={compatibilityResult}
+                    onClose={() => setShowCompatibilityStepsPanel(false)}
+                  />
+                )}
               </div>
 
               {/* SECTION 2: SYNERGY DASHBOARD 3 STAKEHOLDER LEVELS */}
