@@ -128,7 +128,7 @@ export const THAILAND_77_PROVINCES = [
 export function evaluateDataCompatibility(
   internalData: InternalDatasetInput,
   externalData: ExternalDatasetInput,
-  domainId?: 'moral-index' | 'life-capital' | 'moral-credit' | 'moral-lecturers',
+  domainId?: string,
   dimensionId?: string
 ): CompatibilityAssessmentResult {
   const intName = (internalData.name || '').toLowerCase();
@@ -722,7 +722,7 @@ function scoreToStatus(score: number): AssessmentDimensionResult['status'] {
 export function evaluateMultiDatasetCompatibility(
   internalDatasets: InternalDatasetInput[],
   externalDatasets: ExternalDatasetInput[],
-  domainId?: 'moral-index' | 'life-capital' | 'moral-credit' | 'moral-lecturers',
+  domainId?: string,
   dimensionId?: string
 ): MultiDatasetCompatibilityResult {
   const internalCount = internalDatasets.length;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -9,12 +9,16 @@ import {
   X,
   Compass,
   Globe,
-  ShieldCheck
+  ShieldCheck,
+  Loader2,
+  Layers
 } from 'lucide-react';
 import type { MultiDatasetCompatibilityResult } from '../data/dataCompatibilityEvaluator';
 
 interface SynergyCompatibilityStepsPanelProps {
   result: MultiDatasetCompatibilityResult;
+  runTriggerKey?: number;
+  onRunComplete?: () => void;
   onClose?: () => void;
 }
 
@@ -22,9 +26,90 @@ type StepDetailTab = 'actions' | 'output';
 
 export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsPanelProps> = ({
   result,
+  runTriggerKey = 0,
+  onRunComplete,
   onClose
 }) => {
   const [openStepPanels, setOpenStepPanels] = useState<Record<number, StepDetailTab | null>>({});
+  const [stepProgressMap, setStepProgressMap] = useState<Record<number, number>>({});
+  const [activeRunningStep, setActiveRunningStep] = useState<number | null>(null);
+  const [isRunCompleted, setIsRunCompleted] = useState<boolean>(false);
+  const onRunCompleteRef = useRef(onRunComplete);
+  onRunCompleteRef.current = onRunComplete;
+
+  // Sequential animated progress bar across all 5 compatibility steps (mirrors SixStepUploadPipelineCard)
+  useEffect(() => {
+    let cancelled = false;
+    const steps = result.steps || [];
+    if (steps.length === 0) {
+      setIsRunCompleted(true);
+      setActiveRunningStep(null);
+      return;
+    }
+
+    setOpenStepPanels({});
+    setIsRunCompleted(false);
+    const initial: Record<number, number> = {};
+    for (const st of steps) initial[st.stepNumber] = 0;
+    setStepProgressMap(initial);
+
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+
+    steps.forEach((st, idx) => {
+      const startDelay = idx * 240;
+      const midDelay = startDelay + 110;
+      const doneDelay = startDelay + 220;
+
+      timers.push(
+        setTimeout(() => {
+          if (cancelled) return;
+          setActiveRunningStep(st.stepNumber);
+          setStepProgressMap((prev) => ({
+            ...prev,
+            [st.stepNumber]: Math.max(18, Math.round(st.score * 0.45))
+          }));
+        }, startDelay)
+      );
+
+      timers.push(
+        setTimeout(() => {
+          if (cancelled) return;
+          setStepProgressMap((prev) => ({
+            ...prev,
+            [st.stepNumber]: Math.max(50, Math.round(st.score * 0.82))
+          }));
+        }, midDelay)
+      );
+
+      timers.push(
+        setTimeout(() => {
+          if (cancelled) return;
+          setStepProgressMap((prev) => ({
+            ...prev,
+            [st.stepNumber]: st.score
+          }));
+          if (idx === steps.length - 1) {
+            setActiveRunningStep(null);
+            setIsRunCompleted(true);
+            onRunCompleteRef.current?.();
+          }
+        }, doneDelay)
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [runTriggerKey, result.internalCount, result.externalCount, result.overallScore]);
+
+  const completedStepsCount = result.steps.filter(
+    (st) => (stepProgressMap[st.stepNumber] ?? 0) >= st.score && (isRunCompleted || activeRunningStep === null || st.stepNumber < activeRunningStep)
+  ).length;
+  const overallRunPercent = isRunCompleted
+    ? 100
+    : Math.min(99, Math.round((completedStepsCount / Math.max(1, result.steps.length)) * 100));
+  const hasAnyOpenPanel = Object.values(openStepPanels).some(Boolean);
 
   const toggleStepDetailPanel = (stepNumber: number, tab: StepDetailTab) => {
     setOpenStepPanels((prev) => ({
@@ -72,119 +157,205 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
         gap: '14px'
       }}
     >
-      {/* Header Bar */}
+      {/* Top Animated Overall Progress Banner (Identical to SixStepUploadPipelineCard) */}
       <div
         style={{
+          padding: '14px 16px',
+          borderRadius: '12px',
+          background: isRunCompleted
+            ? result.hasMissingSide
+              ? 'linear-gradient(135deg, #fef2f2 0%, #fff1f2 100%)'
+              : 'linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%)'
+            : 'linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%)',
+          border: isRunCompleted
+            ? result.hasMissingSide
+              ? '1px solid #fecaca'
+              : '1px solid #a7f3d0'
+            : '1px solid #bfdbfe',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '10px',
-          paddingBottom: '12px',
-          borderBottom: '1px solid #e2e8f0'
+          flexDirection: 'column',
+          gap: '10px'
         }}
       >
-        <div>
-          <div
-            style={{
-              fontSize: '14px',
-              fontWeight: 800,
-              color: '#0f172a',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '7px'
-            }}
-          >
-            <ShieldCheck size={17} color="#0284c7" />
-            <span>ขั้นตอนการตรวจสอบความเข้ากันของข้อมูล (5 ขั้นตอนมาตรฐานสำหรับ Synergy)</span>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {!isRunCompleted ? (
+              <Loader2 size={18} color="#2563eb" className="spin" />
+            ) : result.hasMissingSide ? (
+              <AlertTriangle size={18} color="#dc2626" />
+            ) : (
+              <Layers size={18} color="#059669" />
+            )}
+            <div>
+              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+                {!isRunCompleted
+                  ? `กำลังตรวจสอบความเข้ากันได้ของข้อมูล 5 ขั้นตอน... (ขั้นที่ ${activeRunningStep ?? 1}/${result.steps.length})`
+                  : `สรุปผลการตรวจสอบความเข้ากันได้ของข้อมูลครบทั้ง ${result.steps.length} ขั้นตอน (สิ่งที่ดำเนินการ → ผลลัพธ์ที่ได้)`}
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                กดปุ่ม <strong>ดำเนินการ</strong> เพื่อดูเกณฑ์และขั้นตอนตรวจสอบ หรือกด <strong>ผลลัพธ์</strong> เพื่อดูผลลัพธ์ที่ตรวจสอบจริงของแต่ละขั้นตอน
+              </div>
+            </div>
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-            กดปุ่ม <strong>ดำเนินการ</strong> เพื่อดูเกณฑ์และขั้นตอนตรวจทั้งฝั่งศูนย์คุณธรรมและข้อมูลภายนอก หรือกด <strong>ผลลัพธ์</strong> เพื่อดูผลการตรวจจริงรายชุดข้อมูล
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: '#0369a1',
+                background: '#e0f2fe',
+                border: '1px solid #bae6fd',
+                padding: '3px 9px',
+                borderRadius: '999px'
+              }}
+            >
+              🏛️ ศูนย์คุณธรรม {result.internalCount} ชุด
+            </span>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: '#047857',
+                background: '#d1fae5',
+                border: '1px solid #a7f3d0',
+                padding: '3px 9px',
+                borderRadius: '999px'
+              }}
+            >
+              🌐 ข้อมูลภายนอก {result.externalCount} ชุด
+            </span>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: isRunCompleted ? result.statusColor : '#1d4ed8',
+                background: '#ffffff',
+                border: '1px solid #cbd5e1',
+                padding: '3px 10px',
+                borderRadius: '999px'
+              }}
+            >
+              {isRunCompleted
+                ? `คะแนนความเข้ากันได้รวม ${result.overallScore}% (${result.statusBadge})`
+                : `คืบหน้า ${overallRunPercent}%`}
+            </span>
+            {hasAnyOpenPanel && (
+              <button
+                type="button"
+                onClick={() => setOpenStepPanels({})}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#475569',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <ChevronUp size={13} />
+                <span>พับทั้งหมด</span>
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#475569',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+                title="ซ่อนแผงขั้นตอนการตรวจสอบความเข้ากันของข้อมูล"
+              >
+                <X size={12} />
+                <span>ซ่อน</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span
+        {/* Overall Progress Bar */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div
             style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: '#0369a1',
-              background: '#e0f2fe',
-              border: '1px solid #bae6fd',
-              padding: '3px 9px',
-              borderRadius: '999px'
+              flex: 1,
+              height: '9px',
+              borderRadius: '999px',
+              background: '#e2e8f0',
+              overflow: 'hidden'
             }}
           >
-            🏛️ ศูนย์คุณธรรม {result.internalCount} ชุด
-          </span>
-          <span
-            style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: '#047857',
-              background: '#d1fae5',
-              border: '1px solid #a7f3d0',
-              padding: '3px 9px',
-              borderRadius: '999px'
-            }}
-          >
-            🌐 ข้อมูลภายนอก {result.externalCount} ชุด
-          </span>
-          <span
-            style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: '#4338ca',
-              background: '#eef2ff',
-              border: '1px solid #c7d2fe',
-              padding: '3px 9px',
-              borderRadius: '999px'
-            }}
-          >
-            🔗 ตรวจครบ {result.totalPairCount} คู่ความสัมพันธ์
-          </span>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
+            <div
               style={{
-                padding: '4px 10px',
-                borderRadius: '8px',
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                color: '#475569',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px'
+                width: `${overallRunPercent}%`,
+                height: '100%',
+                borderRadius: '999px',
+                background: isRunCompleted
+                  ? result.hasMissingSide
+                    ? 'linear-gradient(90deg, #ef4444, #dc2626)'
+                    : 'linear-gradient(90deg, #10b981, #059669)'
+                  : 'linear-gradient(90deg, #3b82f6, #2563eb)',
+                transition: 'width 0.22s ease'
               }}
-              title="ซ่อนแผงขั้นตอนการตรวจสอบความเข้ากันของข้อมูล"
-            >
-              <X size={12} />
-              <span>ซ่อน</span>
-            </button>
-          )}
+            />
+          </div>
+          <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0f172a', minWidth: '42px', textAlign: 'right' }}>
+            {overallRunPercent}%
+          </span>
         </div>
       </div>
 
-      {/* 5-Step Fixed-Grid Taskbar List (Matches Repository Data Prep Taskbar Design) */}
+      {/* 5-Step Fixed-Grid Taskbar List (Matches Repository 6-Step Data Prep Taskbar Design) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {result.steps.map((s) => {
-          const activePanel = openStepPanels[s.stepNumber] || null;
+          const displayedPct = isRunCompleted ? s.score : (stepProgressMap[s.stepNumber] ?? 0);
+          const isStepRunning = !isRunCompleted && activeRunningStep === s.stepNumber;
+          const isStepFinished = isRunCompleted || (activeRunningStep !== null && s.stepNumber < activeRunningStep);
+          const activePanel = isStepFinished ? openStepPanels[s.stepNumber] || null : null;
           const isActionsOpen = activePanel === 'actions';
           const isOutputOpen = activePanel === 'output';
-          const theme = getScoreTheme(s.score);
+          const theme = isStepFinished ? getScoreTheme(s.score) : {
+            gradient: 'linear-gradient(90deg, #3b82f6 0%, #2563eb 100%)',
+            text: '#1d4ed8',
+            bg: '#eff6ff',
+            border: '#bfdbfe'
+          };
 
           return (
             <div
               key={s.key}
               style={{
                 borderRadius: '11px',
-                border: activePanel ? '1.5px solid #94a3b8' : '1px solid #e2e8f0',
+                border: activePanel
+                  ? '1.5px solid #93c5fd'
+                  : isStepRunning
+                    ? '1.5px solid #38bdf8'
+                    : '1px solid #e2e8f0',
                 background: '#ffffff',
                 overflow: 'hidden',
+                boxShadow: activePanel ? '0 3px 12px rgba(2, 132, 199, 0.08)' : '0 1px 2px rgba(15, 23, 42, 0.02)',
                 transition: 'all 0.16s ease'
               }}
             >
@@ -201,10 +372,33 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
               >
                 {/* Left: Step Title */}
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', lineHeight: 1.35 }}>
-                    {s.title}
+                  <div
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      color: isStepFinished ? '#0f172a' : isStepRunning ? '#0369a1' : '#64748b',
+                      lineHeight: 1.35,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    {isStepRunning ? (
+                      <Loader2 size={14} color="#2563eb" className="spin" style={{ flexShrink: 0 }} />
+                    ) : isStepFinished ? (
+                      s.score >= 85 ? (
+                        <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
+                      ) : s.score >= 65 ? (
+                        <AlertTriangle size={14} color="#d97706" style={{ flexShrink: 0 }} />
+                      ) : (
+                        <XCircle size={14} color="#dc2626" style={{ flexShrink: 0 }} />
+                      )
+                    ) : (
+                      <ShieldCheck size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
+                    )}
+                    <span>{s.title}</span>
                   </div>
-                  <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px' }}>
+                  <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px', paddingLeft: '20px' }}>
                     {s.englishTitle}
                   </div>
                 </div>
@@ -226,15 +420,15 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
                       background: '#e2e8f0',
                       overflow: 'hidden'
                     }}
-                    title={`คะแนนความเข้ากันได้ขั้นตอนที่ ${s.stepNumber}: ${s.score}%`}
+                    title={`คะแนนความเข้ากันได้ขั้นตอนที่ ${s.stepNumber}: ${displayedPct}%`}
                   >
                     <div
                       style={{
-                        width: `${s.score}%`,
+                        width: `${displayedPct}%`,
                         height: '100%',
                         borderRadius: '999px',
                         background: theme.gradient,
-                        transition: 'width 0.25s ease'
+                        transition: 'width 0.2s ease'
                       }}
                     />
                   </div>
@@ -253,7 +447,7 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
                       flexShrink: 0
                     }}
                   >
-                    {s.score}%
+                    {displayedPct}%
                   </span>
                 </div>
 
@@ -269,19 +463,21 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
                 >
                   <button
                     type="button"
+                    disabled={!isStepFinished}
                     aria-expanded={isActionsOpen}
                     title="ดูเกณฑ์และขั้นตอนการตรวจสอบทั้งฝั่งศูนย์คุณธรรมและข้อมูลภายนอก"
-                    onClick={() => toggleStepDetailPanel(s.stepNumber, 'actions')}
+                    onClick={() => isStepFinished && toggleStepDetailPanel(s.stepNumber, 'actions')}
                     style={{
                       width: '100%',
                       padding: '5px 9px',
                       borderRadius: '8px',
                       border: isActionsOpen ? '1.5px solid #4f46e5' : '1px solid #c7d2fe',
-                      background: isActionsOpen ? '#4f46e5' : '#eef2ff',
-                      color: isActionsOpen ? '#ffffff' : '#4338ca',
+                      background: !isStepFinished ? '#f8fafc' : isActionsOpen ? '#4f46e5' : '#eef2ff',
+                      color: !isStepFinished ? '#94a3b8' : isActionsOpen ? '#ffffff' : '#4338ca',
                       fontSize: '11px',
                       fontWeight: 700,
-                      cursor: 'pointer',
+                      cursor: isStepFinished ? 'pointer' : 'not-allowed',
+                      opacity: isStepFinished ? 1 : 0.65,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -313,19 +509,21 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
 
                   <button
                     type="button"
+                    disabled={!isStepFinished}
                     aria-expanded={isOutputOpen}
                     title="ดูผลลัพธ์การตรวจสอบรายชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและข้อมูลภายนอก"
-                    onClick={() => toggleStepDetailPanel(s.stepNumber, 'output')}
+                    onClick={() => isStepFinished && toggleStepDetailPanel(s.stepNumber, 'output')}
                     style={{
                       width: '100%',
                       padding: '5px 9px',
                       borderRadius: '8px',
                       border: isOutputOpen ? '1.5px solid #059669' : '1px solid #a7f3d0',
-                      background: isOutputOpen ? '#059669' : '#ecfdf5',
-                      color: isOutputOpen ? '#ffffff' : '#047857',
+                      background: !isStepFinished ? '#f8fafc' : isOutputOpen ? '#059669' : '#ecfdf5',
+                      color: !isStepFinished ? '#94a3b8' : isOutputOpen ? '#ffffff' : '#047857',
                       fontSize: '11px',
                       fontWeight: 700,
-                      cursor: 'pointer',
+                      cursor: isStepFinished ? 'pointer' : 'not-allowed',
+                      opacity: isStepFinished ? 1 : 0.65,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',

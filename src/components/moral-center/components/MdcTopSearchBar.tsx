@@ -18,6 +18,11 @@ import {
   onGeneratedDashboardsUpdated,
   type GeneratedDashboardRecord
 } from '../data/aiDashboardGeneratorService';
+import {
+  fetchGeneratedSynergyDashboardsFromApi,
+  onGeneratedSynergyDashboardsUpdated,
+  type GeneratedSynergyDashboardRecord
+} from '../data/aiSynergyDashboardGeneratorService';
 import { fetchMdcCoreTopicsFromApi } from '../data/dataCleansingService';
 
 export interface MdcTopSearchBarProps {
@@ -62,17 +67,20 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   const dropdownCloseTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [generatedDashboards, setGeneratedDashboards] = useState<GeneratedDashboardRecord[]>([]);
+  const [publishedSynergies, setPublishedSynergies] = useState<GeneratedSynergyDashboardRecord[]>([]);
   const [topicTitleOverrides, setTopicTitleOverrides] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let mounted = true;
     const loadDynamicMenus = async () => {
-      const [dashboards, topics] = await Promise.all([
+      const [dashboards, topics, synergies] = await Promise.all([
         fetchGeneratedDashboardsFromApi(),
-        fetchMdcCoreTopicsFromApi()
+        fetchMdcCoreTopicsFromApi(),
+        fetchGeneratedSynergyDashboardsFromApi({ publishedOnly: true })
       ]);
       if (!mounted) return;
       setGeneratedDashboards(dashboards);
+      setPublishedSynergies(synergies);
       const map: Record<string, string> = {};
       for (const t of topics) {
         if (t?.id && t?.title) map[t.id] = t.title;
@@ -81,9 +89,11 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
     };
     loadDynamicMenus();
     const unsub = onGeneratedDashboardsUpdated(loadDynamicMenus);
+    const unsubSyn = onGeneratedSynergyDashboardsUpdated(loadDynamicMenus);
     return () => {
       mounted = false;
       unsub();
+      unsubSyn();
     };
   }, []);
 
@@ -94,6 +104,7 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
       'policy-moral-credit': 'moral-credit',
       'policy-moral-lecturers': 'moral-lecturers'
     };
+    const systemDomainIds = new Set(Object.values(builtInIdMap));
     const baseItems = PILLAR_NAV_ITEMS.map((item) => {
       const domainKey = builtInIdMap[item.id];
       return {
@@ -102,15 +113,30 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
         accentColor: '#2563eb'
       };
     });
-    const customItems = generatedDashboards
-      .filter((d) => !d.isSystemTopic && d.topicId && d.dashboardSpec)
-      .map((d) => ({
-        id: `custom-dashboard:${d.topicId}`,
-        label: topicTitleOverrides[d.topicId] || d.topicTitle,
-        accentColor: d.topicColor || '#2563eb'
-      }));
-    return [...baseItems, ...customItems];
-  }, [generatedDashboards, topicTitleOverrides]);
+
+    const customById = new Map<string, { id: string; label: string; accentColor: string }>();
+    for (const d of generatedDashboards) {
+      if (!d.isSystemTopic && d.topicId && d.dashboardSpec && !systemDomainIds.has(d.topicId)) {
+        customById.set(d.topicId, {
+          id: `custom-dashboard:${d.topicId}`,
+          label: topicTitleOverrides[d.topicId] || d.topicTitle,
+          accentColor: d.topicColor || '#2563eb'
+        });
+      }
+    }
+    // Also surface custom MDC domains that have at least one published Synergy dashboard even if Overview wasn't generated yet
+    for (const s of publishedSynergies) {
+      if (s.domainId && !systemDomainIds.has(s.domainId) && !customById.has(s.domainId)) {
+        customById.set(s.domainId, {
+          id: `custom-dashboard:${s.domainId}`,
+          label: topicTitleOverrides[s.domainId] || s.domainTitle || s.domainId,
+          accentColor: s.accentColor || '#059669'
+        });
+      }
+    }
+
+    return [...baseItems, ...Array.from(customById.values())];
+  }, [generatedDashboards, publishedSynergies, topicTitleOverrides]);
 
   const handleDropdownMouseEnter = () => {
     if (dropdownCloseTimerRef.current) {

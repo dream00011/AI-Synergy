@@ -34,6 +34,8 @@ import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import { MdcProvinceBarChart } from '../components/MdcProvinceBarChart';
 import { MdcDatasetTableViewer } from '../components/MdcDatasetTableViewer';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
 import { getLifeCapitalPillarMeta, getAllLifeCapitalSynergyTopics } from '../components/LifeCapitalSynergyPillarView';
 
 const PILLAR_TITLE_MAP: Record<string, { title: string; enTitle: string; subtitle: string }> = {
@@ -203,8 +205,14 @@ export const PolicyLifeCapitalDashboardView: React.FC<PolicyLifeCapitalDashboard
   const [showLifeTrend, setShowLifeTrend] = useState(false);
   const [showEvaluatorDemographics, setShowEvaluatorDemographics] = useState(false);
   const [overviewSynergyFilter, setOverviewSynergyFilter] = useState<string>('all');
+  const [activePublishedSynergyId, setActivePublishedSynergyId] = useState<string | null>(null);
+  const publishedDomainSynergies = usePublishedDomainSynergies('life-capital');
+  const activePublishedSynergyRecord = activePublishedSynergyId
+    ? publishedDomainSynergies.byTopicKey.get(activePublishedSynergyId) || null
+    : null;
 
   const handleSelectPillar = (pillarKey: string | null) => {
+    setActivePublishedSynergyId(null);
     setSelectedPillar(pillarKey);
     if (pillarKey && pillarKey !== 'all') {
       const meta = getLifeCapitalPillarMeta(pillarKey);
@@ -494,19 +502,43 @@ export const PolicyLifeCapitalDashboardView: React.FC<PolicyLifeCapitalDashboard
             items={mdcLifeCardItems}
           />
 
-          {/* Top Synergy Submenu Bar (แสดงเฉพาะเมื่อเลือกพลังทุนชีวิต ไม่แสดงในส่วนของปุ่มภาพรวม) */}
-          {isPillarView && currentPillarMeta && (
+          {/* Top Synergy Submenu Bar */}
+          {isPillarView && currentPillarMeta ? (
             <MdcTopSynergyMenuBar
               dimensionTitle={currentPillarMeta.name}
               accentColor={currentPillarMeta.accentColor}
-              topics={currentPillarMeta.topics}
-              activeTopicId={activeTopicId}
-              onSelectTopic={(topicId) => setActiveTopicId(topicId)}
+              topics={[...currentPillarMeta.topics, ...publishedDomainSynergies.toMenuItems()]}
+              activeTopicId={activePublishedSynergyId || activeTopicId}
+              onSelectTopic={(topicId) => {
+                if (publishedDomainSynergies.byTopicKey.has(topicId)) {
+                  setActivePublishedSynergyId(topicId);
+                } else {
+                  setActivePublishedSynergyId(null);
+                  setActiveTopicId(topicId);
+                }
+              }}
               onBackToOverview={() => handleSelectPillar(null)}
             />
-          )}
+          ) : publishedDomainSynergies.records.length > 0 ? (
+            <MdcTopSynergyMenuBar
+              dimensionTitle="หัวข้อ Synergy ที่เผยแพร่เพิ่มเติม (ทุนชีวิต)"
+              accentColor="#059669"
+              topics={publishedDomainSynergies.toMenuItems()}
+              activeTopicId={activePublishedSynergyId || ''}
+              onSelectTopic={(topicId) => setActivePublishedSynergyId(topicId)}
+              onBackToOverview={() => setActivePublishedSynergyId(null)}
+            />
+          ) : null}
 
-          {isPillarView ? (
+          {activePublishedSynergyRecord ? (
+            <div style={{ padding: '20px 20px 32px 20px' }}>
+              <GeneratedSynergyDashboardView
+                record={activePublishedSynergyRecord}
+                isPreviewModal={false}
+                onBackToOverview={() => setActivePublishedSynergyId(null)}
+              />
+            </div>
+          ) : isPillarView ? (
             <div style={{ padding: '20px 20px 32px 20px' }}>
               <LifeCapitalSynergyPillarView
                 pillar={selectedPillar as any}

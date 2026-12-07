@@ -63,6 +63,8 @@ import {
   onHierarchicalSynergyChange,
   resolveDatasetMeta,
   syncDynamicCentralPoolDatasetsToRegistry,
+  syncMdcTopicsAndInitiativesToRegistry,
+  createSynergyInitiative,
   reSynergizeInitiative,
   addTableToInitiative,
   removeTableFromInitiative,
@@ -109,6 +111,7 @@ import {
   resetApiScheduleCursorFromApi,
   fetchApiTargetTablePreviewFromApi,
   saveTransformationLogToApi,
+  fetchSynergyInitiativesFromApi,
   saveSynergyInitiativeToApi,
   deleteSynergyInitiativeFromApi,
   fetchMdcCoreTopicsFromApi,
@@ -136,8 +139,16 @@ import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCa
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
 import { SynergyCompatibilityStepsPanel } from '../components/SynergyCompatibilityStepsPanel';
-import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
-import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import {
+  buildDefaultSynergyDashboardPrompt,
+  fetchGeneratedSynergyDashboardsFromApi,
+  generateAndSaveSynergyDashboardDraft,
+  publishGeneratedSynergyDashboardToApi,
+  deleteGeneratedSynergyDashboardFromApi,
+  onGeneratedSynergyDashboardsUpdated,
+  type GeneratedSynergyDashboardRecord
+} from '../data/aiSynergyDashboardGeneratorService';
 import {
   buildDefaultMdcOverviewPrompt,
   fetchGeneratedDashboardsFromApi,
@@ -239,6 +250,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     'moral-lecturers': true
   });
   const [expandedDimensions, setExpandedDimensions] = useState<Record<string, boolean>>({
+    'overview': true,
     'discipline': true,
     'sufficiency': true,
     'self': true
@@ -248,27 +260,39 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [domainConfigs, setDomainConfigs] = useState<HierarchicalDomainConfig[]>(() =>
     getHierarchicalDomainConfigs()
   );
+  const [dbSynergyInitiatives, setDbSynergyInitiatives] = useState<any[]>([]);
 
   // Active Selections
   const [activeDomainId, setActiveDomainId] = useState<DomainId>('moral-index');
   const [activeDimensionId, setActiveDimensionId] = useState<string>('discipline');
   const [activeInitiativeId, setActiveInitiativeId] = useState<string>('syn_discipline_traffic');
 
-  // Synergy Multi-Dataset Pending Dropdown Selections & Compatibility Steps Panel Toggle
+  // Synergy Multi-Dataset Pending Dropdown Selections & Compatibility Steps Panel State
   const [pendingInternalTableId, setPendingInternalTableId] = useState<string>('');
   const [pendingExternalTableId, setPendingExternalTableId] = useState<string>('');
   const [showCompatibilityStepsPanel, setShowCompatibilityStepsPanel] = useState<boolean>(false);
+  const [compatRunTriggerKey, setCompatRunTriggerKey] = useState<number>(0);
+  const [compatCheckedByInit, setCompatCheckedByInit] = useState<Record<string, boolean>>({});
+
+  // Inline "+ เพิ่มหัวข้อ" form under "ภาพรวม" in left Synergy Sub-tree
+  const [addingSubTopicTarget, setAddingSubTopicTarget] = useState<{ domainId: string; dimensionId: string } | null>(null);
+  const [newSubTopicTitle, setNewSubTopicTitle] = useState<string>('');
+
+  // Synergy AI Dashboard Prompt / Draft / Preview / Public State (PostgreSQL DB-MDC)
+  const [generatedSynergyByInit, setGeneratedSynergyByInit] = useState<Record<string, GeneratedSynergyDashboardRecord>>({});
+  const [showSynergyPromptByInit, setShowSynergyPromptByInit] = useState<Record<string, boolean>>({});
+  const [synergyPromptByInit, setSynergyPromptByInit] = useState<Record<string, string>>({});
+  const [generatingSynergyInitId, setGeneratingSynergyInitId] = useState<string | null>(null);
+  const [generatingSynergyStage, setGeneratingSynergyStage] = useState<string>('');
+  const [synergyGenErrorByInit, setSynergyGenErrorByInit] = useState<Record<string, string>>({});
+  const [previewSynergyInitId, setPreviewSynergyInitId] = useState<string | null>(null);
+  const [isPublishingSynergy, setIsPublishingSynergy] = useState<boolean>(false);
 
   useEffect(() => {
     setPendingInternalTableId('');
     setPendingExternalTableId('');
+    setShowCompatibilityStepsPanel(false);
   }, [activeInitiativeId]);
-
-  // Synergy Dashboard 3-Level Tab: 'policy' | 'driver' | 'citizen'
-  const [synergyLevelTab, setSynergyLevelTab] = useState<'policy' | 'driver' | 'citizen'>('policy');
-
-  // Citizen Level Province Selector
-  const [citizenSelectedProvince, setCitizenSelectedProvince] = useState<string>('กรุงเทพมหานคร');
 
   // Central Pool Datasets & API Schedules State
   const [poolDatasets, setPoolDatasets] = useState<any[]>([]);
@@ -494,22 +518,30 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return unsub;
   }, []);
 
-  // Load Database State (Central Pool, API Schedules, Custom MDC Core Topics, External Agencies & Generated Dashboards)
+  // Load Database State (Central Pool, API Schedules, Custom MDC Core Topics, External Agencies, Synergy Initiatives & Generated Dashboards)
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched, mdcTopics, extAgencies, genDashboards] = await Promise.all([
+      const [ds, sched, mdcTopics, extAgencies, genDashboards, synInitiatives, genSynergies] = await Promise.all([
         fetchCentralDatasetsFromApi(),
         fetchApiSchedulesFromApi(),
         fetchMdcCoreTopicsFromApi(),
         fetchExternalPartnerAgenciesFromApi(),
-        fetchGeneratedDashboardsFromApi()
+        fetchGeneratedDashboardsFromApi(),
+        fetchSynergyInitiativesFromApi(),
+        fetchGeneratedSynergyDashboardsFromApi()
       ]);
       syncDynamicCentralPoolDatasetsToRegistry(ds);
       setPoolDatasets(ds);
       setApiSchedules(sched);
       setCustomMdcTopics(mdcTopics);
       setCustomExternalAgencies(extAgencies);
+      setDbSynergyInitiatives(synInitiatives);
+
+      // Sync all MDC Core Topics (built-in + newly added custom topics) & DB Synergy initiatives into Left Synergy Tree
+      const syncedDomains = syncMdcTopicsAndInitiativesToRegistry(mdcTopics, synInitiatives);
+      setDomainConfigs(syncedDomains);
+
       const genMap: Record<string, GeneratedDashboardRecord> = {};
       for (const gd of genDashboards) {
         if (gd?.topicId) genMap[gd.topicId] = gd;
@@ -520,6 +552,21 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         for (const gd of genDashboards) {
           if (gd?.topicId && gd.prompt && !next[gd.topicId]) {
             next[gd.topicId] = gd.prompt;
+          }
+        }
+        return next;
+      });
+
+      const synMap: Record<string, GeneratedSynergyDashboardRecord> = {};
+      for (const sd of genSynergies) {
+        if (sd?.initiativeId) synMap[sd.initiativeId] = sd;
+      }
+      setGeneratedSynergyByInit(synMap);
+      setSynergyPromptByInit((prev) => {
+        const next = { ...prev };
+        for (const sd of genSynergies) {
+          if (sd?.initiativeId && sd.prompt && !next[sd.initiativeId]) {
+            next[sd.initiativeId] = sd.prompt;
           }
         }
         return next;
@@ -542,8 +589,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         setGeneratedDashboardsByTopic(genMap);
       });
     });
+    const unsubSynGen = onGeneratedSynergyDashboardsUpdated(() => {
+      fetchGeneratedSynergyDashboardsFromApi().then((list) => {
+        const synMap: Record<string, GeneratedSynergyDashboardRecord> = {};
+        for (const sd of list) {
+          if (sd?.initiativeId) synMap[sd.initiativeId] = sd;
+        }
+        setGeneratedSynergyByInit(synMap);
+      });
+    });
     return () => {
       unsubGen();
+      unsubSynGen();
     };
   }, []);
 
@@ -901,7 +958,69 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Handle Re-Synergy
+  // Keep Left Synergy Tree automatically synced whenever customMdcTopics or dbSynergyInitiatives change
+  useEffect(() => {
+    if (customMdcTopics.length === 0 && dbSynergyInitiatives.length === 0) return;
+    const synced = syncMdcTopicsAndInitiativesToRegistry(customMdcTopics, dbSynergyInitiatives);
+    setDomainConfigs(synced);
+  }, [customMdcTopics, dbSynergyInitiatives]);
+
+  // Create a new Synergy sub-topic under a Domain + Dimension (persisted to PostgreSQL DB-MDC)
+  const handleCreateSynergySubTopic = async (
+    domainId: DomainId,
+    dimensionId: string,
+    rawTitle: string
+  ) => {
+    const cleanTitle = rawTitle.trim();
+    if (!cleanTitle) {
+      showToast('⚠️ กรุณาระบุชื่อหัวข้อย่อย Synergy');
+      return;
+    }
+    const domainMdcDatasets = mdcCoreImportedDatasets.filter(
+      (ds) => String(ds.domainId || '') === String(domainId)
+    );
+    const domainDef = MDC_CORE_DATASETS.find((d) => d.domainId === domainId);
+    const starterInternalIds: string[] = [];
+    if (domainMdcDatasets.length > 0) {
+      starterInternalIds.push(domainMdcDatasets[0].id);
+    } else if (domainDef && domainDef.tables.length > 0) {
+      starterInternalIds.push(domainDef.tables[0].id);
+    }
+
+    const newInit = createSynergyInitiative({
+      title: cleanTitle,
+      domainId,
+      dimensionId,
+      internalTableIds: starterInternalIds,
+      externalTableIds: [],
+      description: `การบูรณาการข้อมูลหัวข้อ "${cleanTitle}"`
+    });
+    await saveSynergyInitiativeToApi(newInit);
+    setDbSynergyInitiatives((prev) => [newInit, ...prev.filter((x) => x.id !== newInit.id)]);
+    setDomainConfigs(getHierarchicalDomainConfigs());
+    setExpandedDomains((prev) => ({ ...prev, [domainId]: true }));
+    setExpandedDimensions((prev) => ({
+      ...prev,
+      [dimensionId]: true,
+      [`${domainId}:${dimensionId}`]: true
+    }));
+    setActiveDomainId(domainId);
+    setActiveDimensionId(dimensionId);
+    setActiveInitiativeId(newInit.id);
+    setNavMode('synergy_initiative');
+    setAddingSubTopicTarget(null);
+    setNewSubTopicTitle('');
+    showToast(`✨ สร้างหัวข้อย่อย Synergy "${cleanTitle}" และบันทึกลงฐานข้อมูลเรียบร้อยแล้ว`);
+  };
+
+  // Trigger 5-step animated compatibility check below Dataset Pairing
+  const handleRunCompatibilityCheck = () => {
+    if (!currentInitiative) return;
+    setShowCompatibilityStepsPanel(true);
+    setCompatRunTriggerKey((k) => k + 1);
+  };
+
+  // Open Default Synergy Dashboard Prompt when clicking "⚡ ดำเนินการ Synergy ข้อมูล"
   const handleReSynergy = () => {
     if (!currentInitiative) return;
     if (compatibilityResult.hasMissingSide) {
@@ -912,9 +1031,110 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     if (updated) {
       saveSynergyInitiativeToApi(updated);
       setDomainConfigs(getHierarchicalDomainConfigs());
+    }
+    setSynergyPromptByInit((prev) => {
+      if (prev[currentInitiative.id]?.trim()) return prev;
+      return {
+        ...prev,
+        [currentInitiative.id]: buildDefaultSynergyDashboardPrompt({
+          topicTitle: currentInitiative.title,
+          domainTitle: currentDomain.domainTitle,
+          dimensionTitle: currentDimension.title,
+          internalNames: internalDatasets.map((d) => d.name),
+          externalNames: externalDatasets.map((d) => d.name)
+        })
+      };
+    });
+    setShowSynergyPromptByInit((prev) => ({ ...prev, [currentInitiative.id]: true }));
+    setSynergyGenErrorByInit((prev) => ({ ...prev, [currentInitiative.id]: '' }));
+    showToast('✨ พร้อมสร้างต้นแบบ Dashboard Synergy — ตรวจสอบหรือปรับ Prompt แล้วกดสร้างได้เลย');
+  };
+
+  // Generate AI Synergy Dashboard Draft (saves to PostgreSQL DB-MDC as Draft before Public)
+  const handleGenerateSynergyDashboardDraft = async () => {
+    if (!currentInitiative) return;
+    if (compatibilityResult.hasMissingSide) {
+      showToast('⚠️ กรุณาเลือกชุดข้อมูลครบทั้ง 2 ฝั่งก่อนสร้างต้นแบบ Dashboard');
+      return;
+    }
+    const effectivePrompt =
+      (synergyPromptByInit[currentInitiative.id] || '').trim() ||
+      buildDefaultSynergyDashboardPrompt({
+        topicTitle: currentInitiative.title,
+        domainTitle: currentDomain.domainTitle,
+        dimensionTitle: currentDimension.title,
+        internalNames: internalDatasets.map((d) => d.name),
+        externalNames: externalDatasets.map((d) => d.name)
+      });
+
+    setGeneratingSynergyInitId(currentInitiative.id);
+    setGeneratingSynergyStage('กำลังเตรียมข้อมูลจริงทั้ง 2 ฝั่ง...');
+    setSynergyGenErrorByInit((prev) => ({ ...prev, [currentInitiative.id]: '' }));
+    try {
+      const saved = await generateAndSaveSynergyDashboardDraft({
+        initiativeId: currentInitiative.id,
+        domainId: currentDomain.domainId,
+        domainTitle: currentDomain.domainTitle,
+        dimensionId: currentDimension.id,
+        dimensionTitle: currentDimension.title,
+        topicTitle: currentInitiative.title,
+        accentColor: currentDomain.color || '#0284c7',
+        internalTableIds: currentInitiative.internalTableIds,
+        externalTableIds: currentInitiative.externalTableIds,
+        compatibilityScore: compatibilityResult.overallScore,
+        prompt: effectivePrompt,
+        onProgress: (stage) => setGeneratingSynergyStage(stage)
+      });
+      setGeneratedSynergyByInit((prev) => ({ ...prev, [saved.initiativeId]: saved }));
+      showToast(`🎉 สร้างต้นแบบ Dashboard "${currentInitiative.title}" สำเร็จ! กดปุ่ม Preview เพื่อตรวจสอบก่อน Public`);
+    } catch (err: any) {
+      const msg = String(err?.message || err || 'เกิดข้อผิดพลาดในการสร้างต้นแบบ Dashboard');
+      setSynergyGenErrorByInit((prev) => ({ ...prev, [currentInitiative.id]: msg }));
+      showToast(`❌ ${msg}`);
+    } finally {
+      setGeneratingSynergyInitId(null);
+      setGeneratingSynergyStage('');
+    }
+  };
+
+  // Publish (Public) or Unpublish Synergy Dashboard into live "วิเคราะห์" menu
+  const handlePublishSynergyDashboard = async (initiativeId: string, isPublished = true) => {
+    setIsPublishingSynergy(true);
+    try {
+      const res = await publishGeneratedSynergyDashboardToApi(initiativeId, isPublished);
+      setGeneratedSynergyByInit((prev) => {
+        const cur = prev[initiativeId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [initiativeId]: {
+            ...cur,
+            status: res.status,
+            isPublished: res.isPublished,
+            publishedAt: res.publishedAt
+          }
+        };
+      });
+      const updatedConfigs = getHierarchicalDomainConfigs();
+      for (const dom of updatedConfigs) {
+        for (const dim of dom.dimensions) {
+          const found = dim.initiatives.find((i) => i.id === initiativeId);
+          if (found) {
+            found.isPublishedToMain = res.isPublished;
+            await saveSynergyInitiativeToApi(found);
+          }
+        }
+      }
+      setDomainConfigs(getHierarchicalDomainConfigs());
       showToast(
-        `🔄 ประมวลผล Synergy สำเร็จ (${updated.internalTableIds.length} ชุดศูนย์คุณธรรม × ${updated.externalTableIds.length} ชุดภายนอก)! คะแนนความเข้ากันได้ ${updated.compatibilityScore}%`
+        res.isPublished
+          ? '📢 Public สำเร็จ! สร้างปุ่มและ Dashboard Synergy ในหน้า "วิเคราะห์" จริงเรียบร้อยแล้ว'
+          : '🔒 ยกเลิกการ Public กลับเป็นต้นแบบเรียบร้อยแล้ว'
       );
+    } catch (err: any) {
+      showToast(`❌ ${String(err?.message || 'ไม่สามารถ Public ได้')}`);
+    } finally {
+      setIsPublishingSynergy(false);
     }
   };
 
@@ -926,7 +1146,19 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       )
     ) {
       deleteSynergyInitiative(initiativeId);
-      await deleteSynergyInitiativeFromApi(initiativeId);
+      await Promise.all([
+        deleteSynergyInitiativeFromApi(initiativeId),
+        deleteGeneratedSynergyDashboardFromApi(initiativeId)
+      ]);
+      setDbSynergyInitiatives((prev) => prev.filter((x) => x.id !== initiativeId));
+      setGeneratedSynergyByInit((prev) => {
+        const next = { ...prev };
+        delete next[initiativeId];
+        return next;
+      });
+      if (previewSynergyInitId === initiativeId) {
+        setPreviewSynergyInitId(null);
+      }
       const updated = getHierarchicalDomainConfigs();
       setDomainConfigs(updated);
 
@@ -940,19 +1172,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
       showToast(`🗑️ ลบหัวข้อ Synergy "${title}" เรียบร้อยแล้ว`);
     }
-  };
-
-  // Handle Toggle Publish to Main Dashboard
-  const handleTogglePublishToMain = async () => {
-    if (!currentInitiative) return;
-    const isNowPublished = !currentInitiative.isPublishedToMain;
-    currentInitiative.isPublishedToMain = isNowPublished;
-    await saveSynergyInitiativeToApi(currentInitiative);
-    showToast(
-      isNowPublished
-        ? `📢 เผยแพร่ "${currentInitiative.title}" ไปยังแดชบอร์ดหลักเรียบร้อยแล้ว!`
-        : `🔒 ยกเลิกการเผยแพร่ "${currentInitiative.title}" จากแดชบอร์ดหลักแล้ว`
-    );
   };
 
   // Synergy linkage mapping: maps external dataset ID -> list of active synergy initiative titles
@@ -2757,7 +2976,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 fontWeight: 700
               }}
             >
-              4 โดเมน
+              {domainConfigs.length} โดเมน
             </span>
           </button>
         </div>
@@ -2795,7 +3014,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Layers size={18} color="#059669" />
                 <span style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
-                  หัวข้อ SYNERGY (4 โดเมน)
+                  หัวข้อ SYNERGY ({domainConfigs.length} โดเมน)
                 </span>
               </div>
               <span
@@ -2808,7 +3027,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   borderRadius: '10px'
                 }}
               >
-                41 หัวข้อ
+                {domainConfigs.reduce(
+                  (acc, dom) => acc + dom.dimensions.reduce((s, d) => s + (d.initiatives?.length || 0), 0),
+                  0
+                )}{' '}
+                หัวข้อ
               </span>
             </div>
 
@@ -2822,7 +3045,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 marginBottom: '12px'
               }}
             >
-              โครงสร้างการ SYNERGY 4 โดเมนหลัก
+              โครงสร้างการ SYNERGY ({domainConfigs.length} หัวข้อหลักศูนย์คุณธรรม)
             </div>
 
           {/* SUBTREE 4 DOMAINS */}
@@ -2899,7 +3122,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   {isDomainExpanded && (
                     <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       {dom.dimensions.map((dim) => {
-                        const isDimExpanded = expandedDimensions[dim.id] ?? false;
+                        const dimExpandKey = `${dom.domainId}:${dim.id}`;
+                        const isDimExpanded =
+                          expandedDimensions[dimExpandKey] ??
+                          expandedDimensions[dim.id] ??
+                          (dim.id === 'overview');
                         const isDimActive = activeDimensionId === dim.id && isDomainActive;
 
                         return (
@@ -2914,8 +3141,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             {/* Dimension Row */}
                             <div
                               onClick={() => {
-                                handleSelectDimension(dim.id);
-                                toggleDimensionExpand(dim.id);
+                                setActiveDomainId(dom.domainId);
+                                setActiveDimensionId(dim.id);
+                                if (dim.initiatives && dim.initiatives.length > 0) {
+                                  setActiveInitiativeId(dim.initiatives[0].id);
+                                  setNavMode('synergy_initiative');
+                                } else {
+                                  setNavMode('dimension_overview');
+                                }
+                                setExpandedDimensions((prev) => ({
+                                  ...prev,
+                                  [dimExpandKey]: !isDimExpanded
+                                }));
                               }}
                               style={{
                                 display: 'flex',
@@ -3027,29 +3264,150 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 )}
 
                                 {/* Button to add new synergy in this dimension */}
+                                {addingSubTopicTarget?.domainId === dom.domainId &&
+                                addingSubTopicTarget?.dimensionId === dim.id ? (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      marginTop: '6px',
+                                      padding: '8px',
+                                      borderRadius: '8px',
+                                      background: '#f0f9ff',
+                                      border: '1.5px solid #38bdf8',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '6px'
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      value={newSubTopicTitle}
+                                      onChange={(e) => setNewSubTopicTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle);
+                                        } else if (e.key === 'Escape') {
+                                          setAddingSubTopicTarget(null);
+                                          setNewSubTopicTitle('');
+                                        }
+                                      }}
+                                      placeholder={`ชื่อหัวข้อ Synergy ใต้ ${dom.domainTitle}...`}
+                                      style={{
+                                        width: '100%',
+                                        padding: '6px 8px',
+                                        borderRadius: '6px',
+                                        border: '1px solid #93c5fd',
+                                        fontSize: '11.5px',
+                                        fontWeight: 600,
+                                        color: '#0f172a',
+                                        boxSizing: 'border-box'
+                                      }}
+                                    />
+                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle)
+                                        }
+                                        style={{
+                                          flex: 1,
+                                          padding: '5px 8px',
+                                          borderRadius: '6px',
+                                          border: 'none',
+                                          background: '#0284c7',
+                                          color: '#ffffff',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        สร้างหัวข้อ
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAddingSubTopicTarget(null);
+                                          setNewSubTopicTitle('');
+                                        }}
+                                        style={{
+                                          padding: '5px 8px',
+                                          borderRadius: '6px',
+                                          border: '1px solid #cbd5e1',
+                                          background: '#ffffff',
+                                          color: '#475569',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        ยกเลิก
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setAddingSubTopicTarget({ domainId: dom.domainId, dimensionId: dim.id });
+                                      setNewSubTopicTitle(`${dom.domainTitle} × `);
+                                    }}
+                                    style={{
+                                      marginTop: '4px',
+                                      padding: '6px 9px',
+                                      borderRadius: '7px',
+                                      border: dim.id === 'overview' ? '1.5px dashed #0284c7' : '1px dashed #cbd5e1',
+                                      background: dim.id === 'overview' ? '#f0f9ff' : '#f8fafc',
+                                      color: '#0284c7',
+                                      fontSize: '11.5px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '5px'
+                                    }}
+                                  >
+                                    <Plus size={13} />
+                                    <span>{dim.id === 'overview' ? 'เพิ่มหัวข้อ' : 'เพิ่มหัวข้อ Synergy ในมิตินี้'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {/* ปุ่ม "+ เพิ่มหัวข้อ" ใต้ส่วน sub tree เมนู "ภาพรวม" (แสดงชัดเจนแม้ตอนพับกลุ่มภาพรวม) */}
+                            {dim.id === 'overview' && !isDimExpanded && (
+                              <div style={{ paddingLeft: '14px', marginTop: '4px', marginLeft: '12px' }}>
                                 <button
+                                  type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleSelectDimension(dim.id);
-                                    setNavMode('dimension_overview');
+                                    setExpandedDimensions((prev) => ({
+                                      ...prev,
+                                      overview: true,
+                                      [`${dom.domainId}:overview`]: true
+                                    }));
+                                    setAddingSubTopicTarget({ domainId: dom.domainId, dimensionId: dim.id });
+                                    setNewSubTopicTitle(`${dom.domainTitle} × `);
                                   }}
                                   style={{
-                                    marginTop: '4px',
-                                    padding: '5px 8px',
-                                    borderRadius: '6px',
-                                    border: '1px dashed #cbd5e1',
-                                    background: '#f8fafc',
+                                    width: '100%',
+                                    padding: '6px 9px',
+                                    borderRadius: '7px',
+                                    border: '1.5px dashed #0284c7',
+                                    background: '#f0f9ff',
                                     color: '#0284c7',
-                                    fontSize: '11px',
-                                    fontWeight: 600,
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
                                     cursor: 'pointer',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: '4px'
+                                    gap: '5px'
                                   }}
                                 >
-                                  <Plus size={12} />
-                                  <span>เพิ่ม Synergy ในมิตินี้</span>
+                                  <Plus size={13} />
+                                  <span>เพิ่มหัวข้อ</span>
                                 </button>
                               </div>
                             )}
@@ -7496,27 +7854,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => {
-                    const newTitle = prompt('ระบุชื่อหัวข้อ Synergy ใหม่:', `Synergy ${currentDimension.title} x `);
-                    if (newTitle && newTitle.trim()) {
-                      const newInit: SynergyInitiative = {
-                        id: `syn_${Date.now()}`,
-                        title: newTitle.trim(),
-                        domainId: currentDomain.domainId,
-                        dimensionId: currentDimension.id,
-                        targetPageId: currentDomain.pageId,
-                        description: `การวิเคราะห์ Synergy ในมิติ ${currentDimension.title}`,
-                        internalTableIds: ['mdc_moral_regional_breakdown'],
-                        externalTableIds: ['ext_traffic_accidents_provincial'],
-                        compatibilityScore: 88,
-                        summaryHeadline: 'ความสัมพันธ์เชิงบวกระหว่างข้อมูลทั้งสองชุด',
-                        lastSynergizedAt: new Date().toISOString()
-                      };
-                      currentDimension.initiatives.push(newInit);
-                      setActiveInitiativeId(newInit.id);
-                      setNavMode('synergy_initiative');
-                      showToast(`✨ สร้างหัวข้อ Synergy "${newTitle}" เรียบร้อย`);
-                    }
+                    setExpandedDomains((prev) => ({ ...prev, [currentDomain.domainId]: true }));
+                    setExpandedDimensions((prev) => ({ ...prev, [currentDimension.id]: true }));
+                    setAddingSubTopicTarget({
+                      domainId: currentDomain.domainId,
+                      dimensionId: currentDimension.id
+                    });
+                    setNewSubTopicTitle(`${currentDomain.domainTitle} × `);
                   }}
                   style={{
                     background: 'linear-gradient(135deg, #0284c7, #0369a1)',
@@ -7534,7 +7880,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   }}
                 >
                   <Plus size={16} />
-                  + สร้าง Synergy ใหม่ในมิตินี้
+                  + เพิ่มหัวข้อ Synergy
                 </button>
               </div>
 
@@ -7597,120 +7943,153 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           {navMode === 'synergy_initiative' && currentInitiative && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
               {/* TOP ACTION HEADER */}
-              <div
-                style={{
-                  background: '#ffffff',
-                  borderRadius: '20px',
-                  border: '1px solid #e2e8f0',
-                  padding: '22px 28px',
-                  boxShadow: '0 4px 18px rgba(0,0,0,0.04)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '16px'
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                    <span
-                      style={{
-                        background: `${currentDomain.color}15`,
-                        color: currentDomain.color,
-                        padding: '3px 10px',
-                        borderRadius: '12px',
-                        fontSize: '11px',
-                        fontWeight: 700
-                      }}
-                    >
-                      {currentDomain.domainTitle} • มิติ{currentDimension.title}
-                    </span>
-                    {currentInitiative.isPublishedToMain && (
-                      <span
+              {(() => {
+                const currentDraftRecord = generatedSynergyByInit[currentInitiative.id] || null;
+                const isLivePublished = Boolean(currentDraftRecord?.isPublished);
+                return (
+                  <div
+                    style={{
+                      background: '#ffffff',
+                      borderRadius: '20px',
+                      border: '1px solid #e2e8f0',
+                      padding: '22px 28px',
+                      boxShadow: '0 4px 18px rgba(0,0,0,0.04)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '16px'
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            background: `${currentDomain.color}15`,
+                            color: currentDomain.color,
+                            padding: '3px 10px',
+                            borderRadius: '12px',
+                            fontSize: '11px',
+                            fontWeight: 700
+                          }}
+                        >
+                          {currentDomain.domainTitle} • {currentDimension.title}
+                        </span>
+                        {isLivePublished ? (
+                          <span
+                            style={{
+                              background: '#d1fae5',
+                              color: '#059669',
+                              padding: '3px 10px',
+                              borderRadius: '12px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            <Globe size={11} />
+                            Public ในหน้าวิเคราะห์แล้ว
+                          </span>
+                        ) : currentDraftRecord ? (
+                          <span
+                            style={{
+                              background: '#fef3c7',
+                              color: '#b45309',
+                              padding: '3px 10px',
+                              borderRadius: '12px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                          >
+                            <Eye size={11} />
+                            ต้นแบบ ก่อน Public (Draft)
+                          </span>
+                        ) : null}
+                      </div>
+                      <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
+                        {currentInitiative.title}
+                      </h2>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      {currentDraftRecord && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSynergyInitId(currentInitiative.id)}
+                          style={{
+                            padding: '9px 16px',
+                            borderRadius: '10px',
+                            border: '1.5px solid #2563eb',
+                            background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+                            color: '#1d4ed8',
+                            fontSize: '12.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px'
+                          }}
+                        >
+                          <Eye size={15} />
+                          <span>Preview ต้นแบบ</span>
+                        </button>
+                      )}
+
+                      {currentDraftRecord && (
+                        <button
+                          type="button"
+                          disabled={isPublishingSynergy}
+                          onClick={() => handlePublishSynergyDashboard(currentInitiative.id, !isLivePublished)}
+                          style={{
+                            padding: '9px 16px',
+                            borderRadius: '10px',
+                            border: isLivePublished ? '1px solid #10b981' : 'none',
+                            background: isLivePublished
+                              ? '#d1fae5'
+                              : 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
+                            color: isLivePublished ? '#047857' : '#ffffff',
+                            fontSize: '12.5px',
+                            fontWeight: 800,
+                            cursor: isPublishingSynergy ? 'wait' : 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px'
+                          }}
+                        >
+                          <Share2 size={14} />
+                          <span>{isLivePublished ? 'Public แล้ว (คลิกยกเลิก)' : '📢 Public ไปหน้าวิเคราะห์'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteInitiative(currentInitiative.id, currentInitiative.title)}
                         style={{
-                          background: '#d1fae5',
-                          color: '#059669',
-                          padding: '3px 10px',
-                          borderRadius: '12px',
-                          fontSize: '11px',
+                          padding: '9px 14px',
+                          borderRadius: '10px',
+                          border: '1px solid #fecaca',
+                          background: '#fef2f2',
+                          color: '#dc2626',
+                          fontSize: '12px',
                           fontWeight: 700,
+                          cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '4px'
+                          gap: '6px'
                         }}
                       >
-                        <Globe size={11} />
-                        เผยแพร่บนหน้าหลักแล้ว
-                      </span>
-                    )}
+                        <Trash2 size={14} />
+                        ลบหัวข้อ
+                      </button>
+                    </div>
                   </div>
-                  <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
-                    {currentInitiative.title}
-                  </h2>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <button
-                    onClick={handleTogglePublishToMain}
-                    style={{
-                      padding: '9px 16px',
-                      borderRadius: '10px',
-                      border: currentInitiative.isPublishedToMain ? '1px solid #10b981' : '1px solid #cbd5e1',
-                      background: currentInitiative.isPublishedToMain ? '#d1fae5' : '#ffffff',
-                      color: currentInitiative.isPublishedToMain ? '#059669' : '#334155',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <Share2 size={14} />
-                    {currentInitiative.isPublishedToMain ? 'เผยแพร่อยู่ (คลิกเพื่อยกเลิก)' : '📢 เผยแพร่ไปยังแดชบอร์ดหลัก'}
-                  </button>
-
-                  <button
-                    onClick={handleReSynergy}
-                    style={{
-                      padding: '9px 16px',
-                      borderRadius: '10px',
-                      border: '1px solid #0284c7',
-                      background: '#f0f9ff',
-                      color: '#0284c7',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <RefreshCw size={14} />
-                    ⚙️ ปรับแต่ง / ประเมินซ้ำ
-                  </button>
-
-                  <button
-                    onClick={() => handleDeleteInitiative(currentInitiative.id, currentInitiative.title)}
-                    style={{
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid #fecaca',
-                      background: '#fef2f2',
-                      color: '#dc2626',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    ลบหัวข้อ
-                  </button>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* SECTION 0: DATASET PAIRING & EXTERNAL DATASET SELECTOR (STRICT READY-FOR-SYNERGY GATING) */}
               <div
@@ -8242,431 +8621,395 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                 </div>
               </div>
 
-              {/* SECTION 1: DOMAIN-ADAPTIVE COMPATIBILITY ASSESSMENT CARD */}
-              <div
-                style={{
-                  background: '#ffffff',
-                  borderRadius: '20px',
-                  border: '1px solid #e2e8f0',
-                  padding: '24px 28px',
-                  boxShadow: '0 4px 18px rgba(0,0,0,0.04)'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <span
-                        style={{
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#0284c7',
-                          background: '#e0f2fe',
-                          padding: '3px 10px',
-                          borderRadius: '12px'
-                        }}
-                      >
-                        {compatibilityResult.domainTitle}
-                      </span>
-                      <span style={{ fontSize: '13px', color: '#64748b' }}>
-                        ตรวจความเข้ากันได้แบบจำเพาะ {compatibilityResult.dimensionCount} มิติ • ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ภายนอก {compatibilityResult.externalCount} ชุด
-                      </span>
-                    </div>
-                    <h3 style={{ margin: '6px 0 0 0', fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
-                      ผลการตรวจสอบความพร้อมของข้อมูล (Data Compatibility Assessment)
-                    </h3>
-                  </div>
+              {/* SECTION 1: ปุ่มตรวจสอบความเข้ากันได้ของข้อมูล -> ตาราง Progress Bar 5 ขั้นตอน -> ปุ่มดำเนินการ Synergy ข้อมูล -> Prompt & Preview/Public */}
+              {(() => {
+                const draftRecord = generatedSynergyByInit[currentInitiative.id] || null;
+                const isPromptOpen = Boolean(showSynergyPromptByInit[currentInitiative.id]) || Boolean(draftRecord);
+                const isGeneratingThis = generatingSynergyInitId === currentInitiative.id;
+                const genError = synergyGenErrorByInit[currentInitiative.id] || '';
+                const hasCheckedCompat = Boolean(compatCheckedByInit[currentInitiative.id]);
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <div style={{ textAlign: 'right', marginRight: '4px' }}>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>คะแนนความพร้อมรวม</div>
-                      <div style={{ fontSize: '24px', fontWeight: 800, color: compatibilityResult.statusColor }}>
-                        {compatibilityResult.overallScore}%
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      aria-expanded={showCompatibilityStepsPanel}
-                      onClick={() => setShowCompatibilityStepsPanel((prev) => !prev)}
-                      style={{
-                        background: showCompatibilityStepsPanel
-                          ? 'linear-gradient(135deg, #4338ca, #4f46e5)'
-                          : '#eef2ff',
-                        color: showCompatibilityStepsPanel ? '#ffffff' : '#3730a3',
-                        border: showCompatibilityStepsPanel ? '1.5px solid #4338ca' : '1.5px solid #c7d2fe',
-                        padding: '10px 16px',
-                        borderRadius: '10px',
-                        fontSize: '13px',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '7px',
-                        boxShadow: showCompatibilityStepsPanel ? '0 3px 10px rgba(79, 70, 229, 0.25)' : 'none',
-                        transition: 'all 0.16s ease'
-                      }}
-                      title="แสดงขั้นตอนการตรวจสอบความเข้ากันของข้อมูล 5 ขั้นตอน (ฝั่งศูนย์คุณธรรมและข้อมูลภายนอก)"
-                    >
-                      <ShieldCheck size={15} />
-                      <span>ตรวจสอบความเข้ากันของข้อมูล</span>
-                      {showCompatibilityStepsPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleReSynergy}
-                      disabled={compatibilityResult.hasMissingSide}
-                      style={{
-                        background: compatibilityResult.hasMissingSide
-                          ? '#94a3b8'
-                          : 'linear-gradient(135deg, #0284c7, #0369a1)',
-                        color: '#ffffff',
-                        border: 'none',
-                        padding: '10px 18px',
-                        borderRadius: '10px',
-                        fontSize: '13px',
-                        fontWeight: 700,
-                        cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px'
-                      }}
-                    >
-                      <Sparkles size={14} />
-                      ⚡ ดำเนินการ Synergy ข้อมูล
-                    </button>
-                  </div>
-                </div>
-
-                {/* Specific Dimensions Grid (Preserved Summary Cards) */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }}>
-                  {compatibilityResult.evaluatedDimensionsList.map((dim) => (
-                    <div
-                      key={dim.key}
-                      style={{
-                        padding: '14px',
-                        background: '#f8fafc',
-                        borderRadius: '12px',
-                        border: '1px solid #e2e8f0',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'space-between',
-                        gap: '6px'
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>{dim.thaiLabel}</span>
-                        <span style={{ fontSize: '12px', fontWeight: 800, color: compatibilityResult.hasMissingSide ? '#dc2626' : '#0284c7' }}>
-                          {dim.score}%
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '11px', color: '#64748b', lineHeight: '1.4' }}>{dim.summary}</div>
-                    </div>
-                  ))}
-                </div>
-
-                <div
-                  style={{
-                    padding: '12px 16px',
-                    borderRadius: '10px',
-                    background: compatibilityResult.hasMissingSide ? '#fef2f2' : '#f0fdf4',
-                    border: compatibilityResult.hasMissingSide ? '1px solid #fecaca' : '1px solid #bbf7d0',
-                    fontSize: '12px',
-                    color: compatibilityResult.hasMissingSide ? '#991b1b' : '#166534',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px'
-                  }}
-                >
-                  {compatibilityResult.hasMissingSide ? (
-                    <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
-                  ) : (
-                    <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
-                  )}
-                  <span>
-                    {compatibilityResult.hasMissingSide ? (
-                      <>
-                        <strong>ยังไม่พร้อมสำหรับการ Synergy:</strong> กรุณาเลือกชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและฝั่งข้อมูลภายนอกอย่างน้อยฝั่งละ 1 ชุด แล้วกดปุ่ม <strong>ตรวจสอบความเข้ากันของข้อมูล</strong> เพื่อดูขั้นตอนการตรวจสอบรายชุดข้อมูล
-                      </>
-                    ) : (
-                      <>
-                        <strong>ข้อสรุปความพร้อม:</strong> ข้อมูลที่เลือกทั้งหมด (<strong>ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด</strong>) มีความเข้ากันได้ระดับ <strong>{compatibilityResult.statusBadge}</strong> (อัตราการจับคู่พื้นที่ 77 จังหวัดสำเร็จ {compatibilityResult.innerJoinMatchRate}%) ข้อมูลพร้อมนำไปแสดงผลบน Dashboard 3 ระดับอย่างสมบูรณ์
-                      </>
-                    )}
-                  </span>
-                </div>
-
-                {/* Inline Expandable 5-Step Data Compatibility Taskbar Panel */}
-                {showCompatibilityStepsPanel && (
-                  <SynergyCompatibilityStepsPanel
-                    result={compatibilityResult}
-                    onClose={() => setShowCompatibilityStepsPanel(false)}
-                  />
-                )}
-              </div>
-
-              {/* SECTION 2: SYNERGY DASHBOARD 3 STAKEHOLDER LEVELS */}
-              <div
-                style={{
-                  background: '#ffffff',
-                  borderRadius: '20px',
-                  border: '1px solid #e2e8f0',
-                  padding: '24px 28px',
-                  boxShadow: '0 4px 18px rgba(0,0,0,0.04)'
-                }}
-              >
-                {/* 3 Stakeholder Level Tabs */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    borderBottom: '1px solid #e2e8f0',
-                    paddingBottom: '16px',
-                    marginBottom: '24px',
-                    flexWrap: 'wrap',
-                    gap: '12px'
-                  }}
-                >
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                      📊 แดชบอร์ดวิเคราะห์ผลลัพธ์การ Synergy 3 ระดับ
-                    </h3>
-                    <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                      วิเคราะห์ผลกระทบเชิงพื้นที่ แผนที่ประเทศไทย 77 จังหวัด และมุมมองตอบโจทย์ 3 กลุ่มเป้าหมาย
-                    </p>
-                  </div>
-
+                return (
                   <div
                     style={{
+                      background: '#ffffff',
+                      borderRadius: '20px',
+                      border: '1px solid #e2e8f0',
+                      padding: '24px 28px',
+                      boxShadow: '0 4px 18px rgba(0,0,0,0.04)',
                       display: 'flex',
-                      background: '#f1f5f9',
-                      padding: '4px',
-                      borderRadius: '12px',
-                      gap: '4px'
+                      flexDirection: 'column',
+                      gap: '18px'
                     }}
                   >
-                    <button
-                      onClick={() => setSynergyLevelTab('policy')}
+                    {/* Top Row: Compatibility Title + Primary Button "ตรวจสอบความเข้ากันได้ของข้อมูล" directly below Dataset Pairing */}
+                    <div
                       style={{
-                        padding: '8px 16px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: synergyLevelTab === 'policy' ? '#ffffff' : 'transparent',
-                        color: synergyLevelTab === 'policy' ? '#0284c7' : '#64748b',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                        boxShadow: synergyLevelTab === 'policy' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
                         display: 'flex',
+                        justifyContent: 'space-between',
                         alignItems: 'center',
-                        gap: '6px'
+                        flexWrap: 'wrap',
+                        gap: '12px'
                       }}
                     >
-                      <Building2 size={14} />
-                      🏛️ ระดับนโยบาย (Policy)
-                    </button>
-
-                    <button
-                      onClick={() => setSynergyLevelTab('driver')}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: synergyLevelTab === 'driver' ? '#ffffff' : 'transparent',
-                        color: synergyLevelTab === 'driver' ? '#0284c7' : '#64748b',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                        boxShadow: synergyLevelTab === 'driver' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px'
-                      }}
-                    >
-                      <Activity size={14} />
-                      🚜 ระดับปฏิบัติการ (Driver)
-                    </button>
-
-                    <button
-                      onClick={() => setSynergyLevelTab('citizen')}
-                      style={{
-                        padding: '8px 16px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: synergyLevelTab === 'citizen' ? '#ffffff' : 'transparent',
-                        color: synergyLevelTab === 'citizen' ? '#0284c7' : '#64748b',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                        boxShadow: synergyLevelTab === 'citizen' ? '0 2px 6px rgba(0,0,0,0.05)' : 'none',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px'
-                      }}
-                    >
-                      <Users size={14} />
-                      👥 ระดับประชาชน (Citizen)
-                    </button>
-                  </div>
-                </div>
-
-                {/* THAILAND MAP & CHART CONTAINER */}
-                <div style={{ marginBottom: '28px' }}>
-                  <MoralSynergyRegionalMapCard
-                    topicId={currentInitiative.id}
-                    topicName={currentInitiative.title}
-                    dimensionKey={currentDimension.id}
-                    dimensionTitle={currentDimension.title}
-                    accentColor={currentDomain.color}
-                    hasSpatialMap={true}
-                  />
-                </div>
-
-                {/* STAKEHOLDER TAB CONTENT */}
-                {/* 1. POLICY VIEW */}
-                {synergyLevelTab === 'policy' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-                      <div style={{ padding: '18px', background: '#f8fafc', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>ดัชนีความสัมพันธ์ระดับประเทศ (Pearson r)</div>
-                        <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', margin: '6px 0' }}>r = +0.78</div>
-                        <div style={{ fontSize: '12px', color: '#64748b' }}>ความสัมพันธ์เชิงบวกระดับสูงมาก (Significant at p &lt; 0.01)</div>
-                      </div>
-
-                      <div style={{ padding: '18px', background: '#f8fafc', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#10b981' }}>Quadrant 1: พื้นที่ต้นแบบ (Champion Hubs)</div>
-                        <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', margin: '6px 0' }}>24 จังหวัด</div>
-                        <div style={{ fontSize: '12px', color: '#64748b' }}>คุณธรรมสูง-ผลกระทบเชิงบวกชัดเจน พร้อมขยายผลเชิงนโยบาย</div>
-                      </div>
-
-                      <div style={{ padding: '18px', background: '#f8fafc', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#ef4444' }}>Quadrant 3: พื้นที่เสี่ยงเร่งด่วน (Urgent Intervention)</div>
-                        <div style={{ fontSize: '26px', fontWeight: 800, color: '#0f172a', margin: '6px 0' }}>14 จังหวัด</div>
-                        <div style={{ fontSize: '12px', color: '#64748b' }}>ต้องเสริมแรงคุณธรรมและจัดสรรทรัพยากรหนุนเสริมเป็นอันดับแรก</div>
-                      </div>
-                    </div>
-
-                    <div style={{ padding: '18px', background: '#f0f9ff', borderRadius: '14px', border: '1px solid #bae6fd' }}>
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#0369a1', marginBottom: '8px' }}>
-                        📌 ข้อเสนอแนะเชิงยุทธศาสตร์ระดับชาติ 3 ข้อ (Key Strategic Takeaways)
-                      </div>
-                      <ol style={{ margin: 0, paddingLeft: '20px', fontSize: '13px', color: '#0f172a', lineHeight: '1.6' }}>
-                        <li><strong>ผลักดันเป็นตัวชี้วัดร่วมข้ามกระทรวง:</strong> กำหนดให้มิติ {currentDimension.title} เป็น KPI ร่วมระหว่างศูนย์คุณธรรมกับหน่วยงานพันธมิตร</li>
-                        <li><strong>เน้น Nudge ในพื้นที่ White Space:</strong> มุ่งใช้กลไกแรงจูงใจพฤติกรรมศาสตร์และมาตรการเชิงบวกใน 14 จังหวัดเสี่ยงเร่งด่วน</li>
-                        <li><strong>ส่งเสริมสิทธิประโยชน์ชุมชนคุณธรรม:</strong> จัดสรรงบประมาณสนับสนุนกลุ่มพื้นที่ต้นแบบเพื่อเป็นพี่เลี้ยงขับเคลื่อนขยายผล</li>
-                      </ol>
-                    </div>
-                  </div>
-                )}
-
-                {/* 2. DRIVER VIEW */}
-                {synergyLevelTab === 'driver' && (
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-                      <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
-                        ตารางวิเคราะห์ Gap รายพื้นที่ 77 จังหวัด (ระดับปฏิบัติการ)
-                      </div>
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>
-                        จัดอันดับความต้องการหนุนเสริมและคะแนนตัวชี้วัดรายจังหวัด
-                      </div>
-                    </div>
-
-                    <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '12px' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
-                        <thead>
-                          <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                            <th style={{ padding: '10px 14px', fontWeight: 700, color: '#475569' }}>อันดับ</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 700, color: '#475569' }}>จังหวัด</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 700, color: '#475569' }}>ดัชนีคุณธรรม</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 700, color: '#475569' }}>ตัวชี้วัดภายนอก</th>
-                            <th style={{ padding: '10px 14px', fontWeight: 700, color: '#475569' }}>สถานะปฏิบัติการ</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {THAILAND_77_PROVINCES.slice(0, 10).map((prov, idx) => (
-                            <tr key={prov} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                              <td style={{ padding: '10px 14px', fontWeight: 700, color: '#0284c7' }}>#{idx + 1}</td>
-                              <td style={{ padding: '10px 14px', fontWeight: 700, color: '#0f172a' }}>{prov}</td>
-                              <td style={{ padding: '10px 14px' }}>{(4.2 + (idx * 0.07)).toFixed(2)} / 5.00</td>
-                              <td style={{ padding: '10px 14px' }}>{(72 + (idx * 2.1)).toFixed(1)}%</td>
-                              <td style={{ padding: '10px 14px' }}>
-                                <span
-                                  style={{
-                                    fontSize: '10px',
-                                    fontWeight: 700,
-                                    padding: '2px 8px',
-                                    borderRadius: '10px',
-                                    background: idx < 3 ? '#d1fae5' : '#e0f2fe',
-                                    color: idx < 3 ? '#059669' : '#0369a1'
-                                  }}
-                                >
-                                  {idx < 3 ? '🌟 พื้นที่ต้นแบบ' : '⚡ ปฏิบัติการปกติ'}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. CITIZEN VIEW */}
-                {synergyLevelTab === 'citizen' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', background: '#f8fafc', padding: '16px', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-                      <MapPin size={22} color="#0284c7" />
-                      <div style={{ flex: 1 }}>
-                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>
-                          เลือกดูข้อมูลสำหรับจังหวัดของคุณ:
-                        </label>
-                        <select
-                          value={citizenSelectedProvince}
-                          onChange={(e) => setCitizenSelectedProvince(e.target.value)}
-                          style={{
-                            padding: '8px 12px',
-                            borderRadius: '8px',
-                            border: '1px solid #cbd5e1',
-                            fontSize: '13px',
-                            fontWeight: 700,
-                            color: '#0f172a',
-                            width: '260px'
-                          }}
-                        >
-                          {THAILAND_77_PROVINCES.map((p) => (
-                            <option key={p} value={p}>{p}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div style={{ padding: '24px', background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)', borderRadius: '16px', border: '1px solid #bbf7d0' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: '#166534', marginBottom: '6px' }}>
-                        ความสุขและความปลอดภัยใน จ.{citizenSelectedProvince} สูงกว่าค่าเฉลี่ยประเทศ +14%
-                      </div>
-                      <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#15803d', lineHeight: '1.6' }}>
-                        จากข้อมูลการ Synergy พบว่าในพื้นที่ <strong>{citizenSelectedProvince}</strong> เมื่อประชาชนมีส่วนร่วมในการขับเคลื่อนมิติ <strong>{currentDimension.title}</strong> จะส่งผลให้ปัญหาความเสี่ยงในชีวิตประจำวันลดลงอย่างชัดเจน
-                      </p>
-
-                      <div style={{ padding: '14px', background: '#ffffff', borderRadius: '12px', border: '1px solid #86efac' }}>
-                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#166534', marginBottom: '6px' }}>
-                          🌱 สิ่งที่เราทุกคนสามารถร่วมมือกันได้วันนี้:
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: '#0284c7',
+                              background: '#e0f2fe',
+                              padding: '3px 10px',
+                              borderRadius: '12px'
+                            }}
+                          >
+                            {compatibilityResult.domainTitle}
+                          </span>
+                          <span style={{ fontSize: '13px', color: '#64748b' }}>
+                            ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด
+                          </span>
                         </div>
-                        <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '12px', color: '#334155', lineHeight: '1.6' }}>
-                          <li>เริ่มจากครอบครัว: ปลูกฝังค่านิยม {currentDimension.title} ในชีวิตประจำวัน</li>
-                          <li>ร่วมสร้างกติกาชุมชน: ปฏิบัติตามกฎวินัยและความซื่อสัตย์ในละแวกบ้าน</li>
-                          <li>บอกต่อพลังบวก: ร่วมเป็นกำลังใจให้เพื่อนบ้านและเครือข่ายจิตอาสาในพื้นที่</li>
-                        </ul>
+                        <h3 style={{ margin: '6px 0 0 0', fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
+                          ขั้นตอนที่ 1: ตรวจสอบความเข้ากันได้ของข้อมูล (Data Compatibility Assessment)
+                        </h3>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>คะแนนความพร้อมรวม</div>
+                          <div style={{ fontSize: '24px', fontWeight: 800, color: compatibilityResult.statusColor }}>
+                            {compatibilityResult.overallScore}%
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleRunCompatibilityCheck}
+                          style={{
+                            background: 'linear-gradient(135deg, #4338ca 0%, #4f46e5 100%)',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '11px 20px',
+                            borderRadius: '12px',
+                            fontSize: '13.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            boxShadow: '0 4px 12px rgba(79, 70, 229, 0.28)',
+                            transition: 'all 0.16s ease'
+                          }}
+                          title="เริ่มตรวจสอบความเข้ากันได้ของข้อมูล 5 ขั้นตอน พร้อม Progress Bar และผลลัพธ์รายขั้นตอน"
+                        >
+                          <ShieldCheck size={16} />
+                          <span>
+                            {showCompatibilityStepsPanel
+                              ? 'ตรวจสอบความเข้ากันได้ของข้อมูลอีกครั้ง'
+                              : 'ตรวจสอบความเข้ากันได้ของข้อมูล'}
+                          </span>
+                        </button>
                       </div>
                     </div>
+
+                    {/* Readiness Summary Callout */}
+                    <div
+                      style={{
+                        padding: '12px 16px',
+                        borderRadius: '10px',
+                        background: compatibilityResult.hasMissingSide ? '#fef2f2' : '#f0fdf4',
+                        border: compatibilityResult.hasMissingSide ? '1px solid #fecaca' : '1px solid #bbf7d0',
+                        fontSize: '12.5px',
+                        color: compatibilityResult.hasMissingSide ? '#991b1b' : '#166534',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}
+                    >
+                      {compatibilityResult.hasMissingSide ? (
+                        <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
+                      ) : (
+                        <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
+                      )}
+                      <span>
+                        {compatibilityResult.hasMissingSide ? (
+                          <>
+                            <strong>ยังไม่พร้อมสำหรับการ Synergy:</strong> กรุณาเลือกชุดข้อมูลทั้งฝั่งศูนย์คุณธรรมและฝั่งข้อมูลภายนอกอย่างน้อยฝั่งละ 1 ชุด แล้วกดปุ่ม <strong>ตรวจสอบความเข้ากันได้ของข้อมูล</strong>
+                          </>
+                        ) : (
+                          <>
+                            <strong>ข้อสรุปความพร้อม:</strong> ข้อมูลที่เลือก (<strong>ศูนย์คุณธรรม {compatibilityResult.internalCount} ชุด × ข้อมูลภายนอก {compatibilityResult.externalCount} ชุด</strong>) มีความเข้ากันได้ระดับ <strong>{compatibilityResult.statusBadge}</strong> (อัตราการจับคู่พื้นที่ 77 จังหวัดสำเร็จ {compatibilityResult.innerJoinMatchRate}%)
+                          </>
+                        )}
+                      </span>
+                    </div>
+
+                    {/* 5-Step Animated Progress Bar Compatibility Table (Identical format to 6-Step Data Prep Summary) */}
+                    {showCompatibilityStepsPanel && (
+                      <SynergyCompatibilityStepsPanel
+                        result={compatibilityResult}
+                        runTriggerKey={compatRunTriggerKey}
+                        onRunComplete={() =>
+                          setCompatCheckedByInit((prev) => ({ ...prev, [currentInitiative.id]: true }))
+                        }
+                        onClose={() => setShowCompatibilityStepsPanel(false)}
+                      />
+                    )}
+
+                    {/* ปุ่ม "⚡ ดำเนินการ Synergy ข้อมูล" อยู่ด้านล่างตารางขั้นตอนการตรวจสอบความเข้ากันได้ของข้อมูล */}
+                    <div
+                      style={{
+                        paddingTop: '14px',
+                        borderTop: '1.5px dashed #cbd5e1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '12px'
+                      }}
+                    >
+                      <div style={{ fontSize: '13px', color: '#475569' }}>
+                        <strong style={{ color: '#0f172a' }}>ขั้นตอนที่ 2:</strong>{' '}
+                        {hasCheckedCompat
+                          ? 'ตรวจสอบความเข้ากันได้ครบทั้ง 5 ขั้นตอนแล้ว — กดปุ่มดำเนินการ Synergy ข้อมูลเพื่อสร้างต้นแบบ Dashboard'
+                          : 'เมื่อตรวจสอบความเข้ากันได้ของข้อมูลเรียบร้อยแล้ว กดปุ่มดำเนินการ Synergy ข้อมูลด้านขวาเพื่อสร้าง Dashboard'}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleReSynergy}
+                        disabled={compatibilityResult.hasMissingSide}
+                        style={{
+                          background: compatibilityResult.hasMissingSide
+                            ? '#94a3b8'
+                            : 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '12px 24px',
+                          borderRadius: '12px',
+                          fontSize: '14px',
+                          fontWeight: 800,
+                          cursor: compatibilityResult.hasMissingSide ? 'not-allowed' : 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          boxShadow: compatibilityResult.hasMissingSide
+                            ? 'none'
+                            : '0 4px 14px rgba(2, 132, 199, 0.32)'
+                        }}
+                      >
+                        <Sparkles size={16} />
+                        <span>⚡ ดำเนินการ Synergy ข้อมูล</span>
+                      </button>
+                    </div>
+
+                    {/* Prompt เบื้องต้นในการสร้าง Dashboard Synergy + ปุ่มสร้างต้นแบบ + ปุ่ม Preview / Public */}
+                    {isPromptOpen && (
+                      <div
+                        style={{
+                          padding: '20px 22px',
+                          borderRadius: '16px',
+                          background: 'linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)',
+                          border: '1.5px solid #93c5fd',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '14px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Sparkles size={18} color="#2563eb" />
+                            <div>
+                              <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                Prompt เบื้องต้นในการสร้าง Synergy Dashboard — {currentInitiative.title}
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#475569' }}>
+                                ปรับแต่งคำสั่งเพิ่มเติมได้ตามต้องการ แล้วกดสร้างต้นแบบเพื่อ Preview ก่อนกด Public ไปยังหน้าวิเคราะห์จริง
+                              </div>
+                            </div>
+                          </div>
+
+                          {draftRecord && (
+                            <span
+                              style={{
+                                fontSize: '11.5px',
+                                fontWeight: 800,
+                                padding: '4px 11px',
+                                borderRadius: '999px',
+                                background: draftRecord.isPublished ? '#d1fae5' : '#fef3c7',
+                                color: draftRecord.isPublished ? '#047857' : '#b45309',
+                                border: draftRecord.isPublished ? '1px solid #a7f3d0' : '1px solid #fde68a'
+                              }}
+                            >
+                              {draftRecord.isPublished ? '✅ Public บนหน้าวิเคราะห์แล้ว' : '🧪 มีต้นแบบพร้อม Preview'}
+                            </span>
+                          )}
+                        </div>
+
+                        <textarea
+                          rows={5}
+                          value={
+                            synergyPromptByInit[currentInitiative.id] ??
+                            buildDefaultSynergyDashboardPrompt({
+                              topicTitle: currentInitiative.title,
+                              domainTitle: currentDomain.domainTitle,
+                              dimensionTitle: currentDimension.title,
+                              internalNames: internalDatasets.map((d) => d.name),
+                              externalNames: externalDatasets.map((d) => d.name)
+                            })
+                          }
+                          onChange={(e) =>
+                            setSynergyPromptByInit((prev) => ({
+                              ...prev,
+                              [currentInitiative.id]: e.target.value
+                            }))
+                          }
+                          placeholder="ระบุคำสั่งสำหรับการสร้าง Synergy Dashboard..."
+                          style={{
+                            width: '100%',
+                            padding: '12px 14px',
+                            borderRadius: '12px',
+                            border: '1.5px solid #cbd5e1',
+                            background: '#ffffff',
+                            fontSize: '13px',
+                            lineHeight: 1.65,
+                            color: '#0f172a',
+                            fontFamily: "'Kanit', sans-serif",
+                            resize: 'vertical',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+
+                        {genError && (
+                          <div
+                            style={{
+                              padding: '10px 14px',
+                              borderRadius: '10px',
+                              background: '#fef2f2',
+                              border: '1px solid #fecaca',
+                              color: '#b91c1c',
+                              fontSize: '12.5px',
+                              fontWeight: 600
+                            }}
+                          >
+                            ⚠️ {genError}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+                          <button
+                            type="button"
+                            disabled={isGeneratingThis || compatibilityResult.hasMissingSide}
+                            onClick={handleGenerateSynergyDashboardDraft}
+                            style={{
+                              padding: '11px 22px',
+                              borderRadius: '11px',
+                              border: 'none',
+                              background: isGeneratingThis
+                                ? '#64748b'
+                                : 'linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)',
+                              color: '#ffffff',
+                              fontSize: '13.5px',
+                              fontWeight: 800,
+                              cursor: isGeneratingThis ? 'wait' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              boxShadow: '0 4px 14px rgba(37, 99, 235, 0.28)'
+                            }}
+                          >
+                            {isGeneratingThis ? (
+                              <>
+                                <RefreshCw size={15} className="spin" />
+                                <span>{generatingSynergyStage || 'กำลังสร้างต้นแบบ Dashboard Synergy...'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles size={15} />
+                                <span>
+                                  {draftRecord
+                                    ? 'สร้างต้นแบบ Dashboard Synergy ใหม่'
+                                    : 'สร้างต้นแบบ Dashboard Synergy'}
+                                </span>
+                              </>
+                            )}
+                          </button>
+
+                          {/* Preview & Public Action Buttons (Replaces old inline 3-level Dashboard completely) */}
+                          {draftRecord && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewSynergyInitId(currentInitiative.id)}
+                                style={{
+                                  padding: '11px 22px',
+                                  borderRadius: '11px',
+                                  border: '2px solid #0284c7',
+                                  background: '#ffffff',
+                                  color: '#0369a1',
+                                  fontSize: '13.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '7px',
+                                  boxShadow: '0 2px 10px rgba(2, 132, 199, 0.14)'
+                                }}
+                                title="เปิดดูหน้าจอต้นแบบเหมือนหน้า Synergy ในเมนูวิเคราะห์ก่อน Public"
+                              >
+                                <Eye size={16} />
+                                <span>Preview</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isPublishingSynergy}
+                                onClick={() => handlePublishSynergyDashboard(currentInitiative.id, true)}
+                                style={{
+                                  padding: '11px 22px',
+                                  borderRadius: '11px',
+                                  border: 'none',
+                                  background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
+                                  color: '#ffffff',
+                                  fontSize: '13.5px',
+                                  fontWeight: 800,
+                                  cursor: isPublishingSynergy ? 'wait' : 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '7px',
+                                  boxShadow: '0 4px 12px rgba(22, 163, 74, 0.3)'
+                                }}
+                                title="อัปเดตสร้างปุ่มและ Dashboard ในหน้าวิเคราะห์ข้อมูลในการ Synergy จริง"
+                              >
+                                <Globe size={16} />
+                                <span>
+                                  {draftRecord.isPublished ? 'Public อัปเดตหน้าวิเคราะห์' : 'Public'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
           )}
         </div>
       </div>
+
+      {/* FULL-SCREEN PREVIEW MODAL ("ต้นแบบ ก่อน Public" + ปุ่ม "Public" ด้านบนสุด) */}
+      {previewSynergyInitId && generatedSynergyByInit[previewSynergyInitId] && (
+        <GeneratedSynergyDashboardView
+          record={generatedSynergyByInit[previewSynergyInitId]}
+          isPreviewModal={true}
+          isPublishing={isPublishingSynergy}
+          onPublish={() => handlePublishSynergyDashboard(previewSynergyInitId, true)}
+          onClosePreview={() => setPreviewSynergyInitId(null)}
+        />
+      )}
     </div>
   );
 };

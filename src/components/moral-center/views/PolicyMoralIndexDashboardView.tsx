@@ -33,6 +33,8 @@ import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import { MdcProvinceBarChart } from '../components/MdcProvinceBarChart';
 import { MdcDatasetTableViewer } from '../components/MdcDatasetTableViewer';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
 import { getMoralDimensionMeta, getAllMoralSynergyTopics } from '../components/MoralSynergyDimensionView';
 
 const MORAL_DIMENSIONS_SERIES_CONFIG: IsometricSeriesConfig[] = [
@@ -196,8 +198,14 @@ export const PolicyMoralIndexDashboardView: React.FC<PolicyMoralIndexDashboardVi
   const [showMoralTrend, setShowMoralTrend] = useState(false);
   const [showEvaluatorDemographics, setShowEvaluatorDemographics] = useState(false);
   const [overviewSynergyFilter, setOverviewSynergyFilter] = useState<string>('all');
+  const [activePublishedSynergyId, setActivePublishedSynergyId] = useState<string | null>(null);
+  const publishedDomainSynergies = usePublishedDomainSynergies('moral-index');
+  const activePublishedSynergyRecord = activePublishedSynergyId
+    ? publishedDomainSynergies.byTopicKey.get(activePublishedSynergyId) || null
+    : null;
 
   const handleSelectDimension = (dimKey: string | null) => {
+    setActivePublishedSynergyId(null);
     setSelectedDimension(dimKey);
     if (dimKey && dimKey !== 'all') {
       const meta = getMoralDimensionMeta(dimKey);
@@ -485,19 +493,43 @@ export const PolicyMoralIndexDashboardView: React.FC<PolicyMoralIndexDashboardVi
             items={mdcCardItems}
           />
 
-          {/* Top Synergy Submenu Bar (แสดงเฉพาะเมื่อเลือกมิติคุณธรรม ไม่แสดงในส่วนของปุ่มภาพรวม) */}
-          {isDimensionView && currentDimensionMeta && (
+          {/* Top Synergy Submenu Bar */}
+          {isDimensionView && currentDimensionMeta ? (
             <MdcTopSynergyMenuBar
               dimensionTitle={`ดัชนี${currentDimensionMeta.name}`}
               accentColor={currentDimensionMeta.accentColor}
-              topics={currentDimensionMeta.topics}
-              activeTopicId={activeTopicId}
-              onSelectTopic={(topicId) => setActiveTopicId(topicId)}
+              topics={[...currentDimensionMeta.topics, ...publishedDomainSynergies.toMenuItems()]}
+              activeTopicId={activePublishedSynergyId || activeTopicId}
+              onSelectTopic={(topicId) => {
+                if (publishedDomainSynergies.byTopicKey.has(topicId)) {
+                  setActivePublishedSynergyId(topicId);
+                } else {
+                  setActivePublishedSynergyId(null);
+                  setActiveTopicId(topicId);
+                }
+              }}
               onBackToOverview={() => handleSelectDimension(null)}
             />
-          )}
+          ) : publishedDomainSynergies.records.length > 0 ? (
+            <MdcTopSynergyMenuBar
+              dimensionTitle="หัวข้อ Synergy ที่เผยแพร่เพิ่มเติม (ดัชนีคุณธรรม)"
+              accentColor="#059669"
+              topics={publishedDomainSynergies.toMenuItems()}
+              activeTopicId={activePublishedSynergyId || ''}
+              onSelectTopic={(topicId) => setActivePublishedSynergyId(topicId)}
+              onBackToOverview={() => setActivePublishedSynergyId(null)}
+            />
+          ) : null}
 
-          {isDimensionView ? (
+          {activePublishedSynergyRecord ? (
+            <div style={{ padding: '20px 20px 32px 20px' }}>
+              <GeneratedSynergyDashboardView
+                record={activePublishedSynergyRecord}
+                isPreviewModal={false}
+                onBackToOverview={() => setActivePublishedSynergyId(null)}
+              />
+            </div>
+          ) : isDimensionView ? (
             <div style={{ padding: '20px 20px 32px 20px' }}>
               <MoralSynergyDimensionView
                 dimension={selectedDimension as any}

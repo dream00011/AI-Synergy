@@ -372,7 +372,38 @@ function createPilotSqlitePlugin(): Plugin {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS generated_synergy_dashboards (
+      initiative_id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL,
+      domain_title TEXT NOT NULL,
+      dimension_id TEXT NOT NULL DEFAULT 'overview',
+      dimension_title TEXT DEFAULT 'ภาพรวม',
+      topic_title TEXT NOT NULL,
+      accent_color TEXT DEFAULT '#0284c7',
+      prompt TEXT NOT NULL,
+      model_used TEXT DEFAULT '',
+      ai_engine_mode TEXT DEFAULT 'openrouter',
+      internal_table_ids_json TEXT DEFAULT '[]',
+      external_table_ids_json TEXT DEFAULT '[]',
+      compatibility_score REAL DEFAULT 0,
+      dashboard_spec_json TEXT NOT NULL,
+      source_summary_json TEXT DEFAULT '{}',
+      status TEXT DEFAULT 'draft',
+      is_published INTEGER DEFAULT 0,
+      published_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
+
+  for (const synAlterSql of [
+    "ALTER TABLE synergy_initiatives_registry ADD COLUMN internal_table_ids_json TEXT DEFAULT NULL;",
+    "ALTER TABLE synergy_initiatives_registry ADD COLUMN external_table_ids_json TEXT DEFAULT NULL;",
+    "ALTER TABLE synergy_initiatives_registry ADD COLUMN description TEXT DEFAULT '';"
+  ]) {
+    try { db.prepare(synAlterSql).run(); } catch (e) {}
+  }
 
   try {
     db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN source_website TEXT DEFAULT '';").run();
@@ -2641,19 +2672,34 @@ function createPilotSqlitePlugin(): Plugin {
           if (req.method === 'GET' && pathname === '/api/pilot-sqlite/synergy-initiatives') {
             try {
               const rows = db.prepare('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC').all() as any[];
-              const formatted = rows.map(r => ({
-                id: r.id,
-                domainId: r.domain_id,
-                dimensionId: r.dimension_id,
-                title: r.title,
-                internalTableId: r.internal_table_id,
-                externalTableId: r.external_table_id,
-                compatibilityScore: r.compatibility_score,
-                compatibilityDimensions: r.compatibility_dimensions_json ? JSON.parse(r.compatibility_dimensions_json) : null,
-                isPublishedToMain: Boolean(r.is_published_to_main),
-                createdAt: r.created_at,
-                updatedAt: r.updated_at
-              }));
+              const formatted = rows.map(r => {
+                let internalIds: string[] = [];
+                let externalIds: string[] = [];
+                try { if (r.internal_table_ids_json) internalIds = JSON.parse(r.internal_table_ids_json); } catch {}
+                try { if (r.external_table_ids_json) externalIds = JSON.parse(r.external_table_ids_json); } catch {}
+                if (!Array.isArray(internalIds) || internalIds.length === 0) {
+                  internalIds = r.internal_table_id ? String(r.internal_table_id).split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+                }
+                if (!Array.isArray(externalIds) || externalIds.length === 0) {
+                  externalIds = r.external_table_id ? String(r.external_table_id).split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+                }
+                return {
+                  id: r.id,
+                  domainId: r.domain_id,
+                  dimensionId: r.dimension_id,
+                  title: r.title,
+                  description: r.description || '',
+                  internalTableId: internalIds[0] || r.internal_table_id || '',
+                  externalTableId: externalIds[0] || r.external_table_id || '',
+                  internalTableIds: internalIds,
+                  externalTableIds: externalIds,
+                  compatibilityScore: r.compatibility_score,
+                  compatibilityDimensions: r.compatibility_dimensions_json ? JSON.parse(r.compatibility_dimensions_json) : null,
+                  isPublishedToMain: Boolean(r.is_published_to_main),
+                  createdAt: r.created_at,
+                  updatedAt: r.updated_at
+                };
+              });
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, initiatives: formatted }));
@@ -2673,17 +2719,24 @@ function createPilotSqlitePlugin(): Plugin {
               const domainId = b.domainId || b.domain_id || 'moral-index';
               const dimensionId = b.dimensionId || b.dimension_id || 'overview';
               const title = b.title || 'Synergy หัวข้อใหม่';
-              const internalTableId = b.internalTableId || b.internal_table_id || '';
-              const externalTableId = b.externalTableId || b.external_table_id || '';
+              const description = String(b.description || '').trim();
+              const internalTableIds = Array.isArray(b.internalTableIds)
+                ? b.internalTableIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+                : (b.internalTableId || b.internal_table_id ? [String(b.internalTableId || b.internal_table_id).trim()].filter(Boolean) : []);
+              const externalTableIds = Array.isArray(b.externalTableIds)
+                ? b.externalTableIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+                : (b.externalTableId || b.external_table_id ? [String(b.externalTableId || b.external_table_id).trim()].filter(Boolean) : []);
+              const internalTableId = internalTableIds[0] || '';
+              const externalTableId = externalTableIds[0] || '';
               const score = Number(b.compatibilityScore || 0);
               const compatJson = b.compatibilityDimensions ? JSON.stringify(b.compatibilityDimensions) : null;
               const isPublished = b.isPublishedToMain ? 1 : 0;
 
               db.prepare(`
                 INSERT OR REPLACE INTO synergy_initiatives_registry 
-                (id, domain_id, dimension_id, title, internal_table_id, external_table_id, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `).run(id, domainId, dimensionId, title, internalTableId, externalTableId, score, compatJson, isPublished, now, now);
+                (id, domain_id, dimension_id, title, description, internal_table_id, external_table_id, internal_table_ids_json, external_table_ids_json, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM synergy_initiatives_registry WHERE id = ?), ?), ?)
+              `).run(id, domainId, dimensionId, title, description, internalTableId, externalTableId, JSON.stringify(internalTableIds), JSON.stringify(externalTableIds), score, compatJson, isPublished, id, now, now);
 
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2701,6 +2754,7 @@ function createPilotSqlitePlugin(): Plugin {
               const id = urlObj.searchParams.get('id');
               if (id) {
                 db.prepare('DELETE FROM synergy_initiatives_registry WHERE id = ?').run(id);
+                db.prepare('DELETE FROM generated_synergy_dashboards WHERE initiative_id = ?').run(id);
               }
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2980,6 +3034,208 @@ function createPilotSqlitePlugin(): Plugin {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, topicId, message: 'ลบ Dashboard เรียบร้อยแล้ว' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          // 18. POST /api/pilot-sqlite/central-datasets/by-ids
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/central-datasets/by-ids') {
+            try {
+              const b = await readJsonBody(req);
+              const ids: string[] = Array.isArray(b.ids) ? b.ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
+              if (ids.length === 0) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: true, datasets: [] }));
+                return;
+              }
+              const placeholders = ids.map(() => '?').join(',');
+              const dbRows = db.prepare(`SELECT * FROM central_dataset_pool WHERE id IN (${placeholders})`).all(...ids) as any[];
+              const datasets = dbRows.map((r) => {
+                let rawArr: any[] = [];
+                let cleansedArr: any[] = [];
+                try { rawArr = r.raw_data_json ? JSON.parse(r.raw_data_json) : []; } catch {}
+                try { cleansedArr = r.cleansed_data_json ? JSON.parse(r.cleansed_data_json) : []; } catch {}
+                const useCleansed = Boolean(r.is_cleansed) && Array.isArray(cleansedArr) && cleansedArr.length > 0;
+                const activeRows = useCleansed ? cleansedArr : (Array.isArray(rawArr) ? rawArr : []);
+                return {
+                  id: r.id,
+                  name: r.name,
+                  category: r.category || 'external_agency',
+                  domainId: r.domain_id || '',
+                  sourceType: r.source_type || 'CSV/Excel',
+                  sourceAgency: r.source_agency || (r.category === 'mdc_core' ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานพันธมิตร'),
+                  isCleansed: Boolean(r.is_cleansed),
+                  isReadyForSynergy: Boolean(r.is_ready_for_synergy),
+                  usingCleansedRows: useCleansed,
+                  rowCount: activeRows.length,
+                  columnCount: activeRows.length > 0 ? Object.keys(activeRows[0] || {}).length : Number(r.column_count || 0),
+                  rows: activeRows,
+                  updatedAt: r.updated_at
+                };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, datasets }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          // 19. GET/POST/PUBLISH/DELETE /api/pilot-sqlite/generated-synergy-dashboards
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/generated-synergy-dashboards') {
+            try {
+              const initiativeIdFilter = String(urlObj.searchParams.get('initiativeId') || '').trim();
+              const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+              const publishedOnly = urlObj.searchParams.get('publishedOnly') === '1' || urlObj.searchParams.get('publishedOnly') === 'true';
+              const clauses: string[] = [];
+              const params: any[] = [];
+              if (initiativeIdFilter) { clauses.push('initiative_id = ?'); params.push(initiativeIdFilter); }
+              if (domainIdFilter) { clauses.push('domain_id = ?'); params.push(domainIdFilter); }
+              if (publishedOnly) { clauses.push('is_published = 1'); }
+              const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+              const rows = db.prepare(`SELECT * FROM generated_synergy_dashboards ${whereSql} ORDER BY updated_at DESC`).all(...params) as any[];
+              const topicRows = db.prepare('SELECT id, title, color FROM mdc_core_topics').all() as any[];
+              const topicMetaMap = new Map(topicRows.map((t) => [t.id, t]));
+              const dashboards = rows.map((r) => {
+                const liveMeta = topicMetaMap.get(r.domain_id);
+                let spec = null;
+                let sourceSummary = {};
+                let internalTableIds: string[] = [];
+                let externalTableIds: string[] = [];
+                try { spec = JSON.parse(r.dashboard_spec_json); } catch {}
+                try { sourceSummary = r.source_summary_json ? JSON.parse(r.source_summary_json) : {}; } catch {}
+                try { internalTableIds = r.internal_table_ids_json ? JSON.parse(r.internal_table_ids_json) : []; } catch {}
+                try { externalTableIds = r.external_table_ids_json ? JSON.parse(r.external_table_ids_json) : []; } catch {}
+                return {
+                  initiativeId: r.initiative_id,
+                  domainId: r.domain_id,
+                  domainTitle: liveMeta?.title || r.domain_title,
+                  dimensionId: r.dimension_id || 'overview',
+                  dimensionTitle: r.dimension_title || 'ภาพรวม',
+                  topicTitle: r.topic_title,
+                  accentColor: liveMeta?.color || r.accent_color || '#0284c7',
+                  prompt: r.prompt || '',
+                  modelUsed: r.model_used || '',
+                  aiEngineMode: r.ai_engine_mode || 'openrouter',
+                  internalTableIds: Array.isArray(internalTableIds) ? internalTableIds : [],
+                  externalTableIds: Array.isArray(externalTableIds) ? externalTableIds : [],
+                  compatibilityScore: Number(r.compatibility_score || 0),
+                  dashboardSpec: spec,
+                  sourceSummary,
+                  status: r.is_published ? 'published' : (r.status || 'draft'),
+                  isPublished: Boolean(r.is_published),
+                  publishedAt: r.published_at || '',
+                  createdAt: r.created_at,
+                  updatedAt: r.updated_at
+                };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, dashboards }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/generated-synergy-dashboards/publish') {
+            try {
+              const b = await readJsonBody(req);
+              const initiativeId = String(b.initiativeId || b.initiative_id || '').trim();
+              const isPublished = b.isPublished !== false;
+              const now = new Date().toISOString();
+              const status = isPublished ? 'published' : 'draft';
+              const pubFlag = isPublished ? 1 : 0;
+              const pubAt = isPublished ? now : '';
+              db.prepare('UPDATE generated_synergy_dashboards SET status = ?, is_published = ?, published_at = ?, updated_at = ? WHERE initiative_id = ?')
+                .run(status, pubFlag, pubAt, now, initiativeId);
+              db.prepare('UPDATE synergy_initiatives_registry SET is_published_to_main = ?, updated_at = ? WHERE id = ?')
+                .run(pubFlag, now, initiativeId);
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, initiativeId, status, isPublished, publishedAt: pubAt }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/generated-synergy-dashboards') {
+            try {
+              const b = await readJsonBody(req);
+              const initiativeId = String(b.initiativeId || b.initiative_id || '').trim();
+              const domainId = String(b.domainId || b.domain_id || '').trim();
+              const domainTitle = String(b.domainTitle || b.domain_title || domainId).trim();
+              const dimensionId = String(b.dimensionId || b.dimension_id || 'overview').trim();
+              const dimensionTitle = String(b.dimensionTitle || b.dimension_title || 'ภาพรวม').trim();
+              const topicTitle = String(b.topicTitle || b.topic_title || '').trim();
+              const prompt = String(b.prompt || '').trim();
+              if (!initiativeId || !domainId || !topicTitle || !b.dashboardSpec) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Missing required fields' }));
+                return;
+              }
+              const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.accentColor || '').trim()) ? String(b.accentColor).trim() : '#0284c7';
+              const modelUsed = String(b.modelUsed || '').trim().slice(0, 120);
+              const aiEngineMode = String(b.aiEngineMode || 'openrouter').trim().slice(0, 40);
+              const internalTableIds = Array.isArray(b.internalTableIds) ? b.internalTableIds : [];
+              const externalTableIds = Array.isArray(b.externalTableIds) ? b.externalTableIds : [];
+              const compatibilityScore = Number(b.compatibilityScore || 0);
+              const dashboardSpecJson = typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec);
+              const sourceSummaryJson = typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary || {});
+              const isPublished = Boolean(b.isPublished) ? 1 : 0;
+              const status = isPublished ? 'published' : 'draft';
+              const now = new Date().toISOString();
+              const publishedAt = isPublished ? now : '';
+              db.prepare(`
+                INSERT OR REPLACE INTO generated_synergy_dashboards
+                  (initiative_id, domain_id, domain_title, dimension_id, dimension_title, topic_title, accent_color, prompt, model_used, ai_engine_mode, internal_table_ids_json, external_table_ids_json, compatibility_score, dashboard_spec_json, source_summary_json, status, is_published, published_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM generated_synergy_dashboards WHERE initiative_id = ?), ?), ?)
+              `).run(
+                initiativeId, domainId, domainTitle, dimensionId, dimensionTitle, topicTitle, accentColor,
+                prompt, modelUsed, aiEngineMode, JSON.stringify(internalTableIds), JSON.stringify(externalTableIds),
+                compatibilityScore, dashboardSpecJson, sourceSummaryJson, status, isPublished, publishedAt, initiativeId, now, now
+              );
+              const dashboard = {
+                initiativeId, domainId, domainTitle, dimensionId, dimensionTitle, topicTitle, accentColor,
+                prompt, modelUsed, aiEngineMode, internalTableIds, externalTableIds, compatibilityScore,
+                dashboardSpec: typeof b.dashboardSpec === 'string' ? JSON.parse(b.dashboardSpec) : b.dashboardSpec,
+                sourceSummary: typeof b.sourceSummary === 'string' ? JSON.parse(b.sourceSummary) : (b.sourceSummary || {}),
+                status, isPublished: Boolean(isPublished), publishedAt, createdAt: now, updatedAt: now
+              };
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, initiativeId, dashboard }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'DELETE' && pathname === '/api/pilot-sqlite/generated-synergy-dashboards') {
+            try {
+              const initiativeId = String(urlObj.searchParams.get('initiativeId') || '').trim();
+              if (initiativeId) {
+                db.prepare('DELETE FROM generated_synergy_dashboards WHERE initiative_id = ?').run(initiativeId);
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, initiativeId }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

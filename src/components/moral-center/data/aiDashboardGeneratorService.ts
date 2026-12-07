@@ -1037,7 +1037,7 @@ const CANONICAL_PROVINCE_TO_ID: Map<string, string> = (() => {
   return m;
 })();
 
-function normalizeThaiProvinceName(raw: any): string | null {
+export function normalizeThaiProvinceName(raw: any): string | null {
   if (raw === null || raw === undefined) return null;
   let s = String(raw)
     .trim()
@@ -1055,7 +1055,7 @@ function normalizeThaiProvinceName(raw: any): string | null {
   return null;
 }
 
-function normalizeThaiRegionKey(raw: any): string | null {
+export function normalizeThaiRegionKey(raw: any): string | null {
   if (raw === null || raw === undefined) return null;
   const s = String(raw).trim().toLowerCase();
   if (!s) return null;

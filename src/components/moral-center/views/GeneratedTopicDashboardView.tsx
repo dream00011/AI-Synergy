@@ -1,14 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { Loader2, Sparkles, ArrowLeft, Database } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Loader2, Sparkles, ArrowLeft, Database, Repeat } from 'lucide-react';
 import { MdcTopSearchBar } from '../components/MdcTopSearchBar';
 import { MdcTopSubmenuBar, type MdcSubmenuCardItem } from '../components/MdcTopSubmenuBar';
 import { GeneratedTopicDashboardRenderer } from '../components/GeneratedTopicDashboardRenderer';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
 import { renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import {
   fetchGeneratedDashboardsFromApi,
   onGeneratedDashboardsUpdated,
   type GeneratedDashboardRecord
 } from '../data/aiDashboardGeneratorService';
+import {
+  fetchGeneratedSynergyDashboardsFromApi,
+  onGeneratedSynergyDashboardsUpdated,
+  type GeneratedSynergyDashboardRecord
+} from '../data/aiSynergyDashboardGeneratorService';
 import { exportDashboardToPdf } from '../utils/dashboardExportUtils';
 
 export interface GeneratedTopicDashboardViewProps {
@@ -16,49 +22,103 @@ export interface GeneratedTopicDashboardViewProps {
   onNavigatePage: (pageId: string) => void;
 }
 
+const SYNERGY_CARD_COLORS: Array<MdcSubmenuCardItem['colorType']> = [
+  'teal',
+  'amber',
+  'purple',
+  'blue',
+  'lilac'
+];
+
 export const GeneratedTopicDashboardView: React.FC<GeneratedTopicDashboardViewProps> = ({
   topicId,
   onNavigatePage
 }) => {
   const [record, setRecord] = useState<GeneratedDashboardRecord | null>(null);
+  const [publishedSynergies, setPublishedSynergies] = useState<GeneratedSynergyDashboardRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [activeSubTab, setActiveSubTab] = useState<'overview'>('overview');
+  const [activeSubTab, setActiveSubTab] = useState<string>('overview');
 
   useEffect(() => {
     let mounted = true;
     const load = async () => {
       setIsLoading(true);
       try {
-        const list = await fetchGeneratedDashboardsFromApi(topicId);
+        const [overviewList, synergyList] = await Promise.all([
+          fetchGeneratedDashboardsFromApi(topicId),
+          fetchGeneratedSynergyDashboardsFromApi({ domainId: topicId, publishedOnly: true })
+        ]);
         if (mounted) {
-          setRecord(list[0] || null);
+          const ov = overviewList[0] || null;
+          setRecord(ov);
+          setPublishedSynergies(synergyList);
+          // If no Overview exists yet but there is a published Synergy dashboard, open the first Synergy tab cleanly
+          if (!ov && synergyList.length > 0) {
+            setActiveSubTab((prev) =>
+              prev === 'overview' ? synergyList[0].initiativeId : prev
+            );
+          }
         }
       } finally {
         if (mounted) setIsLoading(false);
       }
     };
     load();
-    const unsub = onGeneratedDashboardsUpdated(load);
+    const unsubOv = onGeneratedDashboardsUpdated(load);
+    const unsubSyn = onGeneratedSynergyDashboardsUpdated(load);
     return () => {
       mounted = false;
-      unsub();
+      unsubOv();
+      unsubSyn();
     };
   }, [topicId]);
 
-  const topicTitle = record?.topicTitle || 'แดชบอร์ดศูนย์คุณธรรม';
-  const topicColor = record?.topicColor || '#0284c7';
+  // Reset to overview when navigating between different custom topics
+  useEffect(() => {
+    setActiveSubTab('overview');
+  }, [topicId]);
+
+  const activeSynergyRecord = useMemo(
+    () => publishedSynergies.find((s) => s.initiativeId === activeSubTab) || null,
+    [publishedSynergies, activeSubTab]
+  );
+
+  const topicTitle = record?.topicTitle || publishedSynergies[0]?.domainTitle || 'แดชบอร์ดศูนย์คุณธรรม';
+  const topicColor = record?.topicColor || publishedSynergies[0]?.accentColor || '#0284c7';
   const topicIcon = record?.topicIcon || 'BarChart3';
 
-  const submenuItems: MdcSubmenuCardItem[] = [
-    {
-      key: 'overview',
-      name: 'ภาพรวม',
-      colorType: 'sky',
-      icon: renderMdcTopicIcon(topicIcon, 20, topicColor),
-      isActive: activeSubTab === 'overview',
-      onClick: () => setActiveSubTab('overview')
+  const submenuItems: MdcSubmenuCardItem[] = useMemo(() => {
+    const base: MdcSubmenuCardItem[] = [
+      {
+        key: 'overview',
+        name: 'ภาพรวม',
+        colorType: 'sky',
+        icon: renderMdcTopicIcon(topicIcon, 20, topicColor),
+        isActive: activeSubTab === 'overview',
+        onClick: () => setActiveSubTab('overview')
+      }
+    ];
+    for (let i = 0; i < publishedSynergies.length; i++) {
+      const syn = publishedSynergies[i];
+      const cleanName = (syn.topicTitle || 'Synergy').replace(/^Synergy\s+/i, '').trim();
+      base.push({
+        key: syn.initiativeId,
+        name: cleanName,
+        colorType: SYNERGY_CARD_COLORS[i % SYNERGY_CARD_COLORS.length],
+        icon: <Repeat size={20} color="#059669" />,
+        isActive: activeSubTab === syn.initiativeId,
+        onClick: () => setActiveSubTab(syn.initiativeId)
+      });
     }
-  ];
+    return base;
+  }, [topicIcon, topicColor, activeSubTab, publishedSynergies]);
+
+  const activeViewTitle = activeSynergyRecord
+    ? activeSynergyRecord.topicTitle
+    : record?.dashboardSpec?.dashboardTitle || topicTitle;
+  const activeViewSubtitle = activeSynergyRecord
+    ? activeSynergyRecord.dashboardSpec?.dualAxisChart?.subtitle || `แดชบอร์ดวิเคราะห์ Synergy — ${topicTitle}`
+    : record?.dashboardSpec?.subtitle || 'แดชบอร์ดสรุปภาพรวมจากชุดข้อมูลศูนย์คุณธรรม';
 
   return (
     <div className="mdc-layout-root">
@@ -67,24 +127,24 @@ export const GeneratedTopicDashboardView: React.FC<GeneratedTopicDashboardViewPr
         <MdcTopSearchBar
           activePillar={`custom-dashboard:${topicId}`}
           onNavigatePillar={onNavigatePage}
-          defaultTitle={record?.dashboardSpec?.dashboardTitle || topicTitle}
-          defaultSubtitle={record?.dashboardSpec?.subtitle || 'แดชบอร์ดสรุปภาพรวมจากชุดข้อมูลศูนย์คุณธรรม'}
+          defaultTitle={activeViewTitle}
+          defaultSubtitle={activeViewSubtitle}
           onExportPdf={() =>
             exportDashboardToPdf({
               sectorTitle: 'ศูนย์คุณธรรม (องค์การมหาชน)',
-              viewTitle: record?.dashboardSpec?.dashboardTitle || topicTitle,
-              viewSubtitle: record?.dashboardSpec?.subtitle || topicTitle
+              viewTitle: activeViewTitle,
+              viewSubtitle: activeViewSubtitle
             })
           }
         />
 
-        {/* Top Submenu Card Bar featuring the "ภาพรวม" button */}
+        {/* Top Submenu Card Bar featuring "ภาพรวม" + Published Synergy Topic Buttons */}
         <MdcTopSubmenuBar
           title={`มิติการวิเคราะห์ข้อมูล${topicTitle}`}
           items={submenuItems}
         />
 
-        {/* Main Content Body inside "ภาพรวม" */}
+        {/* Main Content Body: Overview vs Published Synergy Dashboard */}
         <div
           className="mdc-dashboard-body"
           style={{
@@ -114,6 +174,12 @@ export const GeneratedTopicDashboardView: React.FC<GeneratedTopicDashboardViewPr
               <Loader2 size={32} color={topicColor} className="spin" />
               <div style={{ fontSize: '15px', fontWeight: 700 }}>กำลังโหลดแดชบอร์ด &ldquo;{topicTitle}&rdquo;...</div>
             </div>
+          ) : activeSynergyRecord ? (
+            <GeneratedSynergyDashboardView
+              record={activeSynergyRecord}
+              isPreviewModal={false}
+              onBackToOverview={() => setActiveSubTab('overview')}
+            />
           ) : !record ? (
             <div
               style={{

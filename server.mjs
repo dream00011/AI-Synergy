@@ -379,6 +379,30 @@ async function initMdcTables(pool) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS generated_synergy_dashboards (
+      initiative_id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL,
+      domain_title TEXT NOT NULL,
+      dimension_id TEXT NOT NULL DEFAULT 'overview',
+      dimension_title TEXT DEFAULT 'ภาพรวม',
+      topic_title TEXT NOT NULL,
+      accent_color TEXT DEFAULT '#0284c7',
+      prompt TEXT NOT NULL,
+      model_used TEXT DEFAULT '',
+      ai_engine_mode TEXT DEFAULT 'openrouter',
+      internal_table_ids_json TEXT DEFAULT '[]',
+      external_table_ids_json TEXT DEFAULT '[]',
+      compatibility_score REAL DEFAULT 0,
+      dashboard_spec_json TEXT NOT NULL,
+      source_summary_json TEXT DEFAULT '{}',
+      status TEXT DEFAULT 'draft',
+      is_published INTEGER DEFAULT 0,
+      published_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_gen_synergy_domain ON generated_synergy_dashboards (domain_id, is_published);
+
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -414,6 +438,9 @@ async function initMdcTables(pool) {
   try {
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS synergy_domains_json TEXT DEFAULT NULL");
+    await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS internal_table_ids_json TEXT DEFAULT NULL");
+    await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS external_table_ids_json TEXT DEFAULT NULL");
+    await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS description TEXT DEFAULT ''");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS target_table_name TEXT DEFAULT ''");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS schema_fields_json TEXT DEFAULT '[]'");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sync_mode TEXT DEFAULT 'replacement'");
@@ -4107,19 +4134,38 @@ async function handleApiRequest(req, res, urlObj) {
     if (!requirePostgres(res)) return;
     try {
       const rows = (await pgMdcPool.query('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC')).rows;
-      const formatted = rows.map(r => ({
-        id: r.id,
-        domainId: r.domain_id,
-        dimensionId: r.dimension_id,
-        title: r.title,
-        internalTableId: r.internal_table_id,
-        externalTableId: r.external_table_id,
-        compatibilityScore: r.compatibility_score,
-        compatibilityDimensions: r.compatibility_dimensions_json ? JSON.parse(r.compatibility_dimensions_json) : null,
-        isPublishedToMain: Boolean(r.is_published_to_main),
-        createdAt: r.created_at,
-        updatedAt: r.updated_at
-      }));
+      const formatted = rows.map(r => {
+        let internalIds = [];
+        let externalIds = [];
+        try {
+          if (r.internal_table_ids_json) internalIds = JSON.parse(r.internal_table_ids_json);
+        } catch {}
+        try {
+          if (r.external_table_ids_json) externalIds = JSON.parse(r.external_table_ids_json);
+        } catch {}
+        if (!Array.isArray(internalIds) || internalIds.length === 0) {
+          internalIds = r.internal_table_id ? String(r.internal_table_id).split(',').map(s => s.trim()).filter(Boolean) : [];
+        }
+        if (!Array.isArray(externalIds) || externalIds.length === 0) {
+          externalIds = r.external_table_id ? String(r.external_table_id).split(',').map(s => s.trim()).filter(Boolean) : [];
+        }
+        return {
+          id: r.id,
+          domainId: r.domain_id,
+          dimensionId: r.dimension_id,
+          title: r.title,
+          description: r.description || '',
+          internalTableId: internalIds[0] || r.internal_table_id || '',
+          externalTableId: externalIds[0] || r.external_table_id || '',
+          internalTableIds: internalIds,
+          externalTableIds: externalIds,
+          compatibilityScore: r.compatibility_score,
+          compatibilityDimensions: r.compatibility_dimensions_json ? JSON.parse(r.compatibility_dimensions_json) : null,
+          isPublishedToMain: Boolean(r.is_published_to_main),
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        };
+      });
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, initiatives: formatted, dbType: 'postgres', dbName: 'DB-MDC' }));
@@ -4140,25 +4186,37 @@ async function handleApiRequest(req, res, urlObj) {
       const domainId = b.domainId || b.domain_id || 'moral-index';
       const dimensionId = b.dimensionId || b.dimension_id || 'overview';
       const title = b.title || 'Synergy หัวข้อใหม่';
-      const internalTableId = b.internalTableId || b.internal_table_id || '';
-      const externalTableId = b.externalTableId || b.external_table_id || '';
+      const description = String(b.description || '').trim();
+      const internalTableIds = Array.isArray(b.internalTableIds)
+        ? b.internalTableIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : (b.internalTableId || b.internal_table_id ? [String(b.internalTableId || b.internal_table_id).trim()].filter(Boolean) : []);
+      const externalTableIds = Array.isArray(b.externalTableIds)
+        ? b.externalTableIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : (b.externalTableId || b.external_table_id ? [String(b.externalTableId || b.external_table_id).trim()].filter(Boolean) : []);
+      const internalTableId = internalTableIds[0] || '';
+      const externalTableId = externalTableIds[0] || '';
       const score = Number(b.compatibilityScore || 0);
       const compatJson = b.compatibilityDimensions ? JSON.stringify(b.compatibilityDimensions) : null;
       const isPublished = b.isPublishedToMain ? 1 : 0;
 
       await pgMdcPool.query(`
         INSERT INTO synergy_initiatives_registry 
-        (id, domain_id, dimension_id, title, internal_table_id, external_table_id, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        (id, domain_id, dimension_id, title, description, internal_table_id, external_table_id, internal_table_ids_json, external_table_ids_json, compatibility_score, compatibility_dimensions_json, is_published_to_main, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO UPDATE SET
+          domain_id = EXCLUDED.domain_id,
+          dimension_id = EXCLUDED.dimension_id,
           title = EXCLUDED.title,
+          description = EXCLUDED.description,
           internal_table_id = EXCLUDED.internal_table_id,
           external_table_id = EXCLUDED.external_table_id,
+          internal_table_ids_json = EXCLUDED.internal_table_ids_json,
+          external_table_ids_json = EXCLUDED.external_table_ids_json,
           compatibility_score = EXCLUDED.compatibility_score,
           compatibility_dimensions_json = EXCLUDED.compatibility_dimensions_json,
           is_published_to_main = EXCLUDED.is_published_to_main,
           updated_at = EXCLUDED.updated_at
-      `, [id, domainId, dimensionId, title, internalTableId, externalTableId, score, compatJson, isPublished, now, now]);
+      `, [id, domainId, dimensionId, title, description, internalTableId, externalTableId, JSON.stringify(internalTableIds), JSON.stringify(externalTableIds), score, compatJson, isPublished, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4177,6 +4235,7 @@ async function handleApiRequest(req, res, urlObj) {
       const id = urlObj.searchParams.get('id');
       if (id) {
         await pgMdcPool.query('DELETE FROM synergy_initiatives_registry WHERE id = $1', [id]);
+        await pgMdcPool.query('DELETE FROM generated_synergy_dashboards WHERE initiative_id = $1', [id]);
       }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4650,6 +4709,299 @@ async function handleApiRequest(req, res, urlObj) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, topicId, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Dashboard เรียบร้อยแล้ว' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 24. POST /api/pilot-sqlite/central-datasets/by-ids (100% full rows for any MDC + External dataset IDs used in Synergy)
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/central-datasets/by-ids' || pathname === '/api/pilot-postgres/central-datasets/by-ids')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => String(x || '').trim()).filter(Boolean) : [];
+      if (ids.length === 0) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: true, datasets: [], dbType: 'postgres', dbName: 'DB-MDC' }));
+        return;
+      }
+      const resDb = await pgMdcPool.query(
+        'SELECT * FROM central_dataset_pool WHERE id = ANY($1::text[])',
+        [ids]
+      );
+      const datasets = resDb.rows.map((r) => {
+        let rawArr = [];
+        let cleansedArr = [];
+        try { rawArr = r.raw_data_json ? JSON.parse(r.raw_data_json) : []; } catch {}
+        try { cleansedArr = r.cleansed_data_json ? JSON.parse(r.cleansed_data_json) : []; } catch {}
+        const useCleansed = Boolean(r.is_cleansed) && Array.isArray(cleansedArr) && cleansedArr.length > 0;
+        const activeRows = useCleansed ? cleansedArr : (Array.isArray(rawArr) ? rawArr : []);
+        return {
+          id: r.id,
+          name: r.name,
+          category: r.category || 'external_agency',
+          domainId: r.domain_id || '',
+          sourceType: r.source_type || 'CSV/Excel',
+          sourceAgency: r.source_agency || (r.category === 'mdc_core' ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานพันธมิตร'),
+          isCleansed: Boolean(r.is_cleansed),
+          isReadyForSynergy: Boolean(r.is_ready_for_synergy),
+          usingCleansedRows: useCleansed,
+          rowCount: activeRows.length,
+          columnCount: activeRows.length > 0 ? Object.keys(activeRows[0] || {}).length : Number(r.column_count || 0),
+          rows: activeRows,
+          updatedAt: r.updated_at
+        };
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, datasets, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 25. GET / POST / PUBLISH / DELETE /api/pilot-sqlite/generated-synergy-dashboards (PostgreSQL DB-MDC)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/generated-synergy-dashboards' || pathname === '/api/pilot-postgres/generated-synergy-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const initiativeIdFilter = String(urlObj.searchParams.get('initiativeId') || '').trim();
+      const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+      const publishedOnly = urlObj.searchParams.get('publishedOnly') === '1' || urlObj.searchParams.get('publishedOnly') === 'true';
+
+      const clauses = [];
+      const params = [];
+      if (initiativeIdFilter) {
+        params.push(initiativeIdFilter);
+        clauses.push(`initiative_id = $${params.length}`);
+      }
+      if (domainIdFilter) {
+        params.push(domainIdFilter);
+        clauses.push(`domain_id = $${params.length}`);
+      }
+      if (publishedOnly) {
+        clauses.push('is_published = 1');
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+      const queryRes = await pgMdcPool.query(
+        `SELECT * FROM generated_synergy_dashboards ${whereSql} ORDER BY updated_at DESC`,
+        params
+      );
+
+      const topicMetaRows = (await pgMdcPool.query('SELECT id, title, color FROM mdc_core_topics')).rows;
+      const topicMetaMap = new Map(topicMetaRows.map((t) => [t.id, t]));
+
+      const dashboards = queryRes.rows.map((r) => {
+        const liveMeta = topicMetaMap.get(r.domain_id);
+        let spec = null;
+        let sourceSummary = {};
+        let internalTableIds = [];
+        let externalTableIds = [];
+        try { spec = JSON.parse(r.dashboard_spec_json); } catch {}
+        try { sourceSummary = r.source_summary_json ? JSON.parse(r.source_summary_json) : {}; } catch {}
+        try { internalTableIds = r.internal_table_ids_json ? JSON.parse(r.internal_table_ids_json) : []; } catch {}
+        try { externalTableIds = r.external_table_ids_json ? JSON.parse(r.external_table_ids_json) : []; } catch {}
+        return {
+          initiativeId: r.initiative_id,
+          domainId: r.domain_id,
+          domainTitle: liveMeta?.title || r.domain_title,
+          dimensionId: r.dimension_id || 'overview',
+          dimensionTitle: r.dimension_title || 'ภาพรวม',
+          topicTitle: r.topic_title,
+          accentColor: liveMeta?.color || r.accent_color || '#0284c7',
+          prompt: r.prompt || '',
+          modelUsed: r.model_used || '',
+          aiEngineMode: r.ai_engine_mode || 'openrouter',
+          internalTableIds: Array.isArray(internalTableIds) ? internalTableIds : [],
+          externalTableIds: Array.isArray(externalTableIds) ? externalTableIds : [],
+          compatibilityScore: Number(r.compatibility_score || 0),
+          dashboardSpec: spec,
+          sourceSummary,
+          status: r.is_published ? 'published' : (r.status || 'draft'),
+          isPublished: Boolean(r.is_published),
+          publishedAt: r.published_at || '',
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        };
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, dashboards, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/generated-synergy-dashboards/publish' || pathname === '/api/pilot-postgres/generated-synergy-dashboards/publish')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const initiativeId = String(b.initiativeId || b.initiative_id || '').trim();
+      const isPublished = b.isPublished !== false;
+      if (!initiativeId) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing initiativeId' }));
+        return;
+      }
+      const now = new Date().toISOString();
+      const status = isPublished ? 'published' : 'draft';
+      const pubFlag = isPublished ? 1 : 0;
+      const pubAt = isPublished ? now : '';
+
+      const upd = await pgMdcPool.query(
+        `UPDATE generated_synergy_dashboards
+         SET status = $1, is_published = $2, published_at = $3, updated_at = $4
+         WHERE initiative_id = $5
+         RETURNING initiative_id`,
+        [status, pubFlag, pubAt, now, initiativeId]
+      );
+      if (upd.rowCount === 0) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'ไม่พบต้นแบบ Dashboard Synergy กรุณากดสร้างต้นแบบก่อน Public' }));
+        return;
+      }
+      await pgMdcPool.query(
+        `UPDATE synergy_initiatives_registry SET is_published_to_main = $1, updated_at = $2 WHERE id = $3`,
+        [pubFlag, now, initiativeId]
+      );
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({
+        ok: true,
+        initiativeId,
+        status,
+        isPublished,
+        publishedAt: pubAt,
+        dbType: 'postgres',
+        dbName: 'DB-MDC',
+        message: isPublished ? 'เผยแพร่ (Public) Dashboard Synergy ไปยังหน้าวิเคราะห์สำเร็จ' : 'ยกเลิกการเผยแพร่กลับเป็นต้นแบบแล้ว'
+      }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/generated-synergy-dashboards' || pathname === '/api/pilot-postgres/generated-synergy-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const initiativeId = String(b.initiativeId || b.initiative_id || '').trim();
+      const domainId = String(b.domainId || b.domain_id || '').trim();
+      const domainTitle = String(b.domainTitle || b.domain_title || domainId).trim();
+      const dimensionId = String(b.dimensionId || b.dimension_id || 'overview').trim();
+      const dimensionTitle = String(b.dimensionTitle || b.dimension_title || 'ภาพรวม').trim();
+      const topicTitle = String(b.topicTitle || b.topic_title || '').trim();
+      const prompt = String(b.prompt || '').trim();
+      if (!initiativeId || !domainId || !topicTitle || !b.dashboardSpec) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing initiativeId, domainId, topicTitle, or dashboardSpec' }));
+        return;
+      }
+      const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.accentColor || '').trim()) ? String(b.accentColor).trim() : '#0284c7';
+      const modelUsed = String(b.modelUsed || '').trim().slice(0, 120);
+      const aiEngineMode = String(b.aiEngineMode || 'openrouter').trim().slice(0, 40);
+      const internalTableIds = Array.isArray(b.internalTableIds) ? b.internalTableIds : [];
+      const externalTableIds = Array.isArray(b.externalTableIds) ? b.externalTableIds : [];
+      const compatibilityScore = Number(b.compatibilityScore || 0);
+      const dashboardSpecJson = typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec);
+      const sourceSummaryJson = typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary || {});
+      const isPublished = Boolean(b.isPublished) ? 1 : 0;
+      const status = isPublished ? 'published' : 'draft';
+      const now = new Date().toISOString();
+      const publishedAt = isPublished ? now : '';
+
+      await pgMdcPool.query(`
+        INSERT INTO generated_synergy_dashboards
+          (initiative_id, domain_id, domain_title, dimension_id, dimension_title, topic_title, accent_color, prompt, model_used, ai_engine_mode, internal_table_ids_json, external_table_ids_json, compatibility_score, dashboard_spec_json, source_summary_json, status, is_published, published_at, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+        ON CONFLICT (initiative_id) DO UPDATE SET
+          domain_id = EXCLUDED.domain_id,
+          domain_title = EXCLUDED.domain_title,
+          dimension_id = EXCLUDED.dimension_id,
+          dimension_title = EXCLUDED.dimension_title,
+          topic_title = EXCLUDED.topic_title,
+          accent_color = EXCLUDED.accent_color,
+          prompt = EXCLUDED.prompt,
+          model_used = EXCLUDED.model_used,
+          ai_engine_mode = EXCLUDED.ai_engine_mode,
+          internal_table_ids_json = EXCLUDED.internal_table_ids_json,
+          external_table_ids_json = EXCLUDED.external_table_ids_json,
+          compatibility_score = EXCLUDED.compatibility_score,
+          dashboard_spec_json = EXCLUDED.dashboard_spec_json,
+          source_summary_json = EXCLUDED.source_summary_json,
+          status = EXCLUDED.status,
+          is_published = EXCLUDED.is_published,
+          published_at = EXCLUDED.published_at,
+          updated_at = EXCLUDED.updated_at
+      `, [
+        initiativeId, domainId, domainTitle, dimensionId, dimensionTitle, topicTitle, accentColor,
+        prompt, modelUsed, aiEngineMode, JSON.stringify(internalTableIds), JSON.stringify(externalTableIds),
+        compatibilityScore, dashboardSpecJson, sourceSummaryJson, status, isPublished, publishedAt, now, now
+      ]);
+
+      const dashboard = {
+        initiativeId,
+        domainId,
+        domainTitle,
+        dimensionId,
+        dimensionTitle,
+        topicTitle,
+        accentColor,
+        prompt,
+        modelUsed,
+        aiEngineMode,
+        internalTableIds,
+        externalTableIds,
+        compatibilityScore,
+        dashboardSpec: typeof b.dashboardSpec === 'string' ? JSON.parse(b.dashboardSpec) : b.dashboardSpec,
+        sourceSummary: typeof b.sourceSummary === 'string' ? JSON.parse(b.sourceSummary) : (b.sourceSummary || {}),
+        status,
+        isPublished: Boolean(isPublished),
+        publishedAt,
+        createdAt: now,
+        updatedAt: now
+      };
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, initiativeId, dashboard, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกต้นแบบ Synergy Dashboard ลง PostgreSQL DB-MDC สำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/generated-synergy-dashboards' || pathname === '/api/pilot-postgres/generated-synergy-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const initiativeId = String(urlObj.searchParams.get('initiativeId') || '').trim();
+      if (!initiativeId) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing initiativeId' }));
+        return;
+      }
+      await pgMdcPool.query('DELETE FROM generated_synergy_dashboards WHERE initiative_id = $1', [initiativeId]);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, initiativeId, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Synergy Dashboard เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

@@ -1,5 +1,7 @@
 import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -78,8 +80,14 @@ export const PolicyMoralCreditDashboardView: React.FC<PolicyMoralCreditDashboard
   const [selectedDimension, setSelectedDimension] = useState<string | null>(null);
   // Active Synergy Subtopic ID within the selected moral dimension
   const [activeTopicId, setActiveTopicId] = useState<string>('responsibility_traffic');
+  const [activePublishedSynergyId, setActivePublishedSynergyId] = useState<string | null>(null);
+  const publishedDomainSynergies = usePublishedDomainSynergies('moral-credit');
+  const activePublishedSynergyRecord = activePublishedSynergyId
+    ? publishedDomainSynergies.byTopicKey.get(activePublishedSynergyId) || null
+    : null;
 
   const handleSelectDimension = (dimKey: string | null) => {
+    setActivePublishedSynergyId(null);
     setSelectedDimension(dimKey);
     if (dimKey && dimKey !== 'overview') {
       const meta = getMoralCreditDimensionMeta(dimKey);
@@ -338,21 +346,43 @@ export const PolicyMoralCreditDashboardView: React.FC<PolicyMoralCreditDashboard
         items={submenuItems}
       />
 
-      {/* 3. Top Synergy Submenu Bar (Level 2: แสดงเฉพาะเมื่อเลือกมิติคุณธรรม ไม่แสดงในหน้าภาพรวม) */}
-      {selectedDimension && currentDimensionMeta && (
+      {/* 3. Top Synergy Submenu Bar */}
+      {selectedDimension && currentDimensionMeta ? (
         <MdcTopSynergyMenuBar
           dimensionTitle={`Moral Credit: ${currentDimensionMeta.name}`}
           accentColor={currentDimensionMeta.accentColor}
-          topics={currentDimensionMeta.topics}
-          activeTopicId={activeTopicId}
-          onSelectTopic={(topicId) => setActiveTopicId(topicId)}
+          topics={[...currentDimensionMeta.topics, ...publishedDomainSynergies.toMenuItems()]}
+          activeTopicId={activePublishedSynergyId || activeTopicId}
+          onSelectTopic={(topicId) => {
+            if (publishedDomainSynergies.byTopicKey.has(topicId)) {
+              setActivePublishedSynergyId(topicId);
+            } else {
+              setActivePublishedSynergyId(null);
+              setActiveTopicId(topicId);
+            }
+          }}
           onBackToOverview={() => handleSelectDimension(null)}
         />
-      )}
+      ) : publishedDomainSynergies.records.length > 0 ? (
+        <MdcTopSynergyMenuBar
+          dimensionTitle="หัวข้อ Synergy ที่เผยแพร่เพิ่มเติม (Moral Credit)"
+          accentColor="#059669"
+          topics={publishedDomainSynergies.toMenuItems()}
+          activeTopicId={activePublishedSynergyId || ''}
+          onSelectTopic={(topicId) => setActivePublishedSynergyId(topicId)}
+          onBackToOverview={() => setActivePublishedSynergyId(null)}
+        />
+      ) : null}
 
       {/* 4. Main Dashboard Body: Overview vs Synergy Subtopic */}
       <div style={{ padding: '20px 24px 0 24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        {selectedDimension ? (
+        {activePublishedSynergyRecord ? (
+          <GeneratedSynergyDashboardView
+            record={activePublishedSynergyRecord}
+            isPreviewModal={false}
+            onBackToOverview={() => setActivePublishedSynergyId(null)}
+          />
+        ) : selectedDimension ? (
         /* SYNERGY SUBTOPIC VIEW */
         <MoralCreditSynergyTopicView
           topicKey={activeTopicId}

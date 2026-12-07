@@ -1,5 +1,8 @@
 import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
+import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
+import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -77,6 +80,11 @@ export const PolicyMoralLecturersDashboardView: React.FC<PolicyMoralLecturersDas
 }) => {
   // Navigation: null = ภาพรวม (Overview), or string key for synergy dimension
   const [selectedDimension, setSelectedDimension] = useState<string | null>(null);
+  const [activePublishedSynergyId, setActivePublishedSynergyId] = useState<string | null>(null);
+  const publishedDomainSynergies = usePublishedDomainSynergies('moral-lecturers');
+  const activePublishedSynergyRecord = activePublishedSynergyId
+    ? publishedDomainSynergies.byTopicKey.get(activePublishedSynergyId) || null
+    : null;
 
   // Active Dataset Tab Switcher (Directory, Provincial 77, Regional 6, Competencies, Annual Trend, White Space)
   type LecturerDatasetTab =
@@ -463,12 +471,40 @@ export const PolicyMoralLecturersDashboardView: React.FC<PolicyMoralLecturersDas
       {/* 2. TOP SUBMENU BAR (6 ARCH CARDS) พร้อม Label ด้านบน */}
       <MdcTopSubmenuBar
         title="มิติการวิเคราะห์ข้อมูลวิทยากรคุณธรรม"
-        items={submenuItems}
+        items={submenuItems.map((it) => ({
+          ...it,
+          isActive: it.isActive && !activePublishedSynergyId,
+          onClick: () => {
+            setActivePublishedSynergyId(null);
+            it.onClick();
+          }
+        }))}
       />
+
+      {/* Published AI Synergy Bar (when new Synergy dashboards are published under วิทยากรคุณธรรม) */}
+      {publishedDomainSynergies.records.length > 0 && (
+        <MdcTopSynergyMenuBar
+          dimensionTitle="หัวข้อ Synergy ที่เผยแพร่เพิ่มเติม (วิทยากรคุณธรรม)"
+          accentColor="#059669"
+          topics={publishedDomainSynergies.toMenuItems()}
+          activeTopicId={activePublishedSynergyId || ''}
+          onSelectTopic={(topicId) => {
+            setSelectedDimension(null);
+            setActivePublishedSynergyId(topicId);
+          }}
+          onBackToOverview={() => setActivePublishedSynergyId(null)}
+        />
+      )}
 
       {/* 3. CONDITIONAL RENDERING: OVERVIEW VS SYNERGY DIMENSION TOPIC */}
       <div style={{ padding: '20px 24px 0 24px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-        {selectedDimension !== null ? (
+        {activePublishedSynergyRecord ? (
+          <GeneratedSynergyDashboardView
+            record={activePublishedSynergyRecord}
+            isPreviewModal={false}
+            onBackToOverview={() => setActivePublishedSynergyId(null)}
+          />
+        ) : selectedDimension !== null ? (
         <MoralTeacherSynergyTopicView
           topicKey={selectedDimension}
           onSelectTopic={(key) => setSelectedDimension(key)}
