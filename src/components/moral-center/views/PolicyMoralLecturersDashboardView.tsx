@@ -54,6 +54,9 @@ import { exportDashboardToPdf } from '../utils/dashboardExportUtils';
 import { MdcTopSubmenuBar, type MdcSubmenuCardItem } from '../components/MdcTopSubmenuBar';
 import { MoralTeacherSynergyTopicView } from '../components/MoralTeacherSynergyTopicView';
 import { MoralTeacherRegionalMapCard } from '../components/MoralTeacherRegionalMapCard';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import {
   MDC_LECTURERS_SUMMARY,
   MDC_TOP_15_PROVINCES,
@@ -515,6 +518,72 @@ export const PolicyMoralLecturersDashboardView: React.FC<PolicyMoralLecturersDas
         /* MODE: ภาพรวม (OVERVIEW)                                              */
         /* ==================================================================== */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
+          <ReportActionBar
+            tierLabel="วิทยากรคุณธรรม • ภาพรวม"
+            contextLabel="ส่งข้อมูลทำเนียบและสถิติวิทยากรคุณธรรมทั่วประเทศไปจัดทำรายงานสะอาดในเมนู รายงาน"
+            onCreateReport={() => {
+              const doc = buildStructuredReportDocument({
+                pageId: 'policy-moral-lecturers:overview',
+                domainTitle: 'วิทยากรคุณธรรม (ภาพรวม)',
+                topicTitle: 'รายงานสถานการณ์เครือข่ายวิทยากรคุณธรรมแห่งชาติ',
+                subtitle: 'การกระจายตัวของวิทยากรคุณธรรม 77 จังหวัด พัฒนาการรายปี และสมรรถนะ 5 มิติคุณธรรม',
+                userTier: 'A1',
+                themeColor: '#7c3aed',
+                headline: `เครือข่ายวิทยากรคุณธรรมทั่วประเทศ ${(MDC_LECTURERS_SUMMARY as any)?.totalLecturers?.toLocaleString?.() || '5,346'} คน ครอบคลุม 77 จังหวัด`,
+                executiveSummary: 'รายงานสรุปจำนวนวิทยากรคุณธรรมรายจังหวัด 15 อันดับแรก สมรรถนะคุณธรรม 5 มิติ และพื้นที่ White Space ที่ควรเร่งพัฒนาวิทยากรใหม่',
+                kpis: [
+                  { label: 'วิทยากรคุณธรรมทั้งหมด', value: `${(MDC_LECTURERS_SUMMARY as any)?.totalLecturers?.toLocaleString?.() || '5,346'} คน`, sublabel: 'ทำเนียบวิทยากรคุณธรรมแห่งชาติ', badge: 'ศูนย์คุณธรรม', accentColor: '#7c3aed' },
+                  { label: 'จังหวัดที่ครอบคลุม', value: '77 จังหวัด', sublabel: 'ครบทั้ง 6 ภูมิภาคยุทธศาสตร์', badge: '77 จังหวัด', accentColor: '#0284c7' },
+                  { label: 'พื้นที่เป้าหมายเร่งพัฒนา', value: `${MDC_WHITE_SPACE_PROVINCES.length} จว.`, sublabel: 'จังหวัดความหนาแน่นต่ำ (White Space)', badge: 'Priority', accentColor: '#d97706' }
+                ],
+                charts: [
+                  {
+                    chartType: 'horizontal-bar',
+                    title: '10 อันดับจังหวัดที่มีจำนวนวิทยากรคุณธรรมสูงสุด',
+                    subtitle: 'จำนวนวิทยากรคุณธรรมที่ขึ้นทะเบียนจำแนกรายจังหวัด',
+                    xKey: 'name',
+                    xAxisLabel: 'จังหวัด',
+                    yAxisLabel: 'จำนวนวิทยากร (คน)',
+                    series: [
+                      { key: 'count', label: 'จำนวนวิทยากร (คน)', description: 'จำนวนวิทยากรคุณธรรมในแต่ละจังหวัด', color: '#7c3aed', unit: 'คน', yAxisId: 'left', renderAs: 'bar' }
+                    ],
+                    data: (MDC_TOP_15_PROVINCES || []).slice(0, 10).map((p: any) => ({
+                      name: p.province || p.name || '-',
+                      count: Number(p.count ?? p.lecturers ?? p.value ?? 0)
+                    }))
+                  },
+                  {
+                    chartType: 'radar',
+                    title: 'สมรรถนะวิทยากรคุณธรรมแยกตามคุณธรรม 5 มิติ',
+                    subtitle: 'ความเชี่ยวชาญของเครือข่ายวิทยากรคุณธรรมในแต่ละด้าน',
+                    xKey: 'name',
+                    xAxisLabel: 'มิติคุณธรรม',
+                    yAxisLabel: 'จำนวน/สัดส่วน',
+                    series: [
+                      { key: 'value', label: 'ความเชี่ยวชาญวิทยากร', description: 'การกระจายตัวของวิทยากรแยกตาม 5 มิติคุณธรรม', color: '#059669', yAxisId: 'left', renderAs: 'bar' }
+                    ],
+                    data: (MDC_MORAL_COMPETENCIES || []).map((c: any) => ({
+                      name: c.name || c.dimension || '-',
+                      value: Number(c.count ?? c.value ?? c.pct ?? 0)
+                    }))
+                  }
+                ],
+                tables: [
+                  {
+                    title: 'ตารางสรุปวิทยากรคุณธรรม 6 ภูมิภาคยุทธศาสตร์',
+                    columns: ['ภูมิภาค', 'จำนวนวิทยากร (คน)', 'สัดส่วน (%)'],
+                    rows: (MDC_STRATEGIC_6_REGIONS_TABLE || []).map((r: any) => [
+                      r.region || r.name || '-',
+                      Number(r.count ?? r.lecturers ?? 0).toLocaleString(),
+                      `${Number(r.pct ?? r.share ?? 0).toFixed(1)}%`
+                    ]),
+                    highlightFirstColumn: true
+                  }
+                ]
+              });
+              openReportInStudio(doc);
+            }}
+          />
           {/* A. KPI Overview Cards Grid */}
           <div
             style={{

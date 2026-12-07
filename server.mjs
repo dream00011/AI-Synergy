@@ -403,6 +403,22 @@ async function initMdcTables(pool) {
     );
     CREATE INDEX IF NOT EXISTS idx_gen_synergy_domain ON generated_synergy_dashboards (domain_id, is_published);
 
+    CREATE TABLE IF NOT EXISTS saved_reports (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT DEFAULT '',
+      source_page_id TEXT DEFAULT '',
+      source_domain_title TEXT DEFAULT '',
+      source_topic_title TEXT DEFAULT '',
+      user_tier TEXT DEFAULT 'A1',
+      aspect_ratio TEXT DEFAULT 'a4-portrait',
+      template_id TEXT DEFAULT 'official-policy-brief',
+      document_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_saved_reports_updated ON saved_reports (updated_at DESC);
+
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -5039,6 +5055,125 @@ async function handleApiRequest(req, res, urlObj) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, initiativeId, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Synergy Dashboard เรียบร้อยแล้ว' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 26. GET / POST / DELETE /api/pilot-sqlite/saved-reports (PostgreSQL DB-MDC: Report Studio Saved Reports)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/saved-reports' || pathname === '/api/pilot-postgres/saved-reports')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const reportId = String(urlObj.searchParams.get('id') || '').trim();
+      const sql = reportId
+        ? 'SELECT * FROM saved_reports WHERE id = $1 ORDER BY updated_at DESC'
+        : 'SELECT * FROM saved_reports ORDER BY updated_at DESC';
+      const params = reportId ? [reportId] : [];
+      const result = await pgMdcPool.query(sql, params);
+      const reports = result.rows.map((r) => {
+        let doc = null;
+        try { doc = JSON.parse(r.document_json || 'null'); } catch {}
+        return {
+          id: r.id,
+          title: r.title,
+          subtitle: r.subtitle || '',
+          sourcePageId: r.source_page_id || '',
+          sourceDomainTitle: r.source_domain_title || '',
+          sourceTopicTitle: r.source_topic_title || '',
+          userTier: r.user_tier || 'A1',
+          aspectRatio: r.aspect_ratio || 'a4-portrait',
+          templateId: r.template_id || 'official-policy-brief',
+          document: doc,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        };
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, dbType: 'postgres', dbName: 'DB-MDC', reports }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/saved-reports' || pathname === '/api/pilot-postgres/saved-reports')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const doc = b.document || b;
+      const id = String(b.id || doc?.id || `rep-${Date.now()}`).trim();
+      const title = String(b.title || doc?.title || 'รายงานสรุปศูนย์คุณธรรม').trim();
+      const subtitle = String(b.subtitle || doc?.subtitle || '').trim();
+      const sourcePageId = String(b.sourcePageId || doc?.sourceMeta?.pageId || '').trim();
+      const sourceDomainTitle = String(b.sourceDomainTitle || doc?.sourceMeta?.domainTitle || '').trim();
+      const sourceTopicTitle = String(b.sourceTopicTitle || doc?.sourceMeta?.topicTitle || '').trim();
+      const userTier = String(b.userTier || doc?.sourceMeta?.userTier || 'A1').trim();
+      const aspectRatio = String(b.aspectRatio || doc?.aspectRatio || 'a4-portrait').trim();
+      const templateId = String(b.templateId || doc?.templateId || 'official-policy-brief').trim();
+      const now = new Date().toISOString();
+      const documentToStore = { ...doc, id, title, subtitle, aspectRatio, templateId, updatedAt: now };
+
+      await pgMdcPool.query(
+        `INSERT INTO saved_reports
+          (id, title, subtitle, source_page_id, source_domain_title, source_topic_title, user_tier, aspect_ratio, template_id, document_json, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT (id) DO UPDATE SET
+           title = EXCLUDED.title,
+           subtitle = EXCLUDED.subtitle,
+           source_page_id = EXCLUDED.source_page_id,
+           source_domain_title = EXCLUDED.source_domain_title,
+           source_topic_title = EXCLUDED.source_topic_title,
+           user_tier = EXCLUDED.user_tier,
+           aspect_ratio = EXCLUDED.aspect_ratio,
+           template_id = EXCLUDED.template_id,
+           document_json = EXCLUDED.document_json,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          id,
+          title,
+          subtitle,
+          sourcePageId,
+          sourceDomainTitle,
+          sourceTopicTitle,
+          userTier,
+          aspectRatio,
+          templateId,
+          JSON.stringify(documentToStore),
+          doc?.createdAt || now,
+          now
+        ]
+      );
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', document: documentToStore }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/saved-reports' || pathname === '/api/pilot-postgres/saved-reports')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const id = String(urlObj.searchParams.get('id') || '').trim();
+      if (!id) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing id' }));
+        return;
+      }
+      await pgMdcPool.query('DELETE FROM saved_reports WHERE id = $1', [id]);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

@@ -48,6 +48,9 @@ import {
   type UserRoleTier
 } from '../utils/adminAuthService';
 import { GeneratedSpatialMapCard } from './GeneratedSpatialMapCard';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildReportFromGeneratedSynergyRecord } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import type {
   GeneratedSynergyDashboardRecord,
   SynergySourceTablePreview
@@ -183,6 +186,24 @@ export const GeneratedSynergyDashboardView: React.FC<GeneratedSynergyDashboardVi
           </button>
         </div>
       </div>
+
+      {/* ปุ่ม Report อยู่ Zone ด้านล่างของแถบ Account A1 / A2 / A3 */}
+      {!isPreviewModal && (
+        <ReportActionBar
+          tierLabel={
+            userTier === 'A1'
+              ? 'มุมมอง A1 นโยบาย'
+              : userTier === 'A2'
+                ? 'มุมมอง A2 ปฏิบัติงาน'
+                : 'มุมมอง A3 ประชาชน'
+          }
+          contextLabel={`ส่งข้อมูลและกราฟของหัวข้อ "${spec.topicTitle}" ไปจัดทำรายงานสะอาดปลอดภาพพื้นหลังในเมนู รายงาน`}
+          onCreateReport={() => {
+            const reportDoc = buildReportFromGeneratedSynergyRecord(record, userTier);
+            openReportInStudio(reportDoc);
+          }}
+        />
+      )}
 
       {/* 1. Panoramic Empirical Ground Truth Banner */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', marginBottom: '8px' }}>

@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -1244,6 +1247,86 @@ export const MoralTeacherSynergyTopicView: React.FC<MoralTeacherSynergyTopicView
         activeTopicId={currentTopic.key}
         onSelectTopic={(id: string) => onSelectTopic(id)}
         onBackToOverview={onBackToOverview}
+      />
+
+      <ReportActionBar
+        tierLabel="วิทยากรคุณธรรม × Data Synergy"
+        contextLabel={`ส่งข้อมูลและกราฟหัวข้อ "${currentTopic.name}" (${currentTopic.externalAgencyShort}) ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+        onCreateReport={() => {
+          const doc = buildStructuredReportDocument({
+            pageId: `policy-moral-lecturers:${currentTopic.key}`,
+            domainTitle: 'วิทยากรคุณธรรม × Data Synergy',
+            topicTitle: currentTopic.fullName || currentTopic.name,
+            subtitle: `${currentTopic.chartSubtitle} • ${currentTopic.externalAgencyShort}`,
+            userTier: 'A1',
+            externalAgency: currentTopic.externalAgencyShort,
+            themeColor: currentTopic.accentColor || '#0284c7',
+            headline: currentTopic.evidenceHeadline || currentTopic.fullName,
+            executiveSummary: currentTopic.evidenceDetail || currentTopic.chartSubtitle,
+            kpis: currentTopic.stats.map((s, idx) => ({
+              label: s.label,
+              value: s.val,
+              sublabel: s.sub,
+              accentColor: idx === 0 ? '#059669' : idx === 1 ? '#dc2626' : '#2563eb'
+            })),
+            narrativeSections: [
+              {
+                title: 'ข้อค้นพบจากการบูรณาการข้อมูลวิทยากรคุณธรรม',
+                accentColor: currentTopic.accentColor || '#0284c7',
+                items: [currentTopic.evidenceHeadline || currentTopic.fullName, currentTopic.evidenceDetail || currentTopic.chartSubtitle]
+              }
+            ],
+            charts: [
+              {
+                chartType: 'dual-axis',
+                title: currentTopic.chartTitle || currentTopic.name,
+                subtitle: currentTopic.chartSubtitle,
+                xKey: 'region',
+                xAxisLabel: 'ภูมิภาค',
+                yAxisLabel: 'ความหนาแน่นวิทยากรคุณธรรม',
+                yAxisRightLabel: 'ตัวชี้วัดผลลัพธ์ภายนอก',
+                series: [
+                  {
+                    key: 'lecturerDensity',
+                    label: 'ความหนาแน่นวิทยากรคุณธรรม',
+                    description: 'สัดส่วนวิทยากรคุณธรรมประจำพื้นที่',
+                    color: currentTopic.accentColor || '#0284c7',
+                    yAxisId: 'left',
+                    renderAs: 'bar'
+                  },
+                  {
+                    key: 'externalImpactVal',
+                    label: `ผลลัพธ์จาก ${currentTopic.externalAgencyShort}`,
+                    description: 'ตัวชี้วัดเทียบเคียงจากหน่วยงานภาคีภายนอก',
+                    color: '#059669',
+                    yAxisId: 'right',
+                    renderAs: 'line'
+                  }
+                ],
+                data: (currentTopic.chartData || []).map((r: any) => ({
+                  region: r.region,
+                  name: r.region,
+                  lecturerDensity: Number(r.lecturerDensity || 0),
+                  externalImpactVal: Number(r.externalImpactVal || 0)
+                }))
+              }
+            ],
+            tables: [
+              {
+                title: `ตารางข้อมูลเปรียบเทียบรายภูมิภาค: ${currentTopic.name}`,
+                columns: ['ภูมิภาค', 'ความหนาแน่นวิทยากร', 'คะแนนคุณธรรม', 'ตัวชี้วัดภายนอก'],
+                rows: (currentTopic.chartData || []).map((r: any) => [
+                  r.region,
+                  Number(r.lecturerDensity || 0).toLocaleString(),
+                  Number(r.moralScore || 0).toFixed(2),
+                  Number(r.externalImpactVal || 0).toLocaleString()
+                ]),
+                highlightFirstColumn: true
+              }
+            ]
+          });
+          openReportInStudio(doc);
+        }}
       />
 
       {/* 2. COMPACT HEADLINE BAR: Panoramic Province Long Banner */}

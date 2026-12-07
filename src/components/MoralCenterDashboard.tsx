@@ -14,6 +14,7 @@ import {
   PieChart,
   BookOpen,
   FileText,
+  FileBarChart2,
   HelpCircle,
   Vote,
   Trophy,
@@ -61,6 +62,8 @@ import { SettingsPage } from './SettingsPage';
 import { MoralCenterFooter } from './moral-center/components/MoralCenterFooter';
 import { DatasetManagementHubView } from './moral-center/views/DatasetManagementHubView';
 import { GeneratedTopicDashboardView } from './moral-center/views/GeneratedTopicDashboardView';
+import { ReportStudioView } from './moral-center/report/ReportStudioView';
+import { onOpenReportStudio } from './moral-center/report/reportStorageService';
 
 interface MoralCenterDashboardProps {
   onLogout?: () => void;
@@ -217,7 +220,13 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
       }
     };
     window.addEventListener('mdc_navigate_page', handleNavigatePageEvent);
-    return () => window.removeEventListener('mdc_navigate_page', handleNavigatePageEvent);
+    const unsubOpenReport = onOpenReportStudio(() => {
+      setSelectedSubItem('reports');
+    });
+    return () => {
+      window.removeEventListener('mdc_navigate_page', handleNavigatePageEvent);
+      unsubOpenReport();
+    };
   }, []);
 
 
@@ -320,6 +329,19 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="mdc-nav-text">วิเคราะห์</span>
                     </button>
 
+                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู กิจกรรม) */}
+                    <button
+                      type="button"
+                      className={`mdc-nav-item ${selectedSubItem === 'reports' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('reports')}
+                      title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
+                    >
+                      <div className="mdc-nav-icon-box">
+                        <FileBarChart2 size={21} />
+                      </div>
+                      <span className="mdc-nav-text">รายงาน</span>
+                    </button>
+
                     {/* 6. กิจกรรม */}
                     <button
                       type="button"
@@ -397,6 +419,19 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                         <Network size={19} />
                       </div>
                       <span className="moral-slim-btn-label">วิเคราะห์</span>
+                    </button>
+
+                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู กิจกรรม) */}
+                    <button
+                      type="button"
+                      className={`moral-slim-icon-btn ${selectedSubItem === 'reports' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('reports')}
+                      title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
+                    >
+                      <div className="moral-nav-item-icon">
+                        <FileBarChart2 size={19} />
+                      </div>
+                      <span className="moral-slim-btn-label">รายงาน</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -601,7 +636,10 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               />
             )}
 
-            {!['moral-analysis', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
+            {/* 10. รายงาน (Interactive Report & Presentation Studio) */}
+            {selectedSubItem === 'reports' && <ReportStudioView />}
+
+            {!['moral-analysis', 'reports', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
                'settings', 'pilot-vote', 'datasets'
                ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (

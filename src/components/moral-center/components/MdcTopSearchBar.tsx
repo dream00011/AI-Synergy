@@ -440,34 +440,7 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
           )}
         </div>
 
-        {/* 2. Export รายงาน PDF */}
-        <button
-          type="button"
-          className="mdc-export-btn"
-          onClick={handleExport}
-          disabled={isExporting}
-          title="Export เอกสารรายงานสรุปเป็น PDF"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: '#ffffff',
-            color: '#334155',
-            border: '1.5px solid #cbd5e1',
-            borderRadius: '20px',
-            padding: '6px 14px',
-            fontFamily: "'Kanit', sans-serif",
-            fontSize: '13px',
-            fontWeight: 700,
-            cursor: isExporting ? 'not-allowed' : 'pointer',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-          <span>{isExporting ? 'กำลังส่งออก...' : 'Export (PDF)'}</span>
-        </button>
-
-        {/* 3. การเข้าระบบ / ข้อมูลบัญชีผู้ใช้งาน */}
+        {/* 2. การเข้าระบบ / ข้อมูลบัญชีผู้ใช้งาน (ปุ่ม Export ด้านบนถูกย้ายไปจัดการในเมนู รายงาน) */}
         {!isLoggedIn ? (
           <button
             type="button"

@@ -37,6 +37,9 @@ import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashb
 import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
 import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
 import { getLifeCapitalPillarMeta, getAllLifeCapitalSynergyTopics } from '../components/LifeCapitalSynergyPillarView';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 
 const PILLAR_TITLE_MAP: Record<string, { title: string; enTitle: string; subtitle: string }> = {
   family: {
@@ -549,6 +552,62 @@ export const PolicyLifeCapitalDashboardView: React.FC<PolicyLifeCapitalDashboard
             </div>
           ) : (
             <div className="mdc-dashboard-body" style={{ paddingBottom: '32px' }}>
+              <ReportActionBar
+                tierLabel={`ภาพรวมทุนชีวิต 5 พลัง ปี ${selectedYear}`}
+                contextLabel={`ส่งข้อมูลภาพรวมทุนชีวิต 5 พลัง ปี ${selectedYear} (พ.ศ. 2565–2568) ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+                onCreateReport={() => {
+                  const ov = MDC_MULTI_YEAR_OVERVIEW.find((y) => y.year === selectedYear) || MDC_MULTI_YEAR_OVERVIEW[MDC_MULTI_YEAR_OVERVIEW.length - 1];
+                  const lifeYear = MDC_MORAL_LIFE_DATA[selectedYear];
+                  const doc = buildStructuredReportDocument({
+                    pageId: 'policy-1-2:overview',
+                    domainTitle: 'ทุนชีวิต 5 พลัง (ภาพรวม)',
+                    topicTitle: `รายงานสถานการณ์ทุนชีวิตเด็กและเยาวชน 5 พลัง ปี ${selectedYear}`,
+                    subtitle: 'พลังตัวตน พลังครอบครัว พลังสร้างปัญญา พลังเพื่อนและกิจกรรม และพลังชุมชน (พ.ศ. 2565–2568)',
+                    userTier: 'A1',
+                    themeColor: '#059669',
+                    headline: `คะแนนดัชนีทุนชีวิตเฉลี่ยระดับประเทศปี ${selectedYear} อยู่ที่ ${ov.lifeScore.toFixed(2)} / 100 คะแนน`,
+                    executiveSummary: `ข้อมูลการประเมินทุนชีวิตจากกลุ่มตัวอย่าง ${ov.respondents.toLocaleString()} คน สะท้อนระดับภูมิคุ้มกันทางใจและระบบนิเวศ บ-ว-ร-ช ใน 77 จังหวัด`,
+                    kpis: [
+                      { label: `ดัชนีทุนชีวิตปี ${selectedYear}`, value: `${ov.lifeScore.toFixed(2)} / 100`, sublabel: 'คะแนนเฉลี่ยรวม 5 พลังทุนชีวิต', badge: 'ศูนย์คุณธรรม', accentColor: '#059669' },
+                      { label: 'กลุ่มตัวอย่างระดับประเทศ', value: `${ov.respondents.toLocaleString()} คน`, sublabel: 'ครอบคลุมทุกภูมิภาค 77 จังหวัด', badge: '77 จังหวัด', accentColor: '#0284c7' },
+                      { label: 'ดัชนีคุณธรรมควบคู่', value: `${ov.moralScore.toFixed(2)} / 5.00`, sublabel: `คิดเป็นร้อยละ ${ov.moralPct}%`, badge: 'ความสัมพันธ์', accentColor: '#7c3aed' }
+                    ],
+                    charts: [
+                      {
+                        chartType: 'bar',
+                        title: 'พัฒนาการคะแนนดัชนีทุนชีวิต พ.ศ. 2565–2568',
+                        subtitle: 'คะแนนเฉลี่ยทุนชีวิตรวมระดับประเทศ (เต็ม 100 คะแนน)',
+                        xKey: 'year',
+                        xAxisLabel: 'ปี พ.ศ.',
+                        yAxisLabel: 'คะแนนทุนชีวิต',
+                        series: [
+                          { key: 'lifeScore', label: 'ดัชนีทุนชีวิต (เต็ม 100)', description: 'ค่าเฉลี่ยรวมทุนชีวิต 5 พลังระดับประเทศ', color: '#059669', unit: 'คะแนน', yAxisId: 'left', renderAs: 'bar' }
+                        ],
+                        data: MDC_MULTI_YEAR_OVERVIEW.map((y) => ({ year: `พ.ศ. ${y.year}`, name: `พ.ศ. ${y.year}`, lifeScore: y.lifeScore }))
+                      },
+                      {
+                        chartType: 'radar',
+                        title: `โครงสร้างทุนชีวิต 5 พลัง ปี ${selectedYear}`,
+                        subtitle: 'วิเคราะห์สมดุลพลังทั้ง 5 ด้านของเยาวชนและชุมชน',
+                        xKey: 'name',
+                        xAxisLabel: 'พลังทุนชีวิต',
+                        yAxisLabel: 'คะแนน (เต็ม 100)',
+                        series: [
+                          { key: 'score', label: `คะแนนปี ${selectedYear}`, description: 'คะแนนเฉลี่ยทุนชีวิตแยกตาม 5 พลัง', color: '#0284c7', unit: 'คะแนน', yAxisId: 'left', renderAs: 'bar' }
+                        ],
+                        data: [
+                          { name: 'พลังตัวตน', score: Number((lifeYear as any)?.national?.identity ?? 75.3) },
+                          { name: 'พลังครอบครัว', score: Number((lifeYear as any)?.national?.family ?? 80.4) },
+                          { name: 'พลังสร้างปัญญา', score: Number((lifeYear as any)?.national?.talent ?? 78.6) },
+                          { name: 'พลังเพื่อนและกิจกรรม', score: Number((lifeYear as any)?.national?.friend ?? 76.8) },
+                          { name: 'พลังชุมชน', score: Number((lifeYear as any)?.national?.community ?? 77.9) }
+                        ]
+                      }
+                    ]
+                  });
+                  openReportInStudio(doc);
+                }}
+              />
               {/* Main Content Row: Left (Map ~46%) | Right (Stats & Bar Chart ~54%) */}
               <div className="mdc-main-split-grid">
                 {/* Left: Map Card */}

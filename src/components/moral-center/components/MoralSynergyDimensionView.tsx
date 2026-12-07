@@ -61,6 +61,9 @@ import {
   authenticateAccount,
   type UserRoleTier
 } from '../utils/adminAuthService';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import { MORAL_DATA_SYNERGY } from '../data/moralDataSynergyData';
 import {
   resolveMoralSlice,
@@ -1081,6 +1084,147 @@ export const MoralSynergyDimensionView: React.FC<MoralSynergyDimensionViewProps>
           </button>
         </div>
       </div>
+
+      {/* ปุ่ม Report อยู่ Zone ด้านล่างของแถบ Account A1 / A2 / A3 */}
+      <ReportActionBar
+        tierLabel={
+          userTier === 'A1'
+            ? 'มุมมอง A1 นโยบาย'
+            : userTier === 'A2'
+              ? 'มุมมอง A2 ปฏิบัติงาน'
+              : 'มุมมอง A3 ประชาชน'
+        }
+        contextLabel={`ส่งข้อมูลและกราฟของหัวข้อ "${activeTopic.name}" (${activeTopic.externalAgency}) ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+        onCreateReport={() => {
+          const narrativeSections =
+            userTier === 'A1'
+              ? [
+                  {
+                    title: 'ข้อเสนอแนะเชิงนโยบายและมาตรการที่ต้องผลักดัน (Account A1)',
+                    badgeText: `เป้าหมาย: ยกระดับดัชนี ${meta.name} สู่มาตรฐาน 4.50`,
+                    accentColor: '#0284c7',
+                    items: [
+                      activeTopic.policyRecommendation,
+                      `หน่วยงานขับเคลื่อนหลัก: ${activeTopic.externalAgency}`
+                    ]
+                  },
+                  {
+                    title: 'ความคุ้มค่าและผลลัพธ์เชิงยุทธศาสตร์ (Strategic ROI)',
+                    badgeText: 'ผลลัพธ์เชิงประจักษ์',
+                    accentColor: '#059669',
+                    items: [
+                      `ผลลัพธ์สำคัญ: ${activeTopic.stats[2]?.label || 'Synergy Impact'} (${activeTopic.stats[2]?.val || '-'})`,
+                      `หลักฐานฝั่งศูนย์คุณธรรม: ${activeTopic.stats[0]?.label || ''} (${activeTopic.stats[0]?.val || '-'})`,
+                      `หลักฐานข้อมูลภายนอก: ${activeTopic.stats[1]?.label || ''} (${activeTopic.stats[1]?.val || '-'})`
+                    ]
+                  }
+                ]
+              : userTier === 'A2'
+                ? [
+                    {
+                      title: 'วิธีคิดและสูตรคำนวณ Synergy สำหรับผู้ปฏิบัติงาน (Account A2)',
+                      badgeText: 'Calculation Formulas',
+                      accentColor: '#059669',
+                      items: formulas.map((f) => `${f.name}: ${f.formula} — ${f.description}`)
+                    },
+                    {
+                      title: 'แนวทางขับเคลื่อนระดับพื้นที่ (กลไก บ-ว-ร-ช)',
+                      badgeText: 'Operational Action',
+                      accentColor: '#0284c7',
+                      items: [
+                        activeTopic.policyRecommendation,
+                        `พื้นที่/ตัวกรองปัจจุบัน: ${filterArea} • ปี ${filterYear} • กลุ่มอายุ ${filterAge}`
+                      ]
+                    }
+                  ]
+                : [
+                    {
+                      title: 'สรุปฉบับประชาชน: เห็นอะไรบ้างจากการ Synergy? (Account A3)',
+                      badgeText: 'ภาษาง่าย กระชับ',
+                      accentColor: '#d97706',
+                      items: [
+                        citizenSummary.mainTakeaway,
+                        `1. สิ่งที่ข้อมูลบอกเรา: ${citizenSummary.point1}`,
+                        `2. สิ่งที่เราช่วยกันทำได้เลย: ${citizenSummary.point2}`,
+                        `3. ประโยชน์กับครอบครัว: ${citizenSummary.point3}`
+                      ]
+                    }
+                  ];
+
+          const reportDoc = buildStructuredReportDocument({
+            pageId: `policy-1-1:${meta.key}:${activeTopic.id}`,
+            domainTitle: `ดัชนีคุณธรรม • มิติ${meta.name}`,
+            topicTitle: activeTopic.name,
+            subtitle: `${activeTopic.chartSubtitle} • หน่วยงานภาคี: ${activeTopic.externalAgency}`,
+            userTier,
+            externalAgency: activeTopic.externalAgency,
+            themeColor: meta.accentColor || '#0284c7',
+            headline: activeTopic.evidenceHeadline,
+            executiveSummary: activeTopic.evidenceDetail,
+            kpis: [
+              ...activeTopic.stats.map((st, idx) => ({
+                label: st.label,
+                value: st.val,
+                sublabel: st.sub,
+                badge: idx === 0 ? 'ศูนย์คุณธรรม' : idx === 1 ? activeTopic.externalAgency.split('/')[0].trim() : 'Synergy Ratio',
+                accentColor: idx === 0 ? '#059669' : idx === 1 ? '#dc2626' : '#2563eb'
+              })),
+              {
+                label: 'ระดับความเร่งด่วนเชิงพื้นที่',
+                value: dynamicUrgency.val,
+                sublabel: dynamicUrgency.sub,
+                badge: 'สถานะพื้นที่',
+                accentColor: dynamicUrgency.color
+              }
+            ],
+            narrativeSections,
+            charts: [
+              {
+                chartType: 'dual-axis',
+                title: activeTopic.chartTitle,
+                subtitle: activeTopic.chartSubtitle,
+                xKey: 'label',
+                xAxisLabel: 'กลุ่มพื้นที่ / ภูมิภาค',
+                yAxisLabel: activeTopic.stats[1]?.label || 'ตัวชี้วัดภายนอก',
+                yAxisRightLabel: `คะแนนดัชนี${meta.name}`,
+                series: [
+                  {
+                    key: 'extVal',
+                    label: `[ภายนอก] ${activeTopic.stats[1]?.label || 'สถิติภาคี'}`,
+                    description: `ข้อมูลสถิติจาก ${activeTopic.externalAgency}`,
+                    color: '#059669',
+                    yAxisId: 'left',
+                    renderAs: 'bar'
+                  },
+                  {
+                    key: 'moralScore',
+                    label: `[ศูนย์คุณธรรม] ดัชนี${meta.name}`,
+                    description: `คะแนนดัชนีคุณธรรมฝั่งศูนย์คุณธรรม (เต็ม 5.00)`,
+                    color: meta.accentColor || '#0284c7',
+                    yAxisId: 'right',
+                    renderAs: 'line'
+                  }
+                ],
+                data: chartData.map((row) => ({
+                  label: row.name,
+                  name: row.name,
+                  extVal: Number(row.externalMetric || 0),
+                  moralScore: Number(row.moralScore || 0)
+                }))
+              }
+            ],
+            tables: [
+              {
+                title: `ตารางข้อมูลเทียบเคียง: ${activeTopic.name}`,
+                columns: ['พื้นที่ / กลุ่ม', `ดัชนี${meta.name} (ศูนย์คุณธรรม)`, activeTopic.stats[1]?.label || 'ตัวชี้วัดภายนอก'],
+                rows: chartData.map((r) => [r.name, Number(r.moralScore || 0).toFixed(2), Number(r.externalMetric || 0).toLocaleString()]),
+                highlightFirstColumn: true
+              }
+            ]
+          });
+          openReportInStudio(reportDoc);
+        }}
+      />
 
       {/* 1. Empirical Ground Truth Evidence Callout Box (ด้านบนสุด): Panoramic Long Banner ทุกมิติการ Synergy */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', marginBottom: '8px' }}>

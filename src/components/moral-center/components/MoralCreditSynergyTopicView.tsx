@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -1121,6 +1124,86 @@ export const MoralCreditSynergyTopicView: React.FC<MoralCreditSynergyTopicViewPr
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
+      <ReportActionBar
+        tierLabel="Moral Credit × Data Synergy"
+        contextLabel={`ส่งข้อมูลและกราฟหัวข้อ "${currentTopic.name}" (${currentTopic.externalAgencyShort}) ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+        onCreateReport={() => {
+          const doc = buildStructuredReportDocument({
+            pageId: `policy-moral-credit:${currentTopic.key}`,
+            domainTitle: 'Moral Credit × Data Synergy',
+            topicTitle: currentTopic.fullName || currentTopic.name,
+            subtitle: `${currentTopic.chartSubtitle} • ${currentTopic.externalAgencyShort}`,
+            userTier: 'A1',
+            externalAgency: currentTopic.externalAgencyShort,
+            themeColor: currentTopic.accentColor || '#0284c7',
+            headline: currentTopic.evidenceHeadline,
+            executiveSummary: currentTopic.evidenceDetail,
+            kpis: currentTopic.stats.map((s, idx) => ({
+              label: s.label,
+              value: s.val,
+              sublabel: s.sub,
+              accentColor: idx % 2 === 0 ? currentTopic.accentColor || '#0284c7' : '#059669'
+            })),
+            narrativeSections: [
+              {
+                title: 'ข้อค้นพบและข้อเสนอแนะเชิงยุทธศาสตร์ (Moral Credit Synergy)',
+                accentColor: currentTopic.accentColor || '#0284c7',
+                items: [currentTopic.evidenceHeadline, currentTopic.evidenceDetail]
+              }
+            ],
+            charts: [
+              {
+                chartType: 'dual-axis',
+                title: currentTopic.chartTitle || currentTopic.name,
+                subtitle: currentTopic.chartSubtitle,
+                xKey: 'region',
+                xAxisLabel: 'ภูมิภาค',
+                yAxisLabel: 'คะแนน Moral Credit',
+                yAxisRightLabel: 'ผลลัพธ์ข้อมูลภายนอก',
+                series: [
+                  {
+                    key: 'moralCreditScore',
+                    label: 'คะแนนสะสม Moral Credit',
+                    description: 'ตัวชี้วัดพฤติกรรมความดีจากระบบ Moral Credit',
+                    color: currentTopic.accentColor || '#0284c7',
+                    yAxisId: 'left',
+                    renderAs: 'bar'
+                  },
+                  {
+                    key: 'externalImpactVal',
+                    label: `ผลลัพธ์จาก ${currentTopic.externalAgencyShort}`,
+                    description: 'ตัวชี้วัดเทียบเคียงจากหน่วยงานภาคีภายนอก',
+                    color: '#059669',
+                    yAxisId: 'right',
+                    renderAs: 'line'
+                  }
+                ],
+                data: (currentTopic.chartData || []).map((r: any) => ({
+                  region: r.region,
+                  name: r.region,
+                  moralCreditScore: Number(r.moralCreditScore || 0),
+                  externalImpactVal: Number(r.externalImpactVal || 0)
+                }))
+              }
+            ],
+            tables: [
+              {
+                title: `ตารางข้อมูลเปรียบเทียบรายภูมิภาค: ${currentTopic.name}`,
+                columns: ['ภูมิภาค', 'Moral Credit Score', 'ร้อยละความต่อเนื่อง (%)', 'ตัวชี้วัดภายนอก'],
+                rows: (currentTopic.chartData || []).map((r: any) => [
+                  r.region,
+                  Number(r.moralCreditScore || 0).toLocaleString(),
+                  `${Number(r.continuousRatioPct || 0).toFixed(1)}%`,
+                  Number(r.externalImpactVal || 0).toLocaleString()
+                ]),
+                highlightFirstColumn: true
+              }
+            ]
+          });
+          openReportInStudio(doc);
+        }}
+      />
+
       {/* 1. COMPACT SYNERGY HEADLINE BAR: Panoramic Province Long Banner */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', marginBottom: '8px' }}>
         <div

@@ -395,6 +395,21 @@ function createPilotSqlitePlugin(): Plugin {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS saved_reports (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT DEFAULT '',
+      source_page_id TEXT DEFAULT '',
+      source_domain_title TEXT DEFAULT '',
+      source_topic_title TEXT DEFAULT '',
+      user_tier TEXT DEFAULT 'A1',
+      aspect_ratio TEXT DEFAULT 'a4-portrait',
+      template_id TEXT DEFAULT 'official-policy-brief',
+      document_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   for (const synAlterSql of [
@@ -3262,6 +3277,104 @@ function createPilotSqlitePlugin(): Plugin {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, initiativeId }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          // 20. GET / POST / DELETE /api/pilot-sqlite/saved-reports (Report Studio Dev Persistence)
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/saved-reports') {
+            try {
+              const reportId = String(urlObj.searchParams.get('id') || '').trim();
+              const rows = reportId
+                ? db.prepare('SELECT * FROM saved_reports WHERE id = ? ORDER BY updated_at DESC').all(reportId)
+                : db.prepare('SELECT * FROM saved_reports ORDER BY updated_at DESC').all();
+              const reports = rows.map((r: any) => {
+                let doc = null;
+                try { doc = JSON.parse(r.document_json || 'null'); } catch {}
+                return {
+                  id: r.id,
+                  title: r.title,
+                  subtitle: r.subtitle || '',
+                  sourcePageId: r.source_page_id || '',
+                  sourceDomainTitle: r.source_domain_title || '',
+                  sourceTopicTitle: r.source_topic_title || '',
+                  userTier: r.user_tier || 'A1',
+                  aspectRatio: r.aspect_ratio || 'a4-portrait',
+                  templateId: r.template_id || 'official-policy-brief',
+                  document: doc,
+                  createdAt: r.created_at,
+                  updatedAt: r.updated_at
+                };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, reports }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/saved-reports') {
+            try {
+              const b = await readJsonBody(req);
+              const doc = b.document || b;
+              const id = String(b.id || doc?.id || `rep-${Date.now()}`).trim();
+              const title = String(b.title || doc?.title || 'รายงานสรุปศูนย์คุณธรรม').trim();
+              const subtitle = String(b.subtitle || doc?.subtitle || '').trim();
+              const sourcePageId = String(b.sourcePageId || doc?.sourceMeta?.pageId || '').trim();
+              const sourceDomainTitle = String(b.sourceDomainTitle || doc?.sourceMeta?.domainTitle || '').trim();
+              const sourceTopicTitle = String(b.sourceTopicTitle || doc?.sourceMeta?.topicTitle || '').trim();
+              const userTier = String(b.userTier || doc?.sourceMeta?.userTier || 'A1').trim();
+              const aspectRatio = String(b.aspectRatio || doc?.aspectRatio || 'a4-portrait').trim();
+              const templateId = String(b.templateId || doc?.templateId || 'official-policy-brief').trim();
+              const now = new Date().toISOString();
+              const documentToStore = { ...doc, id, title, subtitle, aspectRatio, templateId, updatedAt: now };
+
+              db.prepare(`
+                INSERT OR REPLACE INTO saved_reports
+                  (id, title, subtitle, source_page_id, source_domain_title, source_topic_title, user_tier, aspect_ratio, template_id, document_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).run(
+                id,
+                title,
+                subtitle,
+                sourcePageId,
+                sourceDomainTitle,
+                sourceTopicTitle,
+                userTier,
+                aspectRatio,
+                templateId,
+                JSON.stringify(documentToStore),
+                doc?.createdAt || now,
+                now
+              );
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id, document: documentToStore }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'DELETE' && pathname === '/api/pilot-sqlite/saved-reports') {
+            try {
+              const id = String(urlObj.searchParams.get('id') || '').trim();
+              if (id) {
+                db.prepare('DELETE FROM saved_reports WHERE id = ?').run(id);
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

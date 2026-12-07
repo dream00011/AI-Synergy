@@ -4,6 +4,9 @@ import { MdcTopSearchBar } from '../components/MdcTopSearchBar';
 import { MdcTopSubmenuBar, type MdcSubmenuCardItem } from '../components/MdcTopSubmenuBar';
 import { GeneratedTopicDashboardRenderer } from '../components/GeneratedTopicDashboardRenderer';
 import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildReportFromGeneratedTopicOverview } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import { renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import {
   fetchGeneratedDashboardsFromApi,
@@ -247,10 +250,16 @@ export const GeneratedTopicDashboardView: React.FC<GeneratedTopicDashboardViewPr
               </div>
             </div>
           ) : (
-            <GeneratedTopicDashboardRenderer
-              record={record}
-              onOpenDatasetHub={() => onNavigatePage('datasets')}
-            />
+            <>
+              <ReportActionBar
+                contextLabel={`ส่งข้อมูลภาพรวมและกราฟของหัวข้อ "${record.topicTitle}" ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+                onCreateReport={() => openReportInStudio(buildReportFromGeneratedTopicOverview(record, 'A1'))}
+              />
+              <GeneratedTopicDashboardRenderer
+                record={record}
+                onOpenDatasetHub={() => onNavigatePage('datasets')}
+              />
+            </>
           )}
         </div>
       </div>

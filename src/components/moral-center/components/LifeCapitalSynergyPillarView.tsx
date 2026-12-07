@@ -1,4 +1,7 @@
 import React, { useState, useMemo } from 'react';
+import { ReportActionBar } from '../report/ReportActionBar';
+import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
+import { openReportInStudio } from '../report/reportStorageService';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -1329,6 +1332,92 @@ export const LifeCapitalSynergyPillarView: React.FC<LifeCapitalSynergyPillarView
 
   return (
     <div className="moral-synergy-fullscreen-wrapper">
+      <ReportActionBar
+        tierLabel="ทุนชีวิต × Data Synergy"
+        contextLabel={`ส่งข้อมูลและกราฟหัวข้อ "${activeTopic.name}" (${activeTopic.externalAgency}) ไปจัดทำรายงานสะอาดในเมนู รายงาน`}
+        onCreateReport={() => {
+          const doc = buildStructuredReportDocument({
+            pageId: `policy-1-2:${meta.key}:${activeTopic.id}`,
+            domainTitle: `ทุนชีวิต • ${meta.name}`,
+            topicTitle: activeTopic.name,
+            subtitle: `${activeTopic.chartSubtitle} • ${activeTopic.externalAgency}`,
+            userTier: 'A1',
+            externalAgency: activeTopic.externalAgency,
+            themeColor: meta.accentColor || '#0284c7',
+            headline: activeTopic.evidenceHeadline,
+            executiveSummary: activeTopic.evidenceDetail,
+            kpis: activeTopic.stats.map((st, idx) => ({
+              label: st.label,
+              value: st.val,
+              sublabel: st.sub,
+              badge: idx === 0 ? 'ศูนย์คุณธรรม' : idx === 1 ? activeTopic.externalAgency.split('/')[0].trim() : 'Impact',
+              accentColor: idx === 0 ? '#059669' : idx === 1 ? '#dc2626' : '#2563eb'
+            })),
+            narrativeSections: [
+              {
+                title: 'ข้อเสนอแนะเชิงนโยบายและมาตรการ (Policy Directives)',
+                accentColor: '#0284c7',
+                items: [activeTopic.policyRecommendation, `แนวคิดหลัก: ${activeTopic.capitalConcept}`]
+              },
+              {
+                title: 'กลไกขับเคลื่อน บ-ว-ร-ช (บ้าน-วัด-โรงเรียน-ชุมชน)',
+                accentColor: '#059669',
+                items: [
+                  ...(activeTopic.boworn?.home || []).map((x) => `[บ้าน] ${x}`),
+                  ...(activeTopic.boworn?.temple || []).map((x) => `[วัด] ${x}`),
+                  ...(activeTopic.boworn?.school || []).map((x) => `[โรงเรียน] ${x}`),
+                  ...(activeTopic.boworn?.community || []).map((x) => `[ชุมชน] ${x}`)
+                ]
+              }
+            ],
+            charts: [
+              {
+                chartType: 'dual-axis',
+                title: activeTopic.chartTitle,
+                subtitle: activeTopic.chartSubtitle,
+                xKey: 'label',
+                xAxisLabel: 'กลุ่มพื้นที่ / ภูมิภาค',
+                yAxisLabel: activeTopic.stats[1]?.label || 'ตัวชี้วัดภายนอก',
+                yAxisRightLabel: `ดัชนี${meta.name}`,
+                series: [
+                  {
+                    key: 'extVal',
+                    label: `[ภายนอก] ${activeTopic.stats[1]?.label || 'ข้อมูลภายนอก'}`,
+                    description: `ข้อมูลจาก ${activeTopic.externalAgency}`,
+                    color: '#059669',
+                    yAxisId: 'left',
+                    renderAs: 'bar'
+                  },
+                  {
+                    key: 'moralScore',
+                    label: `[ศูนย์คุณธรรม] ${meta.name}`,
+                    description: 'คะแนนดัชนีทุนชีวิตศูนย์คุณธรรม',
+                    color: meta.accentColor || '#0284c7',
+                    yAxisId: 'right',
+                    renderAs: 'line'
+                  }
+                ],
+                data: chartData.map((r) => ({
+                  label: r.name,
+                  name: r.name,
+                  extVal: Number(r.externalMetric || 0),
+                  moralScore: Number(r.capitalScore ?? r.moralScore ?? 0)
+                }))
+              }
+            ],
+            tables: [
+              {
+                title: `ตารางข้อมูลเปรียบเทียบ: ${activeTopic.name}`,
+                columns: ['พื้นที่ / กลุ่ม', meta.name, activeTopic.stats[1]?.label || 'ข้อมูลภายนอก'],
+                rows: chartData.map((r) => [r.name, Number(r.capitalScore ?? r.moralScore ?? 0).toFixed(2), Number(r.externalMetric || 0).toLocaleString()]),
+                highlightFirstColumn: true
+              }
+            ]
+          });
+          openReportInStudio(doc);
+        }}
+      />
+
       {/* 1. Empirical Ground Truth Evidence Callout Box (ด้านบนสุด): Panoramic Province Long Banner */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%', marginBottom: '8px' }}>
         <div
