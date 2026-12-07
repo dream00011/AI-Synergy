@@ -364,6 +364,21 @@ async function initMdcTables(pool) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS generated_topic_dashboards (
+      topic_id TEXT PRIMARY KEY,
+      topic_title TEXT NOT NULL,
+      topic_color TEXT DEFAULT '#0284c7',
+      topic_icon TEXT DEFAULT 'FolderKanban',
+      is_system_topic INTEGER DEFAULT 0,
+      prompt TEXT NOT NULL,
+      model_used TEXT DEFAULT '',
+      ai_engine_mode TEXT DEFAULT 'openrouter',
+      dashboard_spec_json TEXT NOT NULL,
+      source_summary_json TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -4295,6 +4310,7 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
       await pgMdcPool.query('DELETE FROM mdc_core_topics WHERE id = $1', [id]);
+      await pgMdcPool.query('DELETE FROM generated_topic_dashboards WHERE topic_id = $1', [id]);
       // Clean up deleted custom topic ID from any external datasets' synergy_domains_json tags
       try {
         const taggedRows = (await pgMdcPool.query('SELECT id, synergy_domains_json FROM central_dataset_pool WHERE synergy_domains_json IS NOT NULL')).rows;
@@ -4456,6 +4472,184 @@ async function handleApiRequest(req, res, urlObj) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, deleteDatasets, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบหน่วยงานภายนอกสำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 22. GET /api/pilot-sqlite/central-datasets/topic-full?domainId=... (100% full rows for AI Dashboard generation)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/central-datasets/topic-full' || pathname === '/api/pilot-postgres/central-datasets/topic-full')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const domainId = String(urlObj.searchParams.get('domainId') || '').trim();
+      if (!domainId) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing domainId parameter' }));
+        return;
+      }
+      const resDb = await pgMdcPool.query(
+        "SELECT * FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = $1 ORDER BY updated_at DESC",
+        [domainId]
+      );
+      const datasets = resDb.rows.map((r) => {
+        let rawArr = [];
+        let cleansedArr = [];
+        try { rawArr = r.raw_data_json ? JSON.parse(r.raw_data_json) : []; } catch {}
+        try { cleansedArr = r.cleansed_data_json ? JSON.parse(r.cleansed_data_json) : []; } catch {}
+        const useCleansed = Boolean(r.is_cleansed) && Array.isArray(cleansedArr) && cleansedArr.length > 0;
+        const activeRows = useCleansed ? cleansedArr : (Array.isArray(rawArr) ? rawArr : []);
+        return {
+          id: r.id,
+          name: r.name,
+          domainId: r.domain_id,
+          sourceType: r.source_type || 'CSV/Excel',
+          sourceAgency: r.source_agency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
+          isCleansed: Boolean(r.is_cleansed),
+          isReadyForSynergy: Boolean(r.is_ready_for_synergy),
+          usingCleansedRows: useCleansed,
+          rowCount: activeRows.length,
+          columnCount: activeRows.length > 0 ? Object.keys(activeRows[0] || {}).length : Number(r.column_count || 0),
+          rows: activeRows,
+          updatedAt: r.updated_at
+        };
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, domainId, datasets, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 23. GET & POST & DELETE /api/pilot-sqlite/generated-dashboards (AI Generated Topic Dashboards stored strictly in PostgreSQL DB-MDC)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/generated-dashboards' || pathname === '/api/pilot-postgres/generated-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const topicIdFilter = String(urlObj.searchParams.get('topicId') || '').trim();
+      const queryRes = topicIdFilter
+        ? await pgMdcPool.query('SELECT * FROM generated_topic_dashboards WHERE topic_id = $1 ORDER BY updated_at DESC', [topicIdFilter])
+        : await pgMdcPool.query('SELECT * FROM generated_topic_dashboards ORDER BY created_at ASC');
+
+      const topicMetaRows = (await pgMdcPool.query('SELECT id, title, color, icon_name FROM mdc_core_topics')).rows;
+      const topicMetaMap = new Map(topicMetaRows.map((t) => [t.id, t]));
+
+      const dashboards = queryRes.rows.map((r) => {
+        const liveMeta = topicMetaMap.get(r.topic_id);
+        let spec = null;
+        let sourceSummary = {};
+        try { spec = JSON.parse(r.dashboard_spec_json); } catch {}
+        try { sourceSummary = r.source_summary_json ? JSON.parse(r.source_summary_json) : {}; } catch {}
+        return {
+          topicId: r.topic_id,
+          topicTitle: liveMeta?.title || r.topic_title,
+          topicColor: liveMeta?.color || r.topic_color || '#0284c7',
+          topicIcon: liveMeta?.icon_name || r.topic_icon || 'FolderKanban',
+          isSystemTopic: Boolean(r.is_system_topic) || SYSTEM_MDC_TOPIC_IDS.has(r.topic_id),
+          prompt: r.prompt || '',
+          modelUsed: r.model_used || '',
+          aiEngineMode: r.ai_engine_mode || 'openrouter',
+          dashboardSpec: spec,
+          sourceSummary,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        };
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, dashboards, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/generated-dashboards' || pathname === '/api/pilot-postgres/generated-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const topicId = String(b.topicId || b.topic_id || '').trim();
+      const topicTitle = String(b.topicTitle || b.topic_title || '').trim();
+      const prompt = String(b.prompt || '').trim();
+      if (!topicId || !topicTitle || !b.dashboardSpec) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing topicId, topicTitle, or dashboardSpec' }));
+        return;
+      }
+      const topicColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.topicColor || '').trim()) ? String(b.topicColor).trim() : '#0284c7';
+      const topicIcon = String(b.topicIcon || 'FolderKanban').trim().slice(0, 40);
+      const isSystemTopic = SYSTEM_MDC_TOPIC_IDS.has(topicId) || Boolean(b.isSystemTopic) ? 1 : 0;
+      const modelUsed = String(b.modelUsed || '').trim().slice(0, 120);
+      const aiEngineMode = String(b.aiEngineMode || 'openrouter').trim().slice(0, 40);
+      const dashboardSpecJson = typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec);
+      const sourceSummaryJson = typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary || {});
+      const now = new Date().toISOString();
+
+      await pgMdcPool.query(`
+        INSERT INTO generated_topic_dashboards
+          (topic_id, topic_title, topic_color, topic_icon, is_system_topic, prompt, model_used, ai_engine_mode, dashboard_spec_json, source_summary_json, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (topic_id) DO UPDATE SET
+          topic_title = EXCLUDED.topic_title,
+          topic_color = EXCLUDED.topic_color,
+          topic_icon = EXCLUDED.topic_icon,
+          is_system_topic = EXCLUDED.is_system_topic,
+          prompt = EXCLUDED.prompt,
+          model_used = EXCLUDED.model_used,
+          ai_engine_mode = EXCLUDED.ai_engine_mode,
+          dashboard_spec_json = EXCLUDED.dashboard_spec_json,
+          source_summary_json = EXCLUDED.source_summary_json,
+          updated_at = EXCLUDED.updated_at
+      `, [topicId, topicTitle, topicColor, topicIcon, isSystemTopic, prompt, modelUsed, aiEngineMode, dashboardSpecJson, sourceSummaryJson, now, now]);
+
+      const dashboard = {
+        topicId,
+        topicTitle,
+        topicColor,
+        topicIcon,
+        isSystemTopic: Boolean(isSystemTopic),
+        prompt,
+        modelUsed,
+        aiEngineMode,
+        dashboardSpec: typeof b.dashboardSpec === 'string' ? JSON.parse(b.dashboardSpec) : b.dashboardSpec,
+        sourceSummary: typeof b.sourceSummary === 'string' ? JSON.parse(b.sourceSummary) : (b.sourceSummary || {}),
+        createdAt: now,
+        updatedAt: now
+      };
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, topicId, dashboard, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึก Dashboard ลง PostgreSQL DB-MDC สำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/generated-dashboards' || pathname === '/api/pilot-postgres/generated-dashboards')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const topicId = String(urlObj.searchParams.get('topicId') || '').trim();
+      if (!topicId) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing topicId' }));
+        return;
+      }
+      await pgMdcPool.query('DELETE FROM generated_topic_dashboards WHERE topic_id = $1', [topicId]);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, topicId, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Dashboard เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

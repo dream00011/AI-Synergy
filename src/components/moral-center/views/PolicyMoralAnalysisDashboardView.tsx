@@ -15,8 +15,10 @@ export const PolicyMoralAnalysisDashboardView: React.FC<PolicyMoralAnalysisDashb
 
   return (
     <div className="mdc-baworn-analysis-wrapper">
-      {/* 1. แถบเมนูด้านบน (เปลี่ยนภาษา, Export PDF, เข้าสู่ระบบ อยู่ด้านขวาสุด) */}
+      {/* 1. แถบเมนูด้านบน (เมนูหลักส่วนวิเคราะห์ + หัวข้อที่ Generate Dashboard + เปลี่ยนภาษา, Export PDF, เข้าสู่ระบบ) */}
       <MdcTopSearchBar
+        activePillar="moral-analysis"
+        onNavigatePillar={onNavigatePage}
         onExportPdf={onExportPdf}
         defaultTitle="พลังแห่ง ‘บวร’ สร้างชุมชนยั่งยืน"
         defaultSubtitle="ศูนย์ข้อมูลสารสนเทศด้านคุณธรรม (Moral Data Center)"

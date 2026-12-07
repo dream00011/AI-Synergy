@@ -13,6 +13,12 @@ import {
   type UserProfile
 } from '../utils/adminAuthService';
 import { AdminProfileDropdownMenu } from './AdminProfileDropdownMenu';
+import {
+  fetchGeneratedDashboardsFromApi,
+  onGeneratedDashboardsUpdated,
+  type GeneratedDashboardRecord
+} from '../data/aiDashboardGeneratorService';
+import { fetchMdcCoreTopicsFromApi } from '../data/dataCleansingService';
 
 export interface MdcTopSearchBarProps {
   onExportPdf?: () => void | Promise<void>;
@@ -55,6 +61,56 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => isAccountLoggedIn());
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   const dropdownCloseTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [generatedDashboards, setGeneratedDashboards] = useState<GeneratedDashboardRecord[]>([]);
+  const [topicTitleOverrides, setTopicTitleOverrides] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let mounted = true;
+    const loadDynamicMenus = async () => {
+      const [dashboards, topics] = await Promise.all([
+        fetchGeneratedDashboardsFromApi(),
+        fetchMdcCoreTopicsFromApi()
+      ]);
+      if (!mounted) return;
+      setGeneratedDashboards(dashboards);
+      const map: Record<string, string> = {};
+      for (const t of topics) {
+        if (t?.id && t?.title) map[t.id] = t.title;
+      }
+      setTopicTitleOverrides(map);
+    };
+    loadDynamicMenus();
+    const unsub = onGeneratedDashboardsUpdated(loadDynamicMenus);
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  const dynamicPillarNavItems = React.useMemo(() => {
+    const builtInIdMap: Record<string, string> = {
+      'policy-1-1': 'moral-index',
+      'policy-1-2': 'life-capital',
+      'policy-moral-credit': 'moral-credit',
+      'policy-moral-lecturers': 'moral-lecturers'
+    };
+    const baseItems = PILLAR_NAV_ITEMS.map((item) => {
+      const domainKey = builtInIdMap[item.id];
+      return {
+        id: item.id,
+        label: (domainKey && topicTitleOverrides[domainKey]) || item.label,
+        accentColor: '#2563eb'
+      };
+    });
+    const customItems = generatedDashboards
+      .filter((d) => !d.isSystemTopic && d.topicId && d.dashboardSpec)
+      .map((d) => ({
+        id: `custom-dashboard:${d.topicId}`,
+        label: topicTitleOverrides[d.topicId] || d.topicTitle,
+        accentColor: d.topicColor || '#2563eb'
+      }));
+    return [...baseItems, ...customItems];
+  }, [generatedDashboards, topicTitleOverrides]);
 
   const handleDropdownMouseEnter = () => {
     if (dropdownCloseTimerRef.current) {
@@ -155,20 +211,20 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
         ...style
       }}
     >
-      {/* Left Side: Submenu as text lined up horizontally (แสดงเฉพาะ 4 หน้าที่ระบุ) */}
+      {/* Left Side: Submenu as text lined up horizontally (4 เสาหลัก + เมนูที่ Generate Dashboard เพิ่มเติม) */}
       {activePillar && (
         <nav
           className="mdc-top-pillar-nav"
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '24px',
+            gap: '22px',
             marginRight: 'auto',
             flexWrap: 'wrap'
           }}
-          aria-label="เมนูย่อย 4 มิติคุณธรรม"
+          aria-label="เมนูย่อยส่วนวิเคราะห์"
         >
-          {PILLAR_NAV_ITEMS.map((item) => {
+          {dynamicPillarNavItems.map((item) => {
             const isActive = activePillar === item.id;
             return (
               <button
@@ -194,7 +250,7 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
                   cursor: 'pointer',
                   position: 'relative',
                   transition: 'color 0.18s ease',
-                  borderBottom: isActive ? '2.5px solid #2563eb' : '2.5px solid transparent'
+                  borderBottom: isActive ? `2.5px solid ${item.accentColor || '#2563eb'}` : '2.5px solid transparent'
                 }}
                 onMouseEnter={(e) => {
                   if (!isActive) e.currentTarget.style.color = '#1e293b';

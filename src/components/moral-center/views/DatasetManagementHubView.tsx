@@ -138,6 +138,14 @@ import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
 import { SynergyCompatibilityStepsPanel } from '../components/SynergyCompatibilityStepsPanel';
 import { Thailand3dShadedMap } from '../components/Thailand3dShadedMap';
 import { MoralSynergyRegionalMapCard } from '../components/MoralSynergyRegionalMapCard';
+import {
+  fetchGeneratedDashboardsFromApi,
+  generateAndPersistTopicDashboard,
+  deleteGeneratedDashboardFromApi,
+  notifyGeneratedDashboardsUpdated,
+  onGeneratedDashboardsUpdated,
+  type GeneratedDashboardRecord
+} from '../data/aiDashboardGeneratorService';
 
 export const MDC_CORE_DATASETS = [
   {
@@ -204,6 +212,7 @@ export interface DatasetManagementHubViewProps {
 }
 
 export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> = ({
+  onNavigatePage,
   onOpenDatabaseTable
 }) => {
   // Top Navigation View Mode: 'repository' (คลังชุดข้อมูล) | 'synergy' (Synergy Studio)
@@ -395,6 +404,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [mdcDataStatusFilter, setMdcDataStatusFilter] = useState<'all' | 'ready' | 'raw'>('all');
   const mdcDrawerTopRef = useRef<HTMLDivElement | null>(null);
 
+  // AI Generate Dashboard Zone State (Per MDC Core Topic, persisted in PostgreSQL generated_topic_dashboards)
+  const [generatedDashboardsByTopic, setGeneratedDashboardsByTopic] = useState<
+    Record<string, GeneratedDashboardRecord>
+  >({});
+  const [expandedGenerateZoneByTopic, setExpandedGenerateZoneByTopic] = useState<Record<string, boolean>>({});
+  const [dashboardPromptByTopic, setDashboardPromptByTopic] = useState<Record<string, string>>({});
+  const [generatingDashboardTopicId, setGeneratingDashboardTopicId] = useState<string | null>(null);
+  const [generatingDashboardStepText, setGeneratingDashboardStepText] = useState<string>('');
+
   // Custom External Partner Agencies (Stored in PostgreSQL DB-MDC via /api/pilot-*/external-agencies)
   const [customExternalAgencies, setCustomExternalAgencies] = useState<ExternalPartnerAgencyRecord[]>([]);
   const [isAgencyEditorOpen, setIsAgencyEditorOpen] = useState<boolean>(false);
@@ -475,21 +493,36 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return unsub;
   }, []);
 
-  // Load Database State (Central Pool, API Schedules, Custom MDC Core Topics & Custom External Agencies)
+  // Load Database State (Central Pool, API Schedules, Custom MDC Core Topics, External Agencies & Generated Dashboards)
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched, mdcTopics, extAgencies] = await Promise.all([
+      const [ds, sched, mdcTopics, extAgencies, genDashboards] = await Promise.all([
         fetchCentralDatasetsFromApi(),
         fetchApiSchedulesFromApi(),
         fetchMdcCoreTopicsFromApi(),
-        fetchExternalPartnerAgenciesFromApi()
+        fetchExternalPartnerAgenciesFromApi(),
+        fetchGeneratedDashboardsFromApi()
       ]);
       syncDynamicCentralPoolDatasetsToRegistry(ds);
       setPoolDatasets(ds);
       setApiSchedules(sched);
       setCustomMdcTopics(mdcTopics);
       setCustomExternalAgencies(extAgencies);
+      const genMap: Record<string, GeneratedDashboardRecord> = {};
+      for (const gd of genDashboards) {
+        if (gd?.topicId) genMap[gd.topicId] = gd;
+      }
+      setGeneratedDashboardsByTopic(genMap);
+      setDashboardPromptByTopic((prev) => {
+        const next = { ...prev };
+        for (const gd of genDashboards) {
+          if (gd?.topicId && gd.prompt && !next[gd.topicId]) {
+            next[gd.topicId] = gd.prompt;
+          }
+        }
+        return next;
+      });
     } catch (e) {
       console.warn('Failed loading pool data from PostgreSQL/SQLite:', e);
     } finally {
@@ -499,6 +532,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
   useEffect(() => {
     loadPoolData();
+    const unsubGen = onGeneratedDashboardsUpdated(() => {
+      fetchGeneratedDashboardsFromApi().then((list) => {
+        const genMap: Record<string, GeneratedDashboardRecord> = {};
+        for (const gd of list) {
+          if (gd?.topicId) genMap[gd.topicId] = gd;
+        }
+        setGeneratedDashboardsByTopic(genMap);
+      });
+    });
+    return () => {
+      unsubGen();
+    };
   }, []);
 
   // Current domain config
@@ -1324,6 +1369,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         return;
       }
       await loadPoolData();
+      notifyGeneratedDashboardsUpdated();
       const savedTopic = res.topic;
       setExpandedMdcDomainCards((prev) => ({ ...prev, [savedTopic.id]: true }));
       if (mode === 'open_import') {
@@ -1388,7 +1434,101 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       setExternalTopicFilter('all');
     }
     await loadPoolData();
+    notifyGeneratedDashboardsUpdated();
     showToast(`🗑️ ลบหัวข้อ "${topic.domainTitle}" เรียบร้อยแล้ว`);
+  };
+
+  // Helper to resolve the target pageId inside "วิเคราะห์" for any MDC Core Topic
+  const getTopicDashboardPageId = (topicId: string, isSystem: boolean): string => {
+    if (!isSystem) return `custom-dashboard:${topicId}`;
+    switch (topicId) {
+      case 'moral-index':
+        return 'policy-1-1';
+      case 'life-capital':
+        return 'policy-1-2';
+      case 'moral-credit':
+        return 'policy-moral-credit';
+      case 'moral-lecturers':
+        return 'policy-moral-lecturers';
+      default:
+        return `custom-dashboard:${topicId}`;
+    }
+  };
+
+  // Generate AI Dashboard from 100% of rows across all datasets in an MDC Core Topic
+  const handleGenerateTopicDashboard = async (domain: {
+    domainId: string;
+    domainTitle: string;
+    color: string;
+    iconName: string;
+    isSystem: boolean;
+    totalTableCount: number;
+    tables: Array<{ id: string; name: string }>;
+  }) => {
+    const promptVal = (dashboardPromptByTopic[domain.domainId] || '').trim();
+    if (!promptVal) {
+      alert('กรุณาใส่ Prompt ที่ต้องการให้ AI สร้าง Dashboard และกราฟสรุปก่อนกด Generate Dashboard');
+      return;
+    }
+    if (domain.totalTableCount === 0) {
+      alert(`หัวข้อ "${domain.domainTitle}" ยังไม่มีชุดข้อมูล กรุณานำเข้าไฟล์ข้อมูลอย่างน้อย 1 ชุดก่อนกด Generate Dashboard`);
+      return;
+    }
+
+    setGeneratingDashboardTopicId(domain.domainId);
+    setGeneratingDashboardStepText('1/3 กำลังเตรียมข้อมูลทั้งหมดในหัวข้อ...');
+    try {
+      const res = await generateAndPersistTopicDashboard({
+        topicId: domain.domainId,
+        topicTitle: domain.domainTitle,
+        topicColor: domain.color,
+        topicIcon: domain.iconName,
+        isSystemTopic: domain.isSystem,
+        prompt: promptVal,
+        builtInTables: domain.tables,
+        onProgress: (stepText) => setGeneratingDashboardStepText(stepText)
+      });
+
+      if (!res.ok || !res.record) {
+        alert(`ไม่สามารถสร้าง Dashboard ได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+        return;
+      }
+
+      setGeneratedDashboardsByTopic((prev) => ({
+        ...prev,
+        [domain.domainId]: res.record!
+      }));
+      showToast(
+        domain.isSystem
+          ? `✨ สร้าง AI Dashboard เพิ่มเติมในหน้า "ภาพรวม" ของ "${domain.domainTitle}" สำเร็จแล้ว!`
+          : `✨ สร้างเมนู "${domain.domainTitle}" บนแถบด้านบนของส่วน "วิเคราะห์" พร้อมหน้า "ภาพรวม" สำเร็จแล้ว!`
+      );
+    } finally {
+      setGeneratingDashboardTopicId(null);
+      setGeneratingDashboardStepText('');
+    }
+  };
+
+  // Delete AI Generated Dashboard for a topic (also removes its dynamic top menu from "วิเคราะห์")
+  const handleDeleteTopicDashboard = async (topicId: string, topicTitle: string) => {
+    if (
+      !confirm(
+        `ยืนยันการลบ Dashboard ของหัวข้อ "${topicTitle}" ออกจากเมนูวิเคราะห์หรือไม่?\n(ชุดข้อมูลทั้งหมดในคลังจะยังคงอยู่ครบถ้วน)`
+      )
+    ) {
+      return;
+    }
+    const res = await deleteGeneratedDashboardFromApi(topicId);
+    if (!res.ok) {
+      alert(`ไม่สามารถลบ Dashboard ได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+      return;
+    }
+    setGeneratedDashboardsByTopic((prev) => {
+      const next = { ...prev };
+      delete next[topicId];
+      return next;
+    });
+    showToast(`🗑️ ลบ Dashboard ของ "${topicTitle}" ออกจากเมนูวิเคราะห์เรียบร้อยแล้ว`);
   };
 
   // Quick-open Import Drawer pre-targeted to a specific MDC Core Topic
@@ -5555,6 +5695,387 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       })}
                                     </div>
                                   )}
+
+                                  {/* =================================================================
+                                      ZONE: GENERATE DASHBOARD (Collapsible via Down-Arrow -> Prompt Input -> Generate Dashboard Button)
+                                  ================================================================= */}
+                                  {(() => {
+                                    const isGenZoneOpen = Boolean(expandedGenerateZoneByTopic[domain.domainId]);
+                                    const existingDashboard = generatedDashboardsByTopic[domain.domainId];
+                                    const isGeneratingThis = generatingDashboardTopicId === domain.domainId;
+                                    const promptValue =
+                                      dashboardPromptByTopic[domain.domainId] ?? existingDashboard?.prompt ?? '';
+                                    const targetDashPageId = getTopicDashboardPageId(domain.domainId, domain.isSystem);
+                                    const promptSuggestions = [
+                                      `สรุปภาพรวม KPI หลัก และสร้างกราฟแท่งเปรียบเทียบอันดับ Top 10 พร้อมกราฟสัดส่วนจากทุกชุดข้อมูลใน ${domain.domainTitle}`,
+                                      `วิเคราะห์เปรียบเทียบค่าเฉลี่ยและผลรวมของทุกตัวชี้วัดสำคัญ สร้างกราฟแท่งแนวนอน กราฟวงกลม และตารางสรุปสำหรับผู้บริหาร`,
+                                      `สร้างกราฟแนวโน้มและเปรียบเทียบความแตกต่างระหว่างกลุ่ม/พื้นที่ พร้อมสรุปข้อค้นพบสำคัญ 4 ประเด็น`
+                                    ];
+
+                                    return (
+                                      <div
+                                        style={{
+                                          marginTop: '14px',
+                                          borderRadius: '14px',
+                                          border: isGenZoneOpen
+                                            ? `1.5px solid ${domain.color}`
+                                            : existingDashboard
+                                              ? '1.5px solid #a7f3d0'
+                                              : '1.5px dashed #cbd5e1',
+                                          background: isGenZoneOpen
+                                            ? `linear-gradient(135deg, ${domain.color}0a 0%, #ffffff 100%)`
+                                            : existingDashboard
+                                              ? '#f0fdf4'
+                                              : '#f8fafc',
+                                          overflow: 'hidden',
+                                          transition: 'all 0.18s ease'
+                                        }}
+                                      >
+                                        {/* Collapsible Zone Header with Down-Arrow Button */}
+                                        <div
+                                          role="button"
+                                          tabIndex={0}
+                                          aria-expanded={isGenZoneOpen}
+                                          onClick={() =>
+                                            setExpandedGenerateZoneByTopic((prev) => ({
+                                              ...prev,
+                                              [domain.domainId]: !prev[domain.domainId]
+                                            }))
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              setExpandedGenerateZoneByTopic((prev) => ({
+                                                ...prev,
+                                                [domain.domainId]: !prev[domain.domainId]
+                                              }));
+                                            }
+                                          }}
+                                          style={{
+                                            padding: '11px 15px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '10px',
+                                            cursor: 'pointer',
+                                            userSelect: 'none',
+                                            flexWrap: 'wrap'
+                                          }}
+                                        >
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 260px' }}>
+                                            <div
+                                              style={{
+                                                width: '30px',
+                                                height: '30px',
+                                                borderRadius: '9px',
+                                                background: isGenZoneOpen || existingDashboard ? domain.color : '#e2e8f0',
+                                                color: isGenZoneOpen || existingDashboard ? '#ffffff' : '#475569',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                flexShrink: 0
+                                              }}
+                                            >
+                                              <Sparkles size={15} />
+                                            </div>
+                                            <div style={{ minWidth: 0 }}>
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                                                <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+                                                  Generate Dashboard
+                                                </span>
+                                                {existingDashboard && (
+                                                  <span
+                                                    style={{
+                                                      fontSize: '10px',
+                                                      fontWeight: 800,
+                                                      padding: '2px 8px',
+                                                      borderRadius: '999px',
+                                                      background: '#d1fae5',
+                                                      color: '#047857',
+                                                      border: '1px solid #6ee7b7'
+                                                    }}
+                                                  >
+                                                    สร้าง Dashboard แล้ว ({existingDashboard.dashboardSpec?.charts?.length || 0} กราฟ)
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div style={{ fontSize: '11px', color: '#64748b', marginTop: '1px' }}>
+                                                {domain.isSystem
+                                                  ? `ให้ AI สร้าง Dashboard & กราฟสรุปเพิ่มเติมในหน้า "ภาพรวม" ของ ${domain.domainTitle}`
+                                                  : `ให้ AI สร้างเมนู "${domain.domainTitle}" ด้านบนส่วนวิเคราะห์ พร้อมปุ่ม "ภาพรวม" และกราฟสรุปจากทุก Dataset`}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0 }}>
+                                            {existingDashboard && (
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  onNavigatePage(targetDashPageId);
+                                                }}
+                                                style={{
+                                                  padding: '5px 11px',
+                                                  borderRadius: '8px',
+                                                  border: `1px solid ${domain.color}66`,
+                                                  background: '#ffffff',
+                                                  color: domain.color,
+                                                  fontSize: '11px',
+                                                  fontWeight: 800,
+                                                  cursor: 'pointer',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '5px'
+                                                }}
+                                              >
+                                                <ExternalLink size={12} />
+                                                <span>เปิดดู Dashboard</span>
+                                              </button>
+                                            )}
+                                            <span
+                                              style={{
+                                                width: '28px',
+                                                height: '28px',
+                                                borderRadius: '8px',
+                                                border: isGenZoneOpen ? `1px solid ${domain.color}66` : '1px solid #cbd5e1',
+                                                background: '#ffffff',
+                                                color: isGenZoneOpen ? domain.color : '#475569',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center'
+                                              }}
+                                              title={isGenZoneOpen ? 'พับโซน Generate Dashboard' : 'กดเพื่อใส่ Prompt และสร้าง Dashboard'}
+                                            >
+                                              {isGenZoneOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        {/* Expanded Body: Prompt Input + Generate Dashboard Button below */}
+                                        {isGenZoneOpen && (
+                                          <div
+                                            style={{
+                                              padding: '12px 15px 15px 15px',
+                                              borderTop: '1px solid #e2e8f0',
+                                              display: 'flex',
+                                              flexDirection: 'column',
+                                              gap: '10px',
+                                              background: '#ffffff'
+                                            }}
+                                          >
+                                            {/* One-click Prompt Suggestion Chips */}
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
+                                                ตัวอย่าง Prompt:
+                                              </span>
+                                              {promptSuggestions.map((sugg, idx) => (
+                                                <button
+                                                  key={idx}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setDashboardPromptByTopic((prev) => ({
+                                                      ...prev,
+                                                      [domain.domainId]: sugg
+                                                    }))
+                                                  }
+                                                  style={{
+                                                    padding: '3px 9px',
+                                                    borderRadius: '999px',
+                                                    border: '1px solid #cbd5e1',
+                                                    background: '#f8fafc',
+                                                    color: '#334155',
+                                                    fontSize: '11px',
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                  title={sugg}
+                                                >
+                                                  {idx === 0
+                                                    ? '📊 ภาพรวม KPI + Top 10 + สัดส่วน'
+                                                    : idx === 1
+                                                      ? '📈 เปรียบเทียบทุกตัวชี้วัด + ตารางสรุป'
+                                                      : '🔎 วิเคราะห์แนวโน้มและข้อค้นพบ'}
+                                                </button>
+                                              ))}
+                                            </div>
+
+                                            {/* Prompt Input */}
+                                            <div>
+                                              <label
+                                                htmlFor={`gen-dashboard-prompt-${domain.domainId}`}
+                                                style={{
+                                                  display: 'block',
+                                                  fontSize: '12px',
+                                                  fontWeight: 800,
+                                                  color: '#1e293b',
+                                                  marginBottom: '6px'
+                                                }}
+                                              >
+                                                Prompt สำหรับให้ AI สร้าง Dashboard และกราฟสรุป (จากข้อมูลทั้งหมด {domain.totalTableCount} ตารางในหัวข้อนี้)
+                                              </label>
+                                              <textarea
+                                                id={`gen-dashboard-prompt-${domain.domainId}`}
+                                                rows={3}
+                                                value={promptValue}
+                                                onChange={(e) =>
+                                                  setDashboardPromptByTopic((prev) => ({
+                                                    ...prev,
+                                                    [domain.domainId]: e.target.value
+                                                  }))
+                                                }
+                                                placeholder={`เช่น สรุปภาพรวมข้อมูล${domain.domainTitle} สร้างการ์ด KPI หลัก กราฟแท่งเปรียบเทียบ Top 10 สูงสุด กราฟวงกลมแสดงสัดส่วน และข้อค้นพบสำคัญสำหรับผู้บริหาร`}
+                                                style={{
+                                                  width: '100%',
+                                                  padding: '10px 12px',
+                                                  borderRadius: '10px',
+                                                  border: '1.5px solid #cbd5e1',
+                                                  fontSize: '13px',
+                                                  fontFamily: "'Kanit', sans-serif",
+                                                  color: '#0f172a',
+                                                  resize: 'vertical',
+                                                  boxSizing: 'border-box',
+                                                  outline: 'none',
+                                                  lineHeight: 1.5
+                                                }}
+                                              />
+                                            </div>
+
+                                            {/* Progress Banner while AI is generating */}
+                                            {isGeneratingThis && generatingDashboardStepText && (
+                                              <div
+                                                style={{
+                                                  padding: '9px 12px',
+                                                  borderRadius: '10px',
+                                                  background: '#eff6ff',
+                                                  border: '1px solid #bfdbfe',
+                                                  color: '#1d4ed8',
+                                                  fontSize: '12px',
+                                                  fontWeight: 700,
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  gap: '8px'
+                                                }}
+                                              >
+                                                <RefreshCw size={14} className="spin" />
+                                                <span>{generatingDashboardStepText}</span>
+                                              </div>
+                                            )}
+
+                                            {/* Action Buttons Row directly below Prompt Input */}
+                                            <div
+                                              style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '10px',
+                                                flexWrap: 'wrap'
+                                              }}
+                                            >
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    isGeneratingThis ||
+                                                    generatingDashboardTopicId !== null ||
+                                                    domain.totalTableCount === 0
+                                                  }
+                                                  onClick={() => handleGenerateTopicDashboard(domain)}
+                                                  style={{
+                                                    padding: '9px 18px',
+                                                    borderRadius: '10px',
+                                                    border: 'none',
+                                                    background:
+                                                      domain.totalTableCount === 0
+                                                        ? '#cbd5e1'
+                                                        : `linear-gradient(135deg, ${domain.color} 0%, #1d4ed8 100%)`,
+                                                    color: '#ffffff',
+                                                    fontSize: '13px',
+                                                    fontWeight: 800,
+                                                    cursor:
+                                                      isGeneratingThis || domain.totalTableCount === 0
+                                                        ? 'not-allowed'
+                                                        : 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '7px',
+                                                    boxShadow:
+                                                      domain.totalTableCount === 0
+                                                        ? 'none'
+                                                        : '0 4px 12px rgba(37, 99, 235, 0.25)',
+                                                    opacity: isGeneratingThis ? 0.8 : 1
+                                                  }}
+                                                  title={
+                                                    domain.totalTableCount === 0
+                                                      ? 'กรุณานำเข้าชุดข้อมูลอย่างน้อย 1 ตารางก่อนกด Generate Dashboard'
+                                                      : 'ให้ AI สร้าง Dashboard จากข้อมูลทั้งหมดในหัวข้อนี้'
+                                                  }
+                                                >
+                                                  <Sparkles size={15} className={isGeneratingThis ? 'spin' : ''} />
+                                                  <span>
+                                                    {isGeneratingThis
+                                                      ? 'กำลังสร้าง Dashboard...'
+                                                      : existingDashboard
+                                                        ? 'Generate Dashboard ใหม่ (อัปเดต)'
+                                                        : 'Generate Dashboard'}
+                                                  </span>
+                                                </button>
+
+                                                {existingDashboard && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => onNavigatePage(targetDashPageId)}
+                                                    style={{
+                                                      padding: '9px 14px',
+                                                      borderRadius: '10px',
+                                                      border: `1.5px solid ${domain.color}`,
+                                                      background: '#ffffff',
+                                                      color: domain.color,
+                                                      fontSize: '12px',
+                                                      fontWeight: 800,
+                                                      cursor: 'pointer',
+                                                      display: 'inline-flex',
+                                                      alignItems: 'center',
+                                                      gap: '6px'
+                                                    }}
+                                                  >
+                                                    <ExternalLink size={14} />
+                                                    <span>เปิดดูในเมนูวิเคราะห์ → ภาพรวม</span>
+                                                  </button>
+                                                )}
+                                              </div>
+
+                                              {existingDashboard && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleDeleteTopicDashboard(domain.domainId, domain.domainTitle)
+                                                  }
+                                                  style={{
+                                                    padding: '7px 12px',
+                                                    borderRadius: '9px',
+                                                    border: '1px solid #fecaca',
+                                                    background: '#fef2f2',
+                                                    color: '#dc2626',
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '5px'
+                                                  }}
+                                                  title="ลบ Dashboard นี้ออกจากเมนูวิเคราะห์"
+                                                >
+                                                  <Trash2 size={13} />
+                                                  <span>ลบ Dashboard</span>
+                                                </button>
+                                              )}
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
                               )}
                             </div>

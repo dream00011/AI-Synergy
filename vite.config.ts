@@ -357,6 +357,21 @@ function createPilotSqlitePlugin(): Plugin {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS generated_topic_dashboards (
+      topic_id TEXT PRIMARY KEY,
+      topic_title TEXT NOT NULL,
+      topic_color TEXT DEFAULT '#0284c7',
+      topic_icon TEXT DEFAULT 'FolderKanban',
+      is_system_topic INTEGER DEFAULT 0,
+      prompt TEXT NOT NULL,
+      model_used TEXT DEFAULT '',
+      ai_engine_mode TEXT DEFAULT 'openrouter',
+      dashboard_spec_json TEXT NOT NULL,
+      source_summary_json TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   try {
@@ -2807,9 +2822,164 @@ function createPilotSqlitePlugin(): Plugin {
                 return;
               }
               db.prepare('DELETE FROM mdc_core_topics WHERE id = ?').run(id);
+              db.prepare('DELETE FROM generated_topic_dashboards WHERE topic_id = ?').run(id);
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, id, deleteDatasets, message: 'ลบหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          // 16. GET /api/pilot-sqlite/central-datasets/topic-full?domainId=...
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/central-datasets/topic-full') {
+            try {
+              const domainId = String(urlObj.searchParams.get('domainId') || '').trim();
+              if (!domainId) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Missing domainId parameter' }));
+                return;
+              }
+              const dbRows = db.prepare(
+                "SELECT * FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = ? ORDER BY updated_at DESC"
+              ).all(domainId) as any[];
+              const datasets = dbRows.map((r) => {
+                let rawArr: any[] = [];
+                let cleansedArr: any[] = [];
+                try { rawArr = r.raw_data_json ? JSON.parse(r.raw_data_json) : []; } catch {}
+                try { cleansedArr = r.cleansed_data_json ? JSON.parse(r.cleansed_data_json) : []; } catch {}
+                const useCleansed = Boolean(r.is_cleansed) && Array.isArray(cleansedArr) && cleansedArr.length > 0;
+                const activeRows = useCleansed ? cleansedArr : (Array.isArray(rawArr) ? rawArr : []);
+                return {
+                  id: r.id,
+                  name: r.name,
+                  domainId: r.domain_id,
+                  sourceType: r.source_type || 'CSV/Excel',
+                  sourceAgency: r.source_agency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
+                  isCleansed: Boolean(r.is_cleansed),
+                  isReadyForSynergy: Boolean(r.is_ready_for_synergy),
+                  usingCleansedRows: useCleansed,
+                  rowCount: activeRows.length,
+                  columnCount: activeRows.length > 0 ? Object.keys(activeRows[0] || {}).length : Number(r.column_count || 0),
+                  rows: activeRows,
+                  updatedAt: r.updated_at
+                };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, domainId, datasets }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          // 17. GET & POST & DELETE /api/pilot-sqlite/generated-dashboards
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/generated-dashboards') {
+            try {
+              const topicIdFilter = String(urlObj.searchParams.get('topicId') || '').trim();
+              const rows = (topicIdFilter
+                ? db.prepare('SELECT * FROM generated_topic_dashboards WHERE topic_id = ? ORDER BY updated_at DESC').all(topicIdFilter)
+                : db.prepare('SELECT * FROM generated_topic_dashboards ORDER BY created_at ASC').all()) as any[];
+              const topicRows = db.prepare('SELECT id, title, color, icon_name FROM mdc_core_topics').all() as any[];
+              const topicMetaMap = new Map(topicRows.map((t) => [t.id, t]));
+              const dashboards = rows.map((r) => {
+                const liveMeta = topicMetaMap.get(r.topic_id);
+                let spec = null;
+                let sourceSummary = {};
+                try { spec = JSON.parse(r.dashboard_spec_json); } catch {}
+                try { sourceSummary = r.source_summary_json ? JSON.parse(r.source_summary_json) : {}; } catch {}
+                return {
+                  topicId: r.topic_id,
+                  topicTitle: liveMeta?.title || r.topic_title,
+                  topicColor: liveMeta?.color || r.topic_color || '#0284c7',
+                  topicIcon: liveMeta?.icon_name || r.topic_icon || 'FolderKanban',
+                  isSystemTopic: Boolean(r.is_system_topic) || SYSTEM_MDC_TOPIC_IDS.has(r.topic_id),
+                  prompt: r.prompt || '',
+                  modelUsed: r.model_used || '',
+                  aiEngineMode: r.ai_engine_mode || 'openrouter',
+                  dashboardSpec: spec,
+                  sourceSummary,
+                  createdAt: r.created_at,
+                  updatedAt: r.updated_at
+                };
+              });
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, dashboards }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/generated-dashboards') {
+            try {
+              const b = await readJsonBody(req);
+              const topicId = String(b.topicId || b.topic_id || '').trim();
+              const topicTitle = String(b.topicTitle || b.topic_title || '').trim();
+              const prompt = String(b.prompt || '').trim();
+              if (!topicId || !topicTitle || !b.dashboardSpec) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Missing topicId, topicTitle, or dashboardSpec' }));
+                return;
+              }
+              const topicColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.topicColor || '').trim()) ? String(b.topicColor).trim() : '#0284c7';
+              const topicIcon = String(b.topicIcon || 'FolderKanban').trim().slice(0, 40);
+              const isSystemTopic = SYSTEM_MDC_TOPIC_IDS.has(topicId) || Boolean(b.isSystemTopic) ? 1 : 0;
+              const modelUsed = String(b.modelUsed || '').trim().slice(0, 120);
+              const aiEngineMode = String(b.aiEngineMode || 'openrouter').trim().slice(0, 40);
+              const dashboardSpecJson = typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec);
+              const sourceSummaryJson = typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary || {});
+              const now = new Date().toISOString();
+              db.prepare(`
+                INSERT OR REPLACE INTO generated_topic_dashboards
+                  (topic_id, topic_title, topic_color, topic_icon, is_system_topic, prompt, model_used, ai_engine_mode, dashboard_spec_json, source_summary_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM generated_topic_dashboards WHERE topic_id = ?), ?), ?)
+              `).run(topicId, topicTitle, topicColor, topicIcon, isSystemTopic, prompt, modelUsed, aiEngineMode, dashboardSpecJson, sourceSummaryJson, topicId, now, now);
+              const dashboard = {
+                topicId,
+                topicTitle,
+                topicColor,
+                topicIcon,
+                isSystemTopic: Boolean(isSystemTopic),
+                prompt,
+                modelUsed,
+                aiEngineMode,
+                dashboardSpec: typeof b.dashboardSpec === 'string' ? JSON.parse(b.dashboardSpec) : b.dashboardSpec,
+                sourceSummary: typeof b.sourceSummary === 'string' ? JSON.parse(b.sourceSummary) : (b.sourceSummary || {}),
+                createdAt: now,
+                updatedAt: now
+              };
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, topicId, dashboard, message: 'บันทึก Dashboard สำเร็จ' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'DELETE' && pathname === '/api/pilot-sqlite/generated-dashboards') {
+            try {
+              const topicId = String(urlObj.searchParams.get('topicId') || '').trim();
+              if (topicId) {
+                db.prepare('DELETE FROM generated_topic_dashboards WHERE topic_id = ?').run(topicId);
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, topicId, message: 'ลบ Dashboard เรียบร้อยแล้ว' }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

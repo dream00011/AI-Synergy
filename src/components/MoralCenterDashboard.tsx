@@ -60,6 +60,7 @@ import './moral-center/styles/ThaiModernTheme.css';
 import { SettingsPage } from './SettingsPage';
 import { MoralCenterFooter } from './moral-center/components/MoralCenterFooter';
 import { DatasetManagementHubView } from './moral-center/views/DatasetManagementHubView';
+import { GeneratedTopicDashboardView } from './moral-center/views/GeneratedTopicDashboardView';
 
 interface MoralCenterDashboardProps {
   onLogout?: () => void;
@@ -309,7 +310,7 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                     {/* 0. วิเคราะห์ (อยู่ด้านบนของเมนูดัชนีคุณธรรม) */}
                     <button
                       type="button"
-                      className={`mdc-nav-item ${selectedSubItem === 'moral-analysis' ? 'active' : ''}`}
+                      className={`mdc-nav-item ${selectedSubItem === 'moral-analysis' || selectedSubItem.startsWith('custom-dashboard:') ? 'active' : ''}`}
                       onClick={() => setSelectedSubItem('moral-analysis')}
                       title="วิเคราะห์ (ภาพรวมแผนยุทธศาสตร์ 20 ปี, บวร และความสัมพันธ์ 4 ดัชนีหลัก)"
                     >
@@ -388,7 +389,7 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                     {/* 0. วิเคราะห์ (อยู่ด้านบนของเมนูดัชนีคุณธรรม) */}
                     <button
                       type="button"
-                      className={`moral-slim-icon-btn ${selectedSubItem === 'moral-analysis' ? 'active' : ''}`}
+                      className={`moral-slim-icon-btn ${selectedSubItem === 'moral-analysis' || selectedSubItem.startsWith('custom-dashboard:') ? 'active' : ''}`}
                       onClick={() => setSelectedSubItem('moral-analysis')}
                       title="วิเคราะห์ (ภาพรวมแผนยุทธศาสตร์ 20 ปี, บวร และความสัมพันธ์ 4 ดัชนีหลัก)"
                     >
@@ -592,10 +593,18 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               />
             )}
 
+            {/* 9. AI-Generated Custom Topic Dashboards (เมนูที่สร้างจาก Generate Dashboard) */}
+            {selectedSubItem.startsWith('custom-dashboard:') && (
+              <GeneratedTopicDashboardView
+                topicId={selectedSubItem.slice('custom-dashboard:'.length)}
+                onNavigatePage={(pageId) => setSelectedSubItem(pageId)}
+              />
+            )}
+
             {!['moral-analysis', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
                'settings', 'pilot-vote', 'datasets'
-               ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && (
+               ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (
               <PolicyMoralAnalysisDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />
             )}
 

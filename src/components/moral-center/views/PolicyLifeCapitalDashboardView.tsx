@@ -33,6 +33,7 @@ import { MdcTopSearchBar } from '../components/MdcTopSearchBar';
 import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import { MdcProvinceBarChart } from '../components/MdcProvinceBarChart';
 import { MdcDatasetTableViewer } from '../components/MdcDatasetTableViewer';
+import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
 import { getLifeCapitalPillarMeta, getAllLifeCapitalSynergyTopics } from '../components/LifeCapitalSynergyPillarView';
 
 const PILLAR_TITLE_MAP: Record<string, { title: string; enTitle: string; subtitle: string }> = {
@@ -665,6 +666,7 @@ export const PolicyLifeCapitalDashboardView: React.FC<PolicyLifeCapitalDashboard
 
               {/* 5 Datasets & Interactive Table Viewer */}
               <MdcDatasetTableViewer module="life_capital" />
+              <GeneratedTopicEmbeddedSection topicId="life-capital" onNavigatePage={onNavigatePage} />
               {/* Published Synergy Section (ถ้ามีการ Public Synergy มาหน้านี้) */}
               <PublishedPageSynergySection pageId="policy-1-2" pageTitle="ทุนชีวิต (Life Capital)" />
             </div>

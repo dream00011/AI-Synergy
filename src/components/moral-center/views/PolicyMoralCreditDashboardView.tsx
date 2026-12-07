@@ -1,4 +1,5 @@
 import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
+import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
 import React, { useState, useMemo } from 'react';
 import {
   ResponsiveContainer,
@@ -1133,6 +1134,8 @@ export const PolicyMoralCreditDashboardView: React.FC<PolicyMoralCreditDashboard
         </div>
       )}
       </div>
+      {/* AI Generated Overview Dashboard (แสดงเมื่อมีการกด Generate Dashboard ในหัวข้อ Moral Credit) */}
+      <GeneratedTopicEmbeddedSection topicId="moral-credit" onNavigatePage={onNavigatePage} />
       {/* Published Synergy Section (ถ้ามีการ Public Synergy มาหน้านี้) */}
       <PublishedPageSynergySection pageId="policy-moral-credit" pageTitle="Moral Credit (แต้มความดี)" />
     </div>

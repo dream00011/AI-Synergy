@@ -32,6 +32,7 @@ import { MdcTopSearchBar } from '../components/MdcTopSearchBar';
 import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import { MdcProvinceBarChart } from '../components/MdcProvinceBarChart';
 import { MdcDatasetTableViewer } from '../components/MdcDatasetTableViewer';
+import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
 import { getMoralDimensionMeta, getAllMoralSynergyTopics } from '../components/MoralSynergyDimensionView';
 
 const MORAL_DIMENSIONS_SERIES_CONFIG: IsometricSeriesConfig[] = [
@@ -681,6 +682,7 @@ export const PolicyMoralIndexDashboardView: React.FC<PolicyMoralIndexDashboardVi
 
               {/* 5 Datasets & Interactive Table Viewer */}
               <MdcDatasetTableViewer module="moral_index" />
+              <GeneratedTopicEmbeddedSection topicId="moral-index" onNavigatePage={onNavigatePage} />
             </div>
           )}
 
