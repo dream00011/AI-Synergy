@@ -278,6 +278,7 @@ async function initMdcTables(pool) {
       columns_json TEXT,
       raw_data_json TEXT,
       cleansed_data_json TEXT,
+      synergy_domains_json TEXT DEFAULT NULL,
       is_cleansed INTEGER DEFAULT 0,
       is_ready_for_synergy INTEGER DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -397,6 +398,7 @@ async function initMdcTables(pool) {
   // Ensure source_website column exists on older DBs and upsert central_datasets_seed.json into PostgreSQL
   try {
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS synergy_domains_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS target_table_name TEXT DEFAULT ''");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS schema_fields_json TEXT DEFAULT '[]'");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sync_mode TEXT DEFAULT 'replacement'");
@@ -3486,6 +3488,16 @@ async function handleApiRequest(req, res, urlObj) {
         columns: r.columns_json ? JSON.parse(r.columns_json) : [],
         rawDataSnippet: r.raw_data_json ? JSON.parse(r.raw_data_json).slice(0, 100) : [],
         cleansedDataSnippet: r.cleansed_data_json ? JSON.parse(r.cleansed_data_json).slice(0, 100) : [],
+        synergyDomains: r.synergy_domains_json
+          ? (() => {
+              try {
+                const parsed = JSON.parse(r.synergy_domains_json);
+                return Array.isArray(parsed) ? parsed : null;
+              } catch {
+                return null;
+              }
+            })()
+          : null,
         isCleansed: Boolean(r.is_cleansed),
         isReadyForSynergy: Boolean(r.is_ready_for_synergy),
         createdAt: r.created_at,
@@ -3520,13 +3532,16 @@ async function handleApiRequest(req, res, urlObj) {
       const columnsJson = b.columns ? JSON.stringify(b.columns) : '[]';
       const rawDataJson = b.rawData ? JSON.stringify(b.rawData) : (b.raw_data_json || '[]');
       const cleansedDataJson = b.cleansedData ? JSON.stringify(b.cleansedData) : (b.cleansed_data_json || '[]');
+      const synergyDomainsJson = Array.isArray(b.synergyDomains)
+        ? JSON.stringify(Array.from(new Set(b.synergyDomains.map((v) => String(v || '').trim()).filter(Boolean))))
+        : (typeof b.synergy_domains_json === 'string' ? b.synergy_domains_json : null);
       const isCleansed = b.isCleansed ? 1 : 0;
       const isReadyForSynergy = b.isReadyForSynergy ? 1 : 0;
 
       await pgMdcPool.query(`
         INSERT INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, synergy_domains_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name,
           category = EXCLUDED.category,
@@ -3539,14 +3554,56 @@ async function handleApiRequest(req, res, urlObj) {
           columns_json = EXCLUDED.columns_json,
           raw_data_json = EXCLUDED.raw_data_json,
           cleansed_data_json = EXCLUDED.cleansed_data_json,
+          synergy_domains_json = COALESCE(EXCLUDED.synergy_domains_json, central_dataset_pool.synergy_domains_json),
           is_cleansed = EXCLUDED.is_cleansed,
           is_ready_for_synergy = EXCLUDED.is_ready_for_synergy,
           updated_at = EXCLUDED.updated_at
-      `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, isCleansed, isReadyForSynergy, now, now]);
+      `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, synergyDomainsJson, isCleansed, isReadyForSynergy, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกข้อมูลเข้าคลังข้อมูลกลาง (PostgreSQL DB-MDC) เรียบร้อยแล้ว' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 9b. POST /api/pilot-sqlite/central-datasets/synergy-domains (Update linked Synergy Menus for an external dataset)
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/central-datasets/synergy-domains' || pathname === '/api/pilot-postgres/central-datasets/synergy-domains')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const id = String(b.id || '').trim();
+      if (!id) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing dataset id' }));
+        return;
+      }
+      if (!Array.isArray(b.synergyDomains)) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'synergyDomains must be an array' }));
+        return;
+      }
+      const cleanDomains = Array.from(new Set(b.synergyDomains.map((v) => String(v || '').trim()).filter(Boolean)));
+      const now = new Date().toISOString();
+      const upd = await pgMdcPool.query(
+        'UPDATE central_dataset_pool SET synergy_domains_json = $1, updated_at = $2 WHERE id = $3',
+        [JSON.stringify(cleanDomains), now, id]
+      );
+      if (upd.rowCount === 0) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Dataset not found in central_dataset_pool' }));
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, synergyDomains: cleanDomains, dbType: 'postgres', dbName: 'DB-MDC', message: 'อัปเดตเมนู Synergy เรียบร้อยแล้ว' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4228,6 +4285,23 @@ async function handleApiRequest(req, res, urlObj) {
       if (deleteDatasets) {
         await pgMdcPool.query("DELETE FROM central_dataset_pool WHERE category = 'mdc_core' AND domain_id = $1", [id]);
       }
+      // Clean up deleted custom topic ID from any external datasets' synergy_domains_json tags
+      try {
+        const taggedRows = (await pgMdcPool.query('SELECT id, synergy_domains_json FROM central_dataset_pool WHERE synergy_domains_json IS NOT NULL')).rows;
+        const cleanupNow = new Date().toISOString();
+        for (const row of taggedRows) {
+          try {
+            const arr = JSON.parse(row.synergy_domains_json);
+            if (Array.isArray(arr) && arr.includes(id)) {
+              const nextArr = arr.filter((x) => x !== id);
+              await pgMdcPool.query(
+                'UPDATE central_dataset_pool SET synergy_domains_json = $1, updated_at = $2 WHERE id = $3',
+                [JSON.stringify(nextArr), cleanupNow, row.id]
+              );
+            }
+          } catch {}
+        }
+      } catch {}
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, deleteDatasets, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบหัวข้อข้อมูลศูนย์คุณธรรมสำเร็จ' }));

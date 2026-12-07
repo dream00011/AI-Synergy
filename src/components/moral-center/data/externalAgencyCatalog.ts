@@ -9,7 +9,7 @@ export interface ExternalDatasetCatalogMeta {
   primaryAgency: string;
   agencyShort: string;
   agencyWebsite: string;
-  synergyDomains: DomainId[];
+  synergyDomains: string[];
   synergySubtopics: SynergySubtopicLink[];
 }
 
@@ -428,22 +428,30 @@ export function resolveExternalDatasetCatalogInfo(ds: {
   sourceAgency?: string;
   sourceWebsite?: string;
   domainId?: string;
+  synergyDomains?: string[] | null;
 }): ExternalDatasetCatalogMeta {
+  const explicitDomains = Array.isArray(ds.synergyDomains)
+    ? Array.from(new Set(ds.synergyDomains.map((d) => String(d || '').trim()).filter(Boolean)))
+    : null;
+
   const known = EXTERNAL_DATASET_SYNERGY_CATALOG[ds.id];
-  if (known) return known;
+  if (known) {
+    return {
+      ...known,
+      synergyDomains: explicitDomains !== null ? explicitDomains : known.synergyDomains
+    };
+  }
 
   // Fallback for user-uploaded or API-synced custom external datasets
   const rawAgency = (ds.sourceAgency || 'หน่วยงานภายนอก (นำเข้าใหม่)').trim();
-  const validDomains: DomainId[] = ['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'];
-  const matchedDomains: DomainId[] = validDomains.includes(ds.domainId as DomainId)
-    ? [ds.domainId as DomainId]
-    : [];
+  const rawDomain = String(ds.domainId || '').trim();
+  const fallbackDomains: string[] = rawDomain && rawDomain !== 'unassigned' ? [rawDomain] : [];
 
   return {
     primaryAgency: rawAgency,
     agencyShort: rawAgency,
     agencyWebsite: ds.sourceWebsite || '',
-    synergyDomains: matchedDomains,
+    synergyDomains: explicitDomains !== null ? explicitDomains : fallbackDomains,
     synergySubtopics: []
   };
 }

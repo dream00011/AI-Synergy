@@ -407,6 +407,26 @@ export async function saveCentralDatasetToApi(dataset: any): Promise<boolean> {
   }
 }
 
+export async function updateCentralDatasetSynergyDomainsToApi(
+  id: string,
+  synergyDomains: string[]
+): Promise<{ ok: boolean; synergyDomains?: string[]; error?: string }> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/central-datasets/synergy-domains', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, synergyDomains })
+    });
+    const data = await res.json();
+    if (res.ok && data?.ok) {
+      return { ok: true, synergyDomains: data.synergyDomains || synergyDomains };
+    }
+    return { ok: false, error: data?.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error' };
+  }
+}
+
 export async function deleteCentralDatasetFromApi(id: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/pilot-sqlite/central-datasets?id=${encodeURIComponent(id)}`, {

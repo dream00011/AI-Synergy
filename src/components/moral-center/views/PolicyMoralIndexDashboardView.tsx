@@ -33,7 +33,6 @@ import { MdcTopSynergyMenuBar } from '../components/MdcTopSynergyMenuBar';
 import { MdcProvinceBarChart } from '../components/MdcProvinceBarChart';
 import { MdcDatasetTableViewer } from '../components/MdcDatasetTableViewer';
 import { getMoralDimensionMeta, getAllMoralSynergyTopics } from '../components/MoralSynergyDimensionView';
-import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
 
 const MORAL_DIMENSIONS_SERIES_CONFIG: IsometricSeriesConfig[] = [
   { key: 'gratitude', name: 'กตัญญู', icon: '🙏', color: '#7c3aed' },
@@ -682,8 +681,6 @@ export const PolicyMoralIndexDashboardView: React.FC<PolicyMoralIndexDashboardVi
 
               {/* 5 Datasets & Interactive Table Viewer */}
               <MdcDatasetTableViewer module="moral_index" />
-              {/* Published Synergy Section (ถ้ามีการ Public Synergy มาหน้านี้) */}
-              <PublishedPageSynergySection pageId="policy-1-1" pageTitle="ดัชนีคุณธรรม 5 มิติ" />
             </div>
           )}
 
@@ -1267,8 +1264,6 @@ export const PolicyMoralIndexDashboardView: React.FC<PolicyMoralIndexDashboardVi
           )}
         </>
       )}
-      {/* Published Synergy Section (ถ้ามีการ Public Synergy มาหน้านี้) */}
-      <PublishedPageSynergySection pageId="policy-1-1" pageTitle="ดัชนีคุณธรรม 5 มิติ" />
     </div>
   );
 };

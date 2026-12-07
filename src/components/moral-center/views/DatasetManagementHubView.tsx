@@ -100,6 +100,7 @@ import {
   type ApiSchemaFieldDef,
   fetchCentralDatasetsFromApi,
   saveCentralDatasetToApi,
+  updateCentralDatasetSynergyDomainsToApi,
   deleteCentralDatasetFromApi,
   fetchApiSchedulesFromApi,
   saveApiScheduleToApi,
@@ -374,6 +375,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     sourceAgency: string;
     sourceWebsite: string;
     targetDomain: string;
+    synergyDomains: string[];
     cleanImmediately: boolean;
     apiKey: string;
   }>({
@@ -381,6 +383,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     sourceAgency: '',
     sourceWebsite: '',
     targetDomain: 'moral-index',
+    synergyDomains: [],
     cleanImmediately: true,
     apiKey: ''
   });
@@ -404,9 +407,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Top Section Selector for Repository: 'mdc_core' (Button 1: ข้อมูลของศูนย์คุณธรรม) | 'external' (Button 2: ข้อมูลภายนอก)
   const [poolViewSection, setPoolViewSection] = useState<'mdc_core' | 'external'>('mdc_core');
 
-  // Domain filter for External datasets by 4 Synergy Menus ('all' | DomainId) + Agency/Table Search
-  const [externalTopicFilter, setExternalTopicFilter] = useState<'all' | DomainId>('all');
+  // Domain filter for External datasets by Synergy Menus ('all' | built-in DomainId | custom MDC topic ID) + Agency/Table Search
+  const [externalTopicFilter, setExternalTopicFilter] = useState<string>('all');
   const [externalAgencySearch, setExternalAgencySearch] = useState<string>('');
+  const [editingSynergyDomainsDatasetId, setEditingSynergyDomainsDatasetId] = useState<string | null>(null);
+  const [savingSynergyDomainsDatasetId, setSavingSynergyDomainsDatasetId] = useState<string | null>(null);
 
   // Collapsible Accordion State (default: all collapsed for clean vertical list)
   const [expandedMdcDomainCards, setExpandedMdcDomainCards] = useState<Record<string, boolean>>({});
@@ -927,14 +932,58 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return agencies.size;
   }, [externalPoolDatasets, customExternalAgencies]);
 
-  // Domain counts for the 4 Synergy Menu filter chips in External Datasets
+  // Safe metadata lookup for both 4 System Synergy Domains AND any user-created Custom MDC Topics
+  const getSynergyTopicBadgeMeta = (topicId: string) => {
+    if (topicId in SYNERGY_DOMAIN_META) {
+      return {
+        ...SYNERGY_DOMAIN_META[topicId as DomainId],
+        isCustom: false
+      };
+    }
+    const customTopic = allMdcTopics.find((t) => t.domainId === topicId);
+    if (customTopic) {
+      const hex = customTopic.color || '#0891b2';
+      return {
+        label: customTopic.domainTitle,
+        shortLabel: customTopic.domainTitle,
+        icon: '✨',
+        color: hex,
+        bg: `${hex}14`,
+        border: `${hex}4d`,
+        isCustom: true
+      };
+    }
+    return {
+      label: topicId,
+      shortLabel: topicId,
+      icon: '📌',
+      color: '#475569',
+      bg: '#f1f5f9',
+      border: '#cbd5e1',
+      isCustom: true
+    };
+  };
+
+  // Auto-reset externalTopicFilter to 'all' if the currently selected custom topic is removed
+  useEffect(() => {
+    if (externalTopicFilter !== 'all' && !allMdcTopics.some((t) => t.domainId === externalTopicFilter)) {
+      setExternalTopicFilter('all');
+    }
+  }, [externalTopicFilter, allMdcTopics]);
+
+  // Domain counts for all Synergy Menus (4 System Topics + all Custom MDC Topics) in External Datasets
   const externalDomainCounts = useMemo(() => {
-    const counts: Record<DomainId, number> = {
+    const counts: Record<string, number> = {
       'moral-index': 0,
       'life-capital': 0,
       'moral-credit': 0,
       'moral-lecturers': 0
     };
+    for (const topic of allMdcTopics) {
+      if (!(topic.domainId in counts)) {
+        counts[topic.domainId] = 0;
+      }
+    }
     for (const ds of externalPoolDatasets) {
       const meta = resolveExternalDatasetCatalogInfo(ds);
       for (const dom of meta.synergyDomains) {
@@ -942,7 +991,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
     }
     return counts;
-  }, [externalPoolDatasets]);
+  }, [externalPoolDatasets, allMdcTopics]);
 
   // Existing unique external agencies from Central Pool + PostgreSQL external_partner_agencies
   const existingExternalAgencies = useMemo(() => {
@@ -1024,7 +1073,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         website: string;
         description: string;
         customRecord: ExternalPartnerAgencyRecord | null;
-        domains: Set<DomainId>;
+        domains: Set<string>;
         datasets: Array<any>;
       }
     > = {};
@@ -1044,7 +1093,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           website: ag.website || '',
           description: ag.description || '',
           customRecord: ag,
-          domains: new Set<DomainId>(),
+          domains: new Set<string>(),
           datasets: []
         };
       }
@@ -1061,7 +1110,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
           website: matchedCustom?.website || catalogMeta.agencyWebsite || ds.sourceWebsite || '',
           description: matchedCustom?.description || '',
           customRecord: matchedCustom,
-          domains: new Set<DomainId>(),
+          domains: new Set<string>(),
           datasets: []
         };
       }
@@ -1175,11 +1224,61 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setImportMeta((prev) => ({
       ...prev,
       sourceAgency: agencyName,
-      sourceWebsite: website || ''
+      sourceWebsite: website || '',
+      synergyDomains:
+        externalTopicFilter !== 'all'
+          ? Array.from(new Set([...prev.synergyDomains, externalTopicFilter]))
+          : prev.synergyDomains
     }));
     setTimeout(() => {
       mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
+  };
+
+  // Quick-open External Import Drawer (File or API) pre-tagged to a specific Synergy Menu (including custom MDC topics)
+  const handleOpenExternalImportForSynergyTopic = (topicId: string, drawerMode: 'file' | 'api') => {
+    setPoolViewSection('external');
+    setIsAgencyEditorOpen(false);
+    setEditingExternalAgency(null);
+    setImportDrawer(drawerMode);
+    setImportMeta((prev) => ({
+      ...prev,
+      synergyDomains: topicId && topicId !== 'all' ? [topicId] : []
+    }));
+    setTimeout(() => {
+      mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  // Toggle a Synergy Menu link on an External Dataset and persist immediately to PostgreSQL DB-MDC
+  const handleToggleDatasetSynergyDomain = async (ds: any, topicId: string) => {
+    const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
+    const currentDomains = catalogMeta.synergyDomains || [];
+    const isRemoving = currentDomains.includes(topicId);
+    const nextDomains = isRemoving
+      ? currentDomains.filter((d) => d !== topicId)
+      : [...currentDomains, topicId];
+
+    setSavingSynergyDomainsDatasetId(ds.id);
+    try {
+      const res = await updateCentralDatasetSynergyDomainsToApi(ds.id, nextDomains);
+      if (!res.ok) {
+        alert(`ไม่สามารถบันทึกเมนู Synergy ได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
+        return;
+      }
+      const savedDomains = res.synergyDomains || nextDomains;
+      setPoolDatasets((prev) =>
+        prev.map((item) => (item.id === ds.id ? { ...item, synergyDomains: savedDomains } : item))
+      );
+      const badgeMeta = getSynergyTopicBadgeMeta(topicId);
+      showToast(
+        isRemoving
+          ? `✂️ นำ "${ds.name}" ออกจากเมนู Synergy "${badgeMeta.label}" แล้ว`
+          : `🔗 ผูก "${ds.name}" เข้าเมนู Synergy "${badgeMeta.label}" เรียบร้อยแล้ว`
+      );
+    } finally {
+      setSavingSynergyDomainsDatasetId(null);
+    }
   };
 
   // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
@@ -1204,7 +1303,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         setImportMeta((prev) => ({
           ...prev,
           targetDomain: savedTopic.id,
-          sourceAgency: '',
+          sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
           sourceWebsite: 'https://moralcenter.or.th'
         }));
         setTimeout(() => {
@@ -1242,6 +1341,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     if (importMeta.targetDomain === topic.domainId) {
       setImportMeta((prev) => ({ ...prev, targetDomain: 'moral-index' }));
     }
+    if (importMeta.synergyDomains.includes(topic.domainId)) {
+      setImportMeta((prev) => ({
+        ...prev,
+        synergyDomains: prev.synergyDomains.filter((id) => id !== topic.domainId)
+      }));
+    }
+    if (externalTopicFilter === topic.domainId) {
+      setExternalTopicFilter('all');
+    }
     await loadPoolData();
     showToast(`🗑️ ลบหัวข้อ "${topic.domainTitle}" เรียบร้อยแล้ว`);
   };
@@ -1255,7 +1363,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setImportMeta((prev) => ({
       ...prev,
       targetDomain: topicId,
-      sourceAgency: '',
+      sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
       sourceWebsite: 'https://moralcenter.or.th'
     }));
     setTimeout(() => {
@@ -1745,9 +1853,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       id: isMdc ? `mdc_custom_${Date.now()}` : `ext_${Date.now()}`,
       name: dsName,
       category: isMdc ? 'mdc_core' : 'external_agency',
-      domainId: isMdc ? importMeta.targetDomain : 'unassigned',
+      domainId: isMdc ? importMeta.targetDomain : (importMeta.synergyDomains[0] || 'unassigned'),
+      synergyDomains: isMdc ? undefined : importMeta.synergyDomains,
       sourceType: 'CSV/Excel',
-      sourceAgency: importMeta.sourceAgency.trim(),
+      sourceAgency: importMeta.sourceAgency.trim() || (isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : ''),
       sourceWebsite: isMdc ? 'https://moralcenter.or.th' : (importMeta.sourceWebsite.trim() || ''),
       rowCount: dataToSave.length,
       columnCount: Object.keys(dataToSave[0] || {}).length,
@@ -1768,6 +1877,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
       if (isMdc) {
         setExpandedMdcDomainCards((prev) => ({ ...prev, [newDs.domainId]: true }));
+      } else if (newDs.sourceAgency) {
+        setExpandedExternalAgencies((prev) => ({ ...prev, [newDs.sourceAgency]: true }));
       }
       await loadPoolData();
       showToast(
@@ -1790,6 +1901,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         sourceAgency: '',
         sourceWebsite: '',
         targetDomain: 'moral-index',
+        synergyDomains: [],
         cleanImmediately: true,
         apiKey: ''
       });
@@ -1910,7 +2022,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         id: datasetId,
         name: dsName,
         category: 'external_agency',
-        domainId: 'unassigned',
+        domainId: importMeta.synergyDomains[0] || 'unassigned',
+        synergyDomains: importMeta.synergyDomains,
         sourceType: 'API Service (PostgreSQL)',
         sourceAgency: importMeta.sourceAgency.trim() || 'API Partner Service',
         sourceWebsite: importMeta.sourceWebsite.trim() || newSchedule.endpointUrl,
@@ -1941,6 +2054,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       sourceAgency: '',
       sourceWebsite: '',
       targetDomain: 'moral-index',
+      synergyDomains: [],
       cleanImmediately: true,
       apiKey: ''
     });
@@ -2122,6 +2236,135 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
             </option>
           ))}
         </select>
+      </div>
+    );
+  };
+
+  // Reusable External Synergy Menu Multi-Select Picker (4 System Topics + all Custom MDC Topics)
+  const renderExternalSynergyDomainsPicker = () => {
+    const toggleImportSynergyDomain = (topicId: string) => {
+      setImportMeta((prev) => {
+        const exists = prev.synergyDomains.includes(topicId);
+        return {
+          ...prev,
+          synergyDomains: exists
+            ? prev.synergyDomains.filter((id) => id !== topicId)
+            : [...prev.synergyDomains, topicId]
+        };
+      });
+    };
+
+    const customTopics = allMdcTopics.filter((t) => !t.isSystem);
+    const builtInIds: DomainId[] = ['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'];
+
+    return (
+      <div
+        style={{
+          padding: '12px 14px',
+          borderRadius: '12px',
+          background: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Tag size={13} color="#0284c7" />
+            <span>เชื่อมโยงเข้าเมนู Synergy (เลือกได้หลายหัวข้อ — ไม่บังคับ):</span>
+            {importMeta.synergyDomains.length > 0 && (
+              <span
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  padding: '1px 7px',
+                  borderRadius: '999px',
+                  background: '#e0f2fe',
+                  color: '#0369a1'
+                }}
+              >
+                เลือกแล้ว {importMeta.synergyDomains.length} หัวข้อ
+              </span>
+            )}
+          </span>
+          {importMeta.synergyDomains.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setImportMeta((prev) => ({ ...prev, synergyDomains: [] }))}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: '#64748b',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: '2px 4px'
+              }}
+            >
+              ล้างที่เลือก
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          {builtInIds.map((domId) => {
+            const meta = SYNERGY_DOMAIN_META[domId];
+            const isActive = importMeta.synergyDomains.includes(domId);
+            return (
+              <button
+                key={domId}
+                type="button"
+                onClick={() => toggleImportSynergyDomain(domId)}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: '999px',
+                  border: isActive ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
+                  background: isActive ? meta.bg : '#ffffff',
+                  color: isActive ? meta.color : '#475569',
+                  fontSize: '12px',
+                  fontWeight: isActive ? 800 : 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.14s ease'
+                }}
+              >
+                {isActive && <Check size={12} />}
+                <span>{meta.icon} {meta.label}</span>
+              </button>
+            );
+          })}
+          {customTopics.map((topic) => {
+            const badge = getSynergyTopicBadgeMeta(topic.domainId);
+            const isActive = importMeta.synergyDomains.includes(topic.domainId);
+            return (
+              <button
+                key={topic.domainId}
+                type="button"
+                onClick={() => toggleImportSynergyDomain(topic.domainId)}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: '999px',
+                  border: isActive ? `1.5px solid ${badge.color}` : '1px dashed #94a3b8',
+                  background: isActive ? badge.bg : '#ffffff',
+                  color: isActive ? badge.color : '#334155',
+                  fontSize: '12px',
+                  fontWeight: isActive ? 800 : 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.14s ease'
+                }}
+              >
+                {isActive && <Check size={12} />}
+                <span>✨ {topic.domainTitle}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   };
@@ -2873,7 +3116,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 if (importDrawer !== 'mdc_file') {
                                   setImportMeta((prev) => ({
                                     ...prev,
-                                    sourceAgency: '',
+                                    sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
                                     sourceWebsite: 'https://moralcenter.or.th'
                                   }));
                                 }
@@ -3143,7 +3386,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               type="text"
                               value={importMeta.sourceAgency}
                               onChange={(e) => setImportMeta({ ...importMeta, sourceAgency: e.target.value })}
-                              placeholder="ระบุหน่วยงานเจ้าของข้อมูล"
+                              placeholder="ศูนย์คุณธรรม (องค์การมหาชน)"
                               style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                             />
                           )}
@@ -3164,6 +3407,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </div>
                         )}
                       </div>
+
+                      {importDrawer === 'file' && renderExternalSynergyDomainsPicker()}
 
                       {/* DRAG & DROP ZONE */}
                       <div
@@ -3975,6 +4220,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           />
                         </div>
                       </div>
+
+                      {!editingScheduleId && renderExternalSynergyDomainsPicker()}
 
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                         <div>
@@ -5533,45 +5780,60 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         )}
                       </div>
 
-                      {/* Right after Search Box: Synergy Menu Filter Drop Down List */}
-                      <select
-                        id="external-synergy-menu-filter"
-                        aria-label="กรองตามเมนู Synergy"
-                        value={externalTopicFilter}
-                        onChange={(e) => setExternalTopicFilter(e.target.value as 'all' | DomainId)}
-                        style={{
-                          height: '36px',
-                          minWidth: '240px',
-                          padding: '0 12px',
-                          borderRadius: '9px',
-                          border:
-                            externalTopicFilter === 'all'
-                              ? '1px solid #cbd5e1'
-                              : `1.5px solid ${SYNERGY_DOMAIN_META[externalTopicFilter].color}`,
-                          background: '#ffffff',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color:
-                            externalTopicFilter === 'all'
-                              ? '#0f172a'
-                              : SYNERGY_DOMAIN_META[externalTopicFilter].color,
-                          cursor: 'pointer',
-                          outline: 'none',
-                          boxSizing: 'border-box'
-                        }}
-                      >
-                        <option value="all">
-                          📌 เมนู Synergy: ทั้งหมด ({externalPoolDatasets.length} ตาราง)
-                        </option>
-                        {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
-                          const meta = SYNERGY_DOMAIN_META[domId];
-                          return (
-                            <option key={domId} value={domId}>
-                              {meta.icon} {meta.label} ({externalDomainCounts[domId] || 0} ตาราง)
+                      {/* Right after Search Box: Synergy Menu Filter Drop Down List (4 System Topics + Dynamic Custom MDC Topics) */}
+                      {(() => {
+                        const activeTopicMeta =
+                          externalTopicFilter === 'all' ? null : getSynergyTopicBadgeMeta(externalTopicFilter);
+                        const customSynergyTopics = allMdcTopics.filter((t) => !t.isSystem);
+                        return (
+                          <select
+                            id="external-synergy-menu-filter"
+                            aria-label="กรองตามเมนู Synergy"
+                            value={externalTopicFilter}
+                            onChange={(e) => setExternalTopicFilter(e.target.value)}
+                            style={{
+                              height: '36px',
+                              minWidth: '250px',
+                              padding: '0 12px',
+                              borderRadius: '9px',
+                              border:
+                                !activeTopicMeta
+                                  ? '1px solid #cbd5e1'
+                                  : `1.5px solid ${activeTopicMeta.color}`,
+                              background: '#ffffff',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: !activeTopicMeta ? '#0f172a' : activeTopicMeta.color,
+                              cursor: 'pointer',
+                              outline: 'none',
+                              boxSizing: 'border-box'
+                            }}
+                          >
+                            <option value="all">
+                              📌 เมนู Synergy: ทั้งหมด ({externalPoolDatasets.length} ตาราง)
                             </option>
-                          );
-                        })}
-                      </select>
+                            <optgroup label="หัวข้อหลักของศูนย์คุณธรรม (4 หัวข้อ)">
+                              {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
+                                const meta = SYNERGY_DOMAIN_META[domId];
+                                return (
+                                  <option key={domId} value={domId}>
+                                    {meta.icon} {meta.label} ({externalDomainCounts[domId] || 0} ตาราง)
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                            {customSynergyTopics.length > 0 && (
+                              <optgroup label={`✨ หัวข้อที่สร้างเพิ่มเติม (${customSynergyTopics.length} หัวข้อ)`}>
+                                {customSynergyTopics.map((topic) => (
+                                  <option key={topic.domainId} value={topic.domainId}>
+                                    ✨ {topic.domainTitle} ({externalDomainCounts[topic.domainId] || 0} ตาราง)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        );
+                      })()}
                     </div>
 
                     {/* ADD AGENCY ACTION BAR (BELOW SEARCH BAR, DIRECTLY ABOVE AGENCY LIST) */}
@@ -5643,9 +5905,98 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     {/* Agency Groups Collapsible Accordion List */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {agencyGroupedDatasets.length === 0 ? (
-                        <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
-                          ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างตัวกรอง หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
-                        </div>
+                        externalTopicFilter !== 'all' ? (() => {
+                          const selectedTopicMeta = getSynergyTopicBadgeMeta(externalTopicFilter);
+                          return (
+                            <div
+                              style={{
+                                textAlign: 'center',
+                                padding: '32px 24px',
+                                borderRadius: '14px',
+                                border: `1.5px dashed ${selectedTopicMeta.color}66`,
+                                background: selectedTopicMeta.bg,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: '10px'
+                              }}
+                            >
+                              <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                                {selectedTopicMeta.icon} ยังไม่มีชุดข้อมูลภายนอกที่ผูกกับเมนู Synergy &ldquo;{selectedTopicMeta.label}&rdquo;
+                                {externalAgencySearch.trim() ? ` (ตามคำค้นหา "${externalAgencySearch.trim()}")` : ''}
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#475569', maxWidth: '640px', lineHeight: 1.55 }}>
+                                คุณสามารถนำเข้าไฟล์ Excel/CSV หรือเชื่อมต่อ API เข้าสู่เมนู Synergy นี้ได้ทันที
+                                หรือกด <strong>&ldquo;แสดงทั้งหมด&rdquo;</strong> แล้วกดปุ่ม <strong>&ldquo;+ เมนู Synergy&rdquo;</strong> บนการ์ดชุดข้อมูลภายนอกที่มีอยู่เพื่อเชื่อมโยงเข้าหัวข้อนี้
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExternalTopicFilter('all');
+                                    setExternalAgencySearch('');
+                                  }}
+                                  style={{
+                                    padding: '8px 16px',
+                                    borderRadius: '9px',
+                                    border: '1px solid #cbd5e1',
+                                    background: '#ffffff',
+                                    color: '#334155',
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  แสดงทั้งหมด ({externalPoolDatasets.length} ตาราง)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenExternalImportForSynergyTopic(externalTopicFilter, 'file')}
+                                  style={{
+                                    padding: '8px 16px',
+                                    borderRadius: '9px',
+                                    border: 'none',
+                                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                                    color: '#ffffff',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px'
+                                  }}
+                                >
+                                  <FileSpreadsheet size={14} />
+                                  <span>📂 นำเข้าไฟล์ภายนอกเข้าเมนู Synergy นี้</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenExternalImportForSynergyTopic(externalTopicFilter, 'api')}
+                                  style={{
+                                    padding: '8px 16px',
+                                    borderRadius: '9px',
+                                    border: '1.5px solid #0284c7',
+                                    background: '#f0f9ff',
+                                    color: '#0369a1',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px'
+                                  }}
+                                >
+                                  <Clock size={14} />
+                                  <span>🔌 เชื่อมต่อ API เข้าเมนู Synergy นี้</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })() : (
+                          <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
+                            ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างตัวกรอง หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
+                          </div>
+                        )
                       ) : (
                         agencyGroupedDatasets.map((group) => {
                           const isSearchingExt = externalAgencySearch.trim().length > 0;
@@ -5929,9 +6280,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 const catalogMeta = ds._catalogMeta || resolveExternalDatasetCatalogInfo(ds);
                                 const linkedTopics = synergyLinkageMap[ds.id] || [];
                                 const synergySubtopics = catalogMeta.synergySubtopics || [];
+                                const assignedSynergyDomains: string[] = catalogMeta.synergyDomains || [];
+                                const customAssignedDomains = assignedSynergyDomains.filter(
+                                  (domId) => !(domId in SYNERGY_DOMAIN_META) && allMdcTopics.some((t) => t.domainId === domId)
+                                );
                                 const totalSynergyCount =
-                                  synergySubtopics.length > 0 ? synergySubtopics.length : linkedTopics.length;
+                                  (synergySubtopics.length > 0 ? synergySubtopics.length : linkedTopics.length) +
+                                  customAssignedDomains.length;
                                 const isSynergyOpen = Boolean(expandedExternalSynergyIds[ds.id]);
+                                const isEditingSynergyDomains = editingSynergyDomainsDatasetId === ds.id;
+                                const isSavingSynergyDomains = savingSynergyDomainsDatasetId === ds.id;
                                 const isReady = Boolean(ds.isReadyForSynergy);
                                 const isSelectedExtTable =
                                   previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id;
@@ -5949,7 +6307,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       borderRadius: isSelectedExtTable ? '14px' : '10px',
                                       border: isSelectedExtTable
                                         ? '2px solid #059669'
-                                        : isSynergyOpen
+                                        : isSynergyOpen || isEditingSynergyDomains
                                           ? '1.5px solid #93c5fd'
                                           : isReady
                                             ? '1px solid #bbf7d0'
@@ -5957,10 +6315,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       background: isSelectedExtTable ? '#f0fdf4' : '#ffffff',
                                       display: 'flex',
                                       flexDirection: 'column',
-                                      gap: isSelectedExtTable || isSynergyOpen ? '10px' : '0px',
+                                      gap: isSelectedExtTable || isSynergyOpen || isEditingSynergyDomains ? '10px' : '0px',
                                       boxShadow: isSelectedExtTable
                                         ? '0 6px 20px rgba(5, 150, 105, 0.14)'
-                                        : isSynergyOpen
+                                        : isSynergyOpen || isEditingSynergyDomains
                                           ? '0 3px 12px rgba(2, 132, 199, 0.08)'
                                           : 'none',
                                       transition: 'all 0.15s ease'
@@ -6083,11 +6441,73 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               • หน่วยงานร่วม: <strong style={{ color: '#475569' }}>{ds.sourceAgency}</strong>
                                             </span>
                                           )}
+                                          {customAssignedDomains.map((domId) => {
+                                            const bMeta = getSynergyTopicBadgeMeta(domId);
+                                            return (
+                                              <span
+                                                key={domId}
+                                                style={{
+                                                  fontSize: '10px',
+                                                  fontWeight: 800,
+                                                  color: bMeta.color,
+                                                  background: bMeta.bg,
+                                                  border: `1px solid ${bMeta.border}`,
+                                                  padding: '1px 7px',
+                                                  borderRadius: '999px',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '3px'
+                                                }}
+                                              >
+                                                {bMeta.icon} {bMeta.shortLabel}
+                                              </span>
+                                            );
+                                          })}
                                         </div>
                                       </div>
 
-                                      {/* Right: Action Buttons (Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
+                                      {/* Right: Action Buttons (Synergy Menu Tagging + Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
+                                        <button
+                                          type="button"
+                                          aria-expanded={isEditingSynergyDomains}
+                                          onClick={() =>
+                                            setEditingSynergyDomainsDatasetId((prev) => (prev === ds.id ? null : ds.id))
+                                          }
+                                          title="กำหนดเมนู Synergy (รวมหัวข้อที่สร้างเพิ่มเติม) สำหรับชุดข้อมูลนี้"
+                                          style={{
+                                            background: isEditingSynergyDomains ? '#0f766e' : '#f0fdfa',
+                                            color: isEditingSynergyDomains ? '#ffffff' : '#0f766e',
+                                            border: isEditingSynergyDomains ? '1.5px solid #0f766e' : '1px solid #99f6e4',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            transition: 'all 0.14s ease'
+                                          }}
+                                        >
+                                          <Tag size={11} />
+                                          <span>+ เมนู Synergy</span>
+                                          {assignedSynergyDomains.length > 0 && (
+                                            <span
+                                              style={{
+                                                fontSize: '10px',
+                                                fontWeight: 800,
+                                                padding: '0 5px',
+                                                borderRadius: '999px',
+                                                background: isEditingSynergyDomains ? 'rgba(255,255,255,0.22)' : '#ccfbf1',
+                                                color: isEditingSynergyDomains ? '#ffffff' : '#115e59'
+                                              }}
+                                            >
+                                              {assignedSynergyDomains.length}
+                                            </span>
+                                          )}
+                                        </button>
+
                                         {totalSynergyCount > 0 && (
                                           <button
                                             type="button"
@@ -6239,6 +6659,136 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       </div>
                                     </div>
 
+                                    {/* INLINE SYNERGY MENU TAGGING EDITOR (Click "+ เมนู Synergy" to link to 4 System Topics or Custom MDC Topics) */}
+                                    {isEditingSynergyDomains && (
+                                      <div
+                                        style={{
+                                          padding: '11px 14px',
+                                          borderRadius: '10px',
+                                          background: '#f0fdfa',
+                                          border: '1px solid #99f6e4',
+                                          borderLeft: '4px solid #0d9488',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: '8px'
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '8px',
+                                            flexWrap: 'wrap'
+                                          }}
+                                        >
+                                          <div
+                                            style={{
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '6px',
+                                              fontSize: '12px',
+                                              fontWeight: 800,
+                                              color: '#0f766e'
+                                            }}
+                                          >
+                                            <Tag size={13} />
+                                            <span>
+                                              เลือกเมนู Synergy ที่เชื่อมโยงกับชุดข้อมูลนี้ ({assignedSynergyDomains.length} หัวข้อ)
+                                            </span>
+                                            {isSavingSynergyDomains && (
+                                              <span style={{ fontSize: '11px', fontWeight: 600, color: '#0369a1' }}>
+                                                • กำลังบันทึก...
+                                              </span>
+                                            )}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingSynergyDomainsDatasetId(null)}
+                                            style={{
+                                              background: '#ffffff',
+                                              border: '1px solid #cbd5e1',
+                                              borderRadius: '6px',
+                                              padding: '2px 8px',
+                                              fontSize: '11px',
+                                              fontWeight: 700,
+                                              color: '#475569',
+                                              cursor: 'pointer',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '3px'
+                                            }}
+                                          >
+                                            <X size={11} />
+                                            <span>ปิด</span>
+                                          </button>
+                                        </div>
+
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                          {(['moral-index', 'life-capital', 'moral-credit', 'moral-lecturers'] as DomainId[]).map((domId) => {
+                                            const meta = SYNERGY_DOMAIN_META[domId];
+                                            const isLinked = assignedSynergyDomains.includes(domId);
+                                            return (
+                                              <button
+                                                key={domId}
+                                                type="button"
+                                                disabled={isSavingSynergyDomains}
+                                                onClick={() => handleToggleDatasetSynergyDomain(ds, domId)}
+                                                style={{
+                                                  padding: '5px 11px',
+                                                  borderRadius: '999px',
+                                                  border: isLinked ? `1.5px solid ${meta.color}` : '1px solid #cbd5e1',
+                                                  background: isLinked ? meta.bg : '#ffffff',
+                                                  color: isLinked ? meta.color : '#475569',
+                                                  fontSize: '12px',
+                                                  fontWeight: isLinked ? 800 : 600,
+                                                  cursor: isSavingSynergyDomains ? 'wait' : 'pointer',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '5px',
+                                                  opacity: isSavingSynergyDomains ? 0.7 : 1
+                                                }}
+                                              >
+                                                {isLinked && <Check size={12} />}
+                                                <span>{meta.icon} {meta.label}</span>
+                                              </button>
+                                            );
+                                          })}
+                                          {allMdcTopics
+                                            .filter((t) => !t.isSystem)
+                                            .map((topic) => {
+                                              const bMeta = getSynergyTopicBadgeMeta(topic.domainId);
+                                              const isLinked = assignedSynergyDomains.includes(topic.domainId);
+                                              return (
+                                                <button
+                                                  key={topic.domainId}
+                                                  type="button"
+                                                  disabled={isSavingSynergyDomains}
+                                                  onClick={() => handleToggleDatasetSynergyDomain(ds, topic.domainId)}
+                                                  style={{
+                                                    padding: '5px 11px',
+                                                    borderRadius: '999px',
+                                                    border: isLinked ? `1.5px solid ${bMeta.color}` : '1px dashed #94a3b8',
+                                                    background: isLinked ? bMeta.bg : '#ffffff',
+                                                    color: isLinked ? bMeta.color : '#334155',
+                                                    fontSize: '12px',
+                                                    fontWeight: isLinked ? 800 : 600,
+                                                    cursor: isSavingSynergyDomains ? 'wait' : 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '5px',
+                                                    opacity: isSavingSynergyDomains ? 0.7 : 1
+                                                  }}
+                                                >
+                                                  {isLinked && <Check size={12} />}
+                                                  <span>✨ {topic.domainTitle}</span>
+                                                </button>
+                                              );
+                                            })}
+                                        </div>
+                                      </div>
+                                    )}
+
                                     {/* INLINE EXPANDABLE SYNERGY SUB-TOPICS PANEL (Shown on click of "หัวข้อ Synergy") */}
                                     {isSynergyOpen && totalSynergyCount > 0 && (
                                       <div
@@ -6298,8 +6848,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
                                         {synergySubtopics.length > 0 ? (
                                           <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                            {synergySubtopics.map((sub: { domain: DomainId; topic: string }, sIdx: number) => {
-                                              const dMeta = SYNERGY_DOMAIN_META[sub.domain];
+                                            {synergySubtopics.map((sub: { domain: string; topic: string }, sIdx: number) => {
+                                              const dMeta = getSynergyTopicBadgeMeta(sub.domain);
                                               return (
                                                 <div
                                                   key={sIdx}
@@ -6336,7 +6886,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                               );
                                             })}
                                           </div>
-                                        ) : (
+                                        ) : linkedTopics.length > 0 ? (
                                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                             {linkedTopics.map((topicName, tIdx) => (
                                               <div
@@ -6354,6 +6904,50 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                 • {topicName}
                                               </div>
                                             ))}
+                                          </div>
+                                        ) : null}
+
+                                        {customAssignedDomains.length > 0 && (
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                            {customAssignedDomains.map((domId) => {
+                                              const dMeta = getSynergyTopicBadgeMeta(domId);
+                                              return (
+                                                <div
+                                                  key={domId}
+                                                  style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '8px',
+                                                    flexWrap: 'wrap',
+                                                    padding: '6px 10px',
+                                                    borderRadius: '8px',
+                                                    background: '#ffffff',
+                                                    border: `1px solid ${dMeta.border}`,
+                                                    fontSize: '12px',
+                                                    color: '#1e293b',
+                                                    lineHeight: 1.4
+                                                  }}
+                                                >
+                                                  <span
+                                                    style={{
+                                                      fontSize: '10px',
+                                                      fontWeight: 800,
+                                                      color: dMeta.color,
+                                                      background: dMeta.bg,
+                                                      border: `1px solid ${dMeta.border}`,
+                                                      padding: '2px 7px',
+                                                      borderRadius: '6px',
+                                                      flexShrink: 0
+                                                    }}
+                                                  >
+                                                    {dMeta.icon} {dMeta.shortLabel}
+                                                  </span>
+                                                  <span style={{ fontWeight: 600 }}>
+                                                    เชื่อมโยงกับหัวข้อศูนย์คุณธรรมที่สร้างเพิ่มเติม ({dMeta.label})
+                                                  </span>
+                                                </div>
+                                              );
+                                            })}
                                           </div>
                                         )}
                                       </div>
