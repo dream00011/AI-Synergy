@@ -50,12 +50,13 @@ export const GeneratedTopicDashboardView: React.FC<GeneratedTopicDashboardViewPr
         ]);
         if (mounted) {
           const ov = overviewList[0] || null;
+          const validSynergies = synergyList.filter((s) => Boolean(s.dashboardSpec));
           setRecord(ov);
-          setPublishedSynergies(synergyList);
+          setPublishedSynergies(validSynergies);
           // If no Overview exists yet but there is a published Synergy dashboard, open the first Synergy tab cleanly
-          if (!ov && synergyList.length > 0) {
+          if (!ov && validSynergies.length > 0) {
             setActiveSubTab((prev) =>
-              prev === 'overview' ? synergyList[0].initiativeId : prev
+              prev === 'overview' ? validSynergies[0].initiativeId : prev
             );
           }
         }

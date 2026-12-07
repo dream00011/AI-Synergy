@@ -18,7 +18,7 @@ export function usePublishedDomainSynergies(domainId: string) {
         domainId,
         publishedOnly: true
       });
-      if (mounted) setRecords(list);
+      if (mounted) setRecords(list.filter((r) => Boolean(r.dashboardSpec)));
     };
     load();
     const unsub = onGeneratedSynergyDashboardsUpdated(load);

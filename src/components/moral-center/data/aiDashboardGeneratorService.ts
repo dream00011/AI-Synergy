@@ -1639,6 +1639,7 @@ export async function generateAndPersistTopicDashboard(params: {
   isSystemTopic: boolean;
   prompt: string;
   builtInTables?: Array<{ id: string; name: string }>;
+  selectedDatasetIds?: string[];
   onProgress?: (stepText: string) => void;
 }): Promise<{ ok: boolean; record?: GeneratedDashboardRecord; error?: string }> {
   const {
@@ -1649,6 +1650,7 @@ export async function generateAndPersistTopicDashboard(params: {
     isSystemTopic,
     prompt,
     builtInTables = [],
+    selectedDatasetIds,
     onProgress
   } = params;
 
@@ -1658,11 +1660,68 @@ export async function generateAndPersistTopicDashboard(params: {
   }
 
   onProgress?.('1/3 กำลังดึงข้อมูลครบทุกแถว (100%) จากฐานข้อมูล PostgreSQL DB-MDC...');
-  const datasets = await fetchFullTopicDatasetsFromApi(topicId, builtInTables);
+  let datasets: TopicDatasetForAi[] = [];
+  if (Array.isArray(selectedDatasetIds) && selectedDatasetIds.length > 0) {
+    const pickedIds = Array.from(new Set(selectedDatasetIds.filter(Boolean)));
+    const foundById = new Map<string, TopicDatasetForAi>();
+    try {
+      const byIdsRes = await fetch('/api/pilot-sqlite/central-datasets/by-ids', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: pickedIds })
+      });
+      if (byIdsRes.ok) {
+        const byIdsData = await byIdsRes.json();
+        if (byIdsData?.ok && Array.isArray(byIdsData.datasets)) {
+          for (const ds of byIdsData.datasets) {
+            if (ds?.id && Array.isArray(ds.rows) && ds.rows.length > 0) {
+              foundById.set(ds.id, {
+                id: ds.id,
+                name: ds.name || ds.id,
+                sourceAgency: ds.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
+                sourceType: ds.sourceType || 'CSV/Excel',
+                isCleansed: Boolean(ds.isCleansed),
+                usingCleansedRows: Boolean(ds.usingCleansedRows),
+                rows: ds.rows
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+
+    const builtInMap = new Map(builtInTables.map((t) => [t.id, t.name]));
+    const missingIds = pickedIds.filter((id) => !foundById.has(id));
+    await Promise.all(
+      missingIds.map(async (id) => {
+        try {
+          const unified = await fetchUnifiedTableData(id);
+          if (unified && Array.isArray(unified.rows) && unified.rows.length > 0) {
+            foundById.set(id, {
+              id,
+              name: builtInMap.get(id) || id,
+              sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+              sourceType: 'DuckDB',
+              isCleansed: true,
+              usingCleansedRows: true,
+              rows: unified.rows
+            });
+          }
+        } catch {}
+      })
+    );
+
+    datasets = pickedIds
+      .map((id) => foundById.get(id))
+      .filter((d): d is TopicDatasetForAi => Boolean(d && d.rows.length > 0));
+  } else {
+    datasets = await fetchFullTopicDatasetsFromApi(topicId, builtInTables);
+  }
+
   if (datasets.length === 0) {
     return {
       ok: false,
-      error: `ยังไม่พบชุดข้อมูลที่มีแถวข้อมูลในหัวข้อ "${topicTitle}" กรุณานำเข้าไฟล์ข้อมูลก่อนกด Generate Dashboard`
+      error: `ยังไม่พบชุดข้อมูลที่มีแถวข้อมูลในหัวข้อ "${topicTitle}" กรุณาเลือกชุดข้อมูลของศูนย์คุณธรรมอย่างน้อย 1 ชุดก่อนกด Generate Dashboard`
     };
   }
 

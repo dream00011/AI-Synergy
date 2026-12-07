@@ -887,21 +887,70 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
 // ----------------------------------------------------------------------------
 // 2. Storage & Persistence Logic
 // ----------------------------------------------------------------------------
+function normalizeDomainOverviewSeparation(dom: HierarchicalDomainConfig): HierarchicalDomainConfig {
+  const existingDims = Array.isArray(dom.dimensions) ? dom.dimensions : [];
+  const overviewDim = existingDims.find((d) => d.id === 'overview');
+  const synergyTopicsDim = existingDims.find((d) => d.id === 'synergy_topics');
+  const otherDims = existingDims.filter((d) => d.id !== 'overview' && d.id !== 'synergy_topics');
+
+  // Migrate any legacy Synergy initiatives that were previously placed inside 'overview' into 'synergy_topics'
+  const migratedFromOverview = (overviewDim?.initiatives || []).map((init) => ({
+    ...init,
+    dimensionId: 'synergy_topics'
+  }));
+  const existingSynergyInits = (synergyTopicsDim?.initiatives || []).map((init) => ({
+    ...init,
+    dimensionId: 'synergy_topics'
+  }));
+  const seenIds = new Set<string>();
+  const combinedSynergyInits: SynergyInitiative[] = [];
+  for (const init of [...existingSynergyInits, ...migratedFromOverview]) {
+    if (!init || !init.id || seenIds.has(init.id)) continue;
+    seenIds.add(init.id);
+    combinedSynergyInits.push(init);
+  }
+
+  const cleanOverviewDim: DimensionTopicConfig = {
+    id: 'overview',
+    title: 'ภาพรวม',
+    iconName: overviewDim?.iconName || 'Layers',
+    color: overviewDim?.color || dom.color || '#0284c7',
+    description: `ชุดข้อมูลศูนย์คุณธรรมและสร้าง Dashboard ภาพรวมของ ${dom.domainTitle}`,
+    initiatives: []
+  };
+
+  const cleanSynergyTopicsDim: DimensionTopicConfig = {
+    id: 'synergy_topics',
+    title: 'หัวข้อ Synergy',
+    iconName: 'Sparkles',
+    color: dom.color || '#059669',
+    description: `หัวข้อย่อยสำหรับบูรณาการ Synergy ข้อมูลของ ${dom.domainTitle} กับหน่วยงานภายนอก`,
+    initiatives: combinedSynergyInits
+  };
+
+  return {
+    ...dom,
+    dimensions: [cleanOverviewDim, cleanSynergyTopicsDim, ...otherDims]
+  };
+}
+
 export function getHierarchicalDomainConfigs(): HierarchicalDomainConfig[] {
-  if (typeof window === 'undefined') return DEFAULT_HIERARCHICAL_DOMAINS;
+  if (typeof window === 'undefined') {
+    return DEFAULT_HIERARCHICAL_DOMAINS.map(normalizeDomainOverviewSeparation);
+  }
 
   try {
     const raw = localStorage.getItem(STORAGE_HIERARCHICAL_REGISTRY_KEY);
-    if (!raw) return DEFAULT_HIERARCHICAL_DOMAINS;
+    if (!raw) return DEFAULT_HIERARCHICAL_DOMAINS.map(normalizeDomainOverviewSeparation);
     const parsed: HierarchicalDomainConfig[] = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_HIERARCHICAL_DOMAINS;
+    if (!Array.isArray(parsed)) return DEFAULT_HIERARCHICAL_DOMAINS.map(normalizeDomainOverviewSeparation);
 
     const builtInIds = new Set(DEFAULT_HIERARCHICAL_DOMAINS.map((d) => d.domainId));
 
     // Merge 4 built-in defaults (preserving user-added dimensions/initiatives and title overrides)
     const mergedBuiltIn = DEFAULT_HIERARCHICAL_DOMAINS.map((defDomain) => {
       const savedDomain = parsed.find((p) => p.domainId === defDomain.domainId);
-      if (!savedDomain) return defDomain;
+      if (!savedDomain) return normalizeDomainOverviewSeparation(defDomain);
 
       const defDimIds = new Set(defDomain.dimensions.map((d) => d.id));
       const mergedDims = defDomain.dimensions.map((defDim) => {
@@ -910,40 +959,25 @@ export function getHierarchicalDomainConfigs(): HierarchicalDomainConfig[] {
       });
       const extraDims = (savedDomain.dimensions || []).filter((s) => s && s.id && !defDimIds.has(s.id));
 
-      return {
+      return normalizeDomainOverviewSeparation({
         ...defDomain,
         domainTitle: savedDomain.domainTitle || defDomain.domainTitle,
         color: savedDomain.color || defDomain.color,
         iconName: savedDomain.iconName || defDomain.iconName,
         description: savedDomain.description || defDomain.description,
         dimensions: [...mergedDims, ...extraDims]
-      };
+      });
     });
 
     // Preserve dynamic custom MDC domains (e.g. ชุมชนคุณธรรม) synced from PostgreSQL mdc_core_topics
     const customDomains = parsed
       .filter((p) => p && p.domainId && !builtInIds.has(p.domainId))
-      .map((c) => ({
-        ...c,
-        dimensions:
-          Array.isArray(c.dimensions) && c.dimensions.length > 0
-            ? c.dimensions
-            : [
-                {
-                  id: 'overview',
-                  title: 'ภาพรวม',
-                  iconName: 'Layers',
-                  color: c.color || '#0284c7',
-                  description: `หัวข้อการ Synergy ภายใต้ ${c.domainTitle}`,
-                  initiatives: []
-                }
-              ]
-      }));
+      .map((c) => normalizeDomainOverviewSeparation(c));
 
     return [...mergedBuiltIn, ...customDomains];
   } catch (err) {
     console.warn('Failed to parse hierarchical configs from localStorage:', err);
-    return DEFAULT_HIERARCHICAL_DOMAINS;
+    return DEFAULT_HIERARCHICAL_DOMAINS.map(normalizeDomainOverviewSeparation);
   }
 }
 
@@ -1026,10 +1060,11 @@ export function syncMdcTopicsAndInitiativesToRegistry(
     if (!row || !row.id || !row.domainId) continue;
     const dom = byId.get(row.domainId);
     if (!dom) continue;
-    const dimId = row.dimensionId || 'overview';
+    const rawDimId = row.dimensionId || 'synergy_topics';
+    const dimId = rawDimId === 'overview' ? 'synergy_topics' : rawDimId;
     let dim = dom.dimensions.find((d) => d.id === dimId);
     if (!dim) {
-      dim = dom.dimensions[0];
+      dim = dom.dimensions.find((d) => d.id === 'synergy_topics') || dom.dimensions[1] || dom.dimensions[0];
     }
     if (!dim) continue;
 
@@ -1092,7 +1127,7 @@ export function syncMdcTopicsAndInitiativesToRegistry(
     }
   }
 
-  const nextConfigs = [...orderedBuiltIn, ...orderedCustom];
+  const nextConfigs = [...orderedBuiltIn, ...orderedCustom].map(normalizeDomainOverviewSeparation);
   saveHierarchicalConfigs(nextConfigs);
   return nextConfigs;
 }
@@ -1133,9 +1168,10 @@ export function createSynergyInitiative(input: {
   const domain = configs.find((d) => d.domainId === input.domainId);
   if (!domain) throw new Error(`Domain ${input.domainId} not found`);
 
-  let dim = domain.dimensions.find((d) => d.id === input.dimensionId);
+  const targetDimId = input.dimensionId === 'overview' ? 'synergy_topics' : input.dimensionId;
+  let dim = domain.dimensions.find((d) => d.id === targetDimId);
   if (!dim) {
-    dim = domain.dimensions[0];
+    dim = domain.dimensions.find((d) => d.id === 'synergy_topics') || domain.dimensions[1] || domain.dimensions[0];
   }
 
   const now = new Date();

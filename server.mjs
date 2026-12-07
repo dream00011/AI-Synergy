@@ -441,6 +441,8 @@ async function initMdcTables(pool) {
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS internal_table_ids_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS external_table_ids_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS description TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE generated_synergy_dashboards ADD COLUMN IF NOT EXISTS synergy_prompt TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE generated_synergy_dashboards ADD COLUMN IF NOT EXISTS synergy_summary_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS target_table_name TEXT DEFAULT ''");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS schema_fields_json TEXT DEFAULT '[]'");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sync_mode TEXT DEFAULT 'replacement'");
@@ -4800,10 +4802,12 @@ async function handleApiRequest(req, res, urlObj) {
       const dashboards = queryRes.rows.map((r) => {
         const liveMeta = topicMetaMap.get(r.domain_id);
         let spec = null;
+        let synergySummary = null;
         let sourceSummary = {};
         let internalTableIds = [];
         let externalTableIds = [];
-        try { spec = JSON.parse(r.dashboard_spec_json); } catch {}
+        try { spec = r.dashboard_spec_json ? JSON.parse(r.dashboard_spec_json) : null; } catch {}
+        try { synergySummary = r.synergy_summary_json ? JSON.parse(r.synergy_summary_json) : null; } catch {}
         try { sourceSummary = r.source_summary_json ? JSON.parse(r.source_summary_json) : {}; } catch {}
         try { internalTableIds = r.internal_table_ids_json ? JSON.parse(r.internal_table_ids_json) : []; } catch {}
         try { externalTableIds = r.external_table_ids_json ? JSON.parse(r.external_table_ids_json) : []; } catch {}
@@ -4811,10 +4815,12 @@ async function handleApiRequest(req, res, urlObj) {
           initiativeId: r.initiative_id,
           domainId: r.domain_id,
           domainTitle: liveMeta?.title || r.domain_title,
-          dimensionId: r.dimension_id || 'overview',
-          dimensionTitle: r.dimension_title || 'ภาพรวม',
+          dimensionId: r.dimension_id || 'synergy_topics',
+          dimensionTitle: r.dimension_title || 'หัวข้อ Synergy',
           topicTitle: r.topic_title,
           accentColor: liveMeta?.color || r.accent_color || '#0284c7',
+          synergyPrompt: r.synergy_prompt || '',
+          synergySummary,
           prompt: r.prompt || '',
           modelUsed: r.model_used || '',
           aiEngineMode: r.ai_engine_mode || 'openrouter',
@@ -4907,29 +4913,47 @@ async function handleApiRequest(req, res, urlObj) {
       const dimensionTitle = String(b.dimensionTitle || b.dimension_title || 'ภาพรวม').trim();
       const topicTitle = String(b.topicTitle || b.topic_title || '').trim();
       const prompt = String(b.prompt || '').trim();
-      if (!initiativeId || !domainId || !topicTitle || !b.dashboardSpec) {
+      const synergyPrompt = String(b.synergyPrompt || b.synergy_prompt || '').trim();
+      if (!initiativeId || !domainId || !topicTitle || (!b.dashboardSpec && !b.synergySummary)) {
         res.statusCode = 400;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ ok: false, error: 'Missing initiativeId, domainId, topicTitle, or dashboardSpec' }));
+        res.end(JSON.stringify({ ok: false, error: 'Missing initiativeId, domainId, topicTitle, or payload' }));
         return;
       }
-      const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.accentColor || '').trim()) ? String(b.accentColor).trim() : '#0284c7';
-      const modelUsed = String(b.modelUsed || '').trim().slice(0, 120);
-      const aiEngineMode = String(b.aiEngineMode || 'openrouter').trim().slice(0, 40);
+      const existingRes = await pgMdcPool.query(
+        'SELECT * FROM generated_synergy_dashboards WHERE initiative_id = $1',
+        [initiativeId]
+      );
+      const existingRow = existingRes.rows[0] || null;
+
+      const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(String(b.accentColor || '').trim()) ? String(b.accentColor).trim() : (existingRow?.accent_color || '#0284c7');
+      const modelUsed = String(b.modelUsed || existingRow?.model_used || '').trim().slice(0, 120);
+      const aiEngineMode = String(b.aiEngineMode || existingRow?.ai_engine_mode || 'openrouter').trim().slice(0, 40);
       const internalTableIds = Array.isArray(b.internalTableIds) ? b.internalTableIds : [];
       const externalTableIds = Array.isArray(b.externalTableIds) ? b.externalTableIds : [];
-      const compatibilityScore = Number(b.compatibilityScore || 0);
-      const dashboardSpecJson = typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec);
-      const sourceSummaryJson = typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary || {});
-      const isPublished = Boolean(b.isPublished) ? 1 : 0;
-      const status = isPublished ? 'published' : 'draft';
+      const compatibilityScore = Number(b.compatibilityScore ?? existingRow?.compatibility_score ?? 0);
+      const effectivePrompt = prompt || existingRow?.prompt || '';
+      const effectiveSynergyPrompt = synergyPrompt || existingRow?.synergy_prompt || '';
+      const dashboardSpecJson = b.dashboardSpec
+        ? (typeof b.dashboardSpec === 'string' ? b.dashboardSpec : JSON.stringify(b.dashboardSpec))
+        : (existingRow?.dashboard_spec_json || '');
+      const synergySummaryJson = b.synergySummary
+        ? (typeof b.synergySummary === 'string' ? b.synergySummary : JSON.stringify(b.synergySummary))
+        : (existingRow?.synergy_summary_json || null);
+      const sourceSummaryJson = b.sourceSummary
+        ? (typeof b.sourceSummary === 'string' ? b.sourceSummary : JSON.stringify(b.sourceSummary))
+        : (existingRow?.source_summary_json || '{}');
+      const isPublished = b.isPublished !== undefined
+        ? (Boolean(b.isPublished) ? 1 : 0)
+        : (existingRow ? Number(existingRow.is_published || 0) : 0);
+      const status = isPublished ? 'published' : (dashboardSpecJson ? 'draft' : 'synergized');
       const now = new Date().toISOString();
-      const publishedAt = isPublished ? now : '';
+      const publishedAt = isPublished ? (existingRow?.published_at || now) : '';
 
       await pgMdcPool.query(`
         INSERT INTO generated_synergy_dashboards
-          (initiative_id, domain_id, domain_title, dimension_id, dimension_title, topic_title, accent_color, prompt, model_used, ai_engine_mode, internal_table_ids_json, external_table_ids_json, compatibility_score, dashboard_spec_json, source_summary_json, status, is_published, published_at, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+          (initiative_id, domain_id, domain_title, dimension_id, dimension_title, topic_title, accent_color, synergy_prompt, synergy_summary_json, prompt, model_used, ai_engine_mode, internal_table_ids_json, external_table_ids_json, compatibility_score, dashboard_spec_json, source_summary_json, status, is_published, published_at, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
         ON CONFLICT (initiative_id) DO UPDATE SET
           domain_id = EXCLUDED.domain_id,
           domain_title = EXCLUDED.domain_title,
@@ -4937,6 +4961,8 @@ async function handleApiRequest(req, res, urlObj) {
           dimension_title = EXCLUDED.dimension_title,
           topic_title = EXCLUDED.topic_title,
           accent_color = EXCLUDED.accent_color,
+          synergy_prompt = EXCLUDED.synergy_prompt,
+          synergy_summary_json = EXCLUDED.synergy_summary_json,
           prompt = EXCLUDED.prompt,
           model_used = EXCLUDED.model_used,
           ai_engine_mode = EXCLUDED.ai_engine_mode,
@@ -4951,9 +4977,18 @@ async function handleApiRequest(req, res, urlObj) {
           updated_at = EXCLUDED.updated_at
       `, [
         initiativeId, domainId, domainTitle, dimensionId, dimensionTitle, topicTitle, accentColor,
-        prompt, modelUsed, aiEngineMode, JSON.stringify(internalTableIds), JSON.stringify(externalTableIds),
-        compatibilityScore, dashboardSpecJson, sourceSummaryJson, status, isPublished, publishedAt, now, now
+        effectiveSynergyPrompt, synergySummaryJson, effectivePrompt, modelUsed, aiEngineMode,
+        JSON.stringify(internalTableIds), JSON.stringify(externalTableIds),
+        compatibilityScore, dashboardSpecJson, sourceSummaryJson, status, isPublished, publishedAt,
+        existingRow?.created_at || now, now
       ]);
+
+      let parsedSpec = null;
+      let parsedSummary = null;
+      let parsedSource = {};
+      try { parsedSpec = dashboardSpecJson ? JSON.parse(dashboardSpecJson) : null; } catch {}
+      try { parsedSummary = synergySummaryJson ? JSON.parse(synergySummaryJson) : null; } catch {}
+      try { parsedSource = sourceSummaryJson ? JSON.parse(sourceSummaryJson) : {}; } catch {}
 
       const dashboard = {
         initiativeId,
@@ -4963,18 +4998,20 @@ async function handleApiRequest(req, res, urlObj) {
         dimensionTitle,
         topicTitle,
         accentColor,
-        prompt,
+        synergyPrompt: effectiveSynergyPrompt,
+        synergySummary: parsedSummary,
+        prompt: effectivePrompt,
         modelUsed,
         aiEngineMode,
         internalTableIds,
         externalTableIds,
         compatibilityScore,
-        dashboardSpec: typeof b.dashboardSpec === 'string' ? JSON.parse(b.dashboardSpec) : b.dashboardSpec,
-        sourceSummary: typeof b.sourceSummary === 'string' ? JSON.parse(b.sourceSummary) : (b.sourceSummary || {}),
+        dashboardSpec: parsedSpec,
+        sourceSummary: parsedSource,
         status,
         isPublished: Boolean(isPublished),
         publishedAt,
-        createdAt: now,
+        createdAt: existingRow?.created_at || now,
         updatedAt: now
       };
       res.statusCode = 200;

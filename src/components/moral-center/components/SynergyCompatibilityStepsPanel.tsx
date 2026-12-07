@@ -18,6 +18,7 @@ import type { MultiDatasetCompatibilityResult } from '../data/dataCompatibilityE
 interface SynergyCompatibilityStepsPanelProps {
   result: MultiDatasetCompatibilityResult;
   runTriggerKey?: number;
+  instantComplete?: boolean;
   onRunComplete?: () => void;
   onClose?: () => void;
 }
@@ -27,23 +28,33 @@ type StepDetailTab = 'actions' | 'output';
 export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsPanelProps> = ({
   result,
   runTriggerKey = 0,
+  instantComplete = false,
   onRunComplete,
   onClose
 }) => {
   const [openStepPanels, setOpenStepPanels] = useState<Record<number, StepDetailTab | null>>({});
   const [stepProgressMap, setStepProgressMap] = useState<Record<number, number>>({});
   const [activeRunningStep, setActiveRunningStep] = useState<number | null>(null);
-  const [isRunCompleted, setIsRunCompleted] = useState<boolean>(false);
+  const [isRunCompleted, setIsRunCompleted] = useState<boolean>(instantComplete && runTriggerKey === 0);
   const onRunCompleteRef = useRef(onRunComplete);
   onRunCompleteRef.current = onRunComplete;
 
-  // Sequential animated progress bar across all 5 compatibility steps (mirrors SixStepUploadPipelineCard)
+  // Sequential animated progress bar across all 5 compatibility steps (or instant display for already-synergized topics)
   useEffect(() => {
     let cancelled = false;
     const steps = result.steps || [];
     if (steps.length === 0) {
       setIsRunCompleted(true);
       setActiveRunningStep(null);
+      return;
+    }
+
+    if (instantComplete && runTriggerKey === 0) {
+      const doneMap: Record<number, number> = {};
+      for (const st of steps) doneMap[st.stepNumber] = st.score;
+      setStepProgressMap(doneMap);
+      setActiveRunningStep(null);
+      setIsRunCompleted(true);
       return;
     }
 
@@ -101,7 +112,7 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
       cancelled = true;
       timers.forEach((t) => clearTimeout(t));
     };
-  }, [runTriggerKey, result.internalCount, result.externalCount, result.overallScore]);
+  }, [runTriggerKey, instantComplete, result.internalCount, result.externalCount, result.overallScore]);
 
   const completedStepsCount = result.steps.filter(
     (st) => (stepProgressMap[st.stepNumber] ?? 0) >= st.score && (isRunCompleted || activeRunningStep === null || st.stepNumber < activeRunningStep)
@@ -195,12 +206,12 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
               <Layers size={18} color="#059669" />
             )}
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+              <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a' }}>
                 {!isRunCompleted
                   ? `กำลังตรวจสอบความเข้ากันของข้อมูล (${result.steps.length} ขั้นตอนมาตรฐานสำหรับ Synergy)... ขั้นที่ ${activeRunningStep ?? 1}/${result.steps.length}`
                   : `ขั้นตอนการตรวจสอบความเข้ากันของข้อมูล (${result.steps.length} ขั้นตอนมาตรฐานสำหรับ Synergy)`}
               </div>
-              <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+              <div style={{ fontSize: '13.5px', color: '#475569', marginTop: '3px' }}>
                 กดปุ่ม <strong>ดำเนินการ</strong> เพื่อดูเกณฑ์และขั้นตอนตรวจทั้งฝั่งศูนย์คุณธรรมและข้อมูลภายนอก หรือกด <strong>ผลลัพธ์</strong> เพื่อดูผลการตรวจจริงรายชุดข้อมูล
               </div>
             </div>
@@ -372,31 +383,31 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
                 <div style={{ minWidth: 0 }}>
                   <div
                     style={{
-                      fontSize: '13px',
+                      fontSize: '14.5px',
                       fontWeight: 800,
                       color: isStepFinished ? '#0f172a' : isStepRunning ? '#0369a1' : '#64748b',
-                      lineHeight: 1.35,
+                      lineHeight: 1.4,
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '6px'
+                      gap: '7px'
                     }}
                   >
                     {isStepRunning ? (
-                      <Loader2 size={14} color="#2563eb" className="spin" style={{ flexShrink: 0 }} />
+                      <Loader2 size={15} color="#2563eb" className="spin" style={{ flexShrink: 0 }} />
                     ) : isStepFinished ? (
                       s.score >= 85 ? (
-                        <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
+                        <CheckCircle2 size={15} color="#059669" style={{ flexShrink: 0 }} />
                       ) : s.score >= 65 ? (
-                        <AlertTriangle size={14} color="#d97706" style={{ flexShrink: 0 }} />
+                        <AlertTriangle size={15} color="#d97706" style={{ flexShrink: 0 }} />
                       ) : (
-                        <XCircle size={14} color="#dc2626" style={{ flexShrink: 0 }} />
+                        <XCircle size={15} color="#dc2626" style={{ flexShrink: 0 }} />
                       )
                     ) : (
-                      <ShieldCheck size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
+                      <ShieldCheck size={15} color="#94a3b8" style={{ flexShrink: 0 }} />
                     )}
                     <span>{s.title}</span>
                   </div>
-                  <div style={{ fontSize: '10px', color: '#64748b', marginTop: '2px', paddingLeft: '20px' }}>
+                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', paddingLeft: '22px' }}>
                     {s.englishTitle}
                   </div>
                 </div>

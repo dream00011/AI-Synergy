@@ -80,7 +80,7 @@ export const MdcTopSearchBar: React.FC<MdcTopSearchBarProps> = ({
       ]);
       if (!mounted) return;
       setGeneratedDashboards(dashboards);
-      setPublishedSynergies(synergies);
+      setPublishedSynergies(synergies.filter((s) => Boolean(s.dashboardSpec)));
       const map: Record<string, string> = {};
       for (const t of topics) {
         if (t?.id && t?.title) map[t.id] = t.title;
