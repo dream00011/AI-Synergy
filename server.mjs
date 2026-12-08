@@ -1,7 +1,15 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_AGENCIES,
+  CANONICAL_SYNERGY_DOMAINS,
+  flattenCanonicalTopics,
+  buildProvinceHighlightForTopic,
+  buildEnrichedTopicApiPayload
+} from './synergyOpenApiCatalog.mjs';
 
 let pgPool = null;
 let pgMdcPool = null;
@@ -419,6 +427,21 @@ async function initMdcTables(pool) {
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_saved_reports_updated ON saved_reports (updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS agency_api_keys (
+      agency_code TEXT PRIMARY KEY,
+      agency_name TEXT NOT NULL,
+      short_menu_label TEXT NOT NULL DEFAULT '',
+      ministry TEXT DEFAULT '',
+      province TEXT NOT NULL DEFAULT 'เชียงราย',
+      api_key TEXT NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      last_used_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_api_keys_token ON agency_api_keys (api_key);
 
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
@@ -5233,8 +5256,452 @@ async function handleApiRequest(req, res, urlObj) {
     return;
   }
 
+  // 27. Agency Open API Keys Management (PostgreSQL DB-MDC)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/agency-api-keys' || pathname === '/api/pilot-postgres/agency-api-keys')) {
+    if (!requirePostgres(res)) return;
+    try {
+      await ensureDefaultAgencyApiKeysPg();
+      const rows = (await pgMdcPool.query('SELECT * FROM agency_api_keys ORDER BY created_at ASC')).rows;
+      const agencies = rows.map((r) => ({
+        agencyCode: r.agency_code,
+        agencyName: r.agency_name,
+        shortMenuLabel: r.short_menu_label || r.agency_name,
+        ministry: r.ministry || '',
+        province: r.province || 'เชียงราย',
+        apiKey: r.api_key,
+        isActive: Boolean(r.is_active),
+        requestCount: Number(r.request_count || 0),
+        lastUsedAt: r.last_used_at || '',
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, agencies, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/agency-api-keys/rotate' || pathname === '/api/pilot-postgres/agency-api-keys/rotate')) {
+    if (!requirePostgres(res)) return;
+    try {
+      await ensureDefaultAgencyApiKeysPg();
+      const b = await readJsonBody(req);
+      const agencyCode = String(b.agencyCode || 'chiangrai-culture').trim();
+      const prefix = agencyCode === 'chiangrai-culture' ? 'mdc_cri_' : 'mdc_ag_';
+      const newKey = `${prefix}${crypto.randomBytes(16).toString('hex')}`;
+      const now = new Date().toISOString();
+      const upd = await pgMdcPool.query(
+        'UPDATE agency_api_keys SET api_key = $1, updated_at = $2 WHERE agency_code = $3 RETURNING *',
+        [newKey, now, agencyCode]
+      );
+      if (upd.rows.length === 0) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: `ไม่พบหน่วยงานรหัส "${agencyCode}"` }));
+        return;
+      }
+      const r = upd.rows[0];
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({
+        ok: true,
+        agency: {
+          agencyCode: r.agency_code,
+          agencyName: r.agency_name,
+          shortMenuLabel: r.short_menu_label || r.agency_name,
+          ministry: r.ministry || '',
+          province: r.province || 'เชียงราย',
+          apiKey: r.api_key,
+          isActive: Boolean(r.is_active),
+          requestCount: Number(r.request_count || 0),
+          lastUsedAt: r.last_used_at || '',
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        },
+        dbType: 'postgres',
+        dbName: 'DB-MDC'
+      }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
   res.statusCode = 404;
   res.end(JSON.stringify({ ok: false, error: 'Endpoint not found' }));
+}
+
+async function ensureDefaultAgencyApiKeysPg() {
+  if (!pgMdcPool) return;
+  const now = new Date().toISOString();
+  for (const ag of DEFAULT_AGENCIES) {
+    const prefix = ag.agencyCode === 'chiangrai-culture' ? 'mdc_cri_' : 'mdc_ag_';
+    const token = `${prefix}${crypto.randomBytes(16).toString('hex')}`;
+    await pgMdcPool.query(
+      `INSERT INTO agency_api_keys
+        (agency_code, agency_name, short_menu_label, ministry, province, api_key, is_active, request_count, last_used_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, 0, '', $7, $7)
+       ON CONFLICT (agency_code) DO NOTHING`,
+      [ag.agencyCode, ag.agencyName, ag.shortMenuLabel, ag.ministry, ag.province, token, now]
+    );
+  }
+}
+
+async function loadMergedSynergyCatalogFromPg() {
+  const canonical = flattenCanonicalTopics();
+  const topicMap = new Map(canonical.map((t) => [t.id, { ...t }]));
+  const domainMetaMap = new Map(
+    CANONICAL_SYNERGY_DOMAINS.map((d) => [
+      d.domainId,
+      { domainId: d.domainId, domainTitle: d.domainTitle, pageId: d.pageId, color: d.color, description: d.description }
+    ])
+  );
+  const dashboardMap = new Map();
+
+  if (pgMdcPool) {
+    try {
+      const coreTopics = (await pgMdcPool.query('SELECT id, title, color, description FROM mdc_core_topics')).rows;
+      for (const ct of coreTopics) {
+        if (!domainMetaMap.has(ct.id)) {
+          domainMetaMap.set(ct.id, {
+            domainId: ct.id,
+            domainTitle: ct.title || ct.id,
+            pageId: `custom-dashboard:${ct.id}`,
+            color: ct.color || '#0284c7',
+            description: ct.description || ''
+          });
+        }
+      }
+    } catch {}
+
+    try {
+      const regRows = (await pgMdcPool.query('SELECT * FROM synergy_initiatives_registry ORDER BY updated_at DESC')).rows;
+      for (const r of regRows) {
+        let internalIds = [];
+        let externalIds = [];
+        try { internalIds = JSON.parse(r.internal_table_ids_json || '[]'); } catch {}
+        try { externalIds = JSON.parse(r.external_table_ids_json || '[]'); } catch {}
+        const domMeta = domainMetaMap.get(r.domain_id);
+        const existing = topicMap.get(r.id);
+        topicMap.set(r.id, {
+          ...(existing || {}),
+          id: r.id,
+          title: r.title || existing?.title || r.id,
+          domainId: r.domain_id || existing?.domainId || 'moral-index',
+          domainTitle: domMeta?.domainTitle || existing?.domainTitle || r.domain_id,
+          dimensionId: r.dimension_id || existing?.dimensionId || 'synergy_topics',
+          dimensionTitle: existing?.dimensionTitle || r.dimension_id || 'หัวข้อ Synergy',
+          description: r.description || existing?.description || '',
+          internalTableIds: Array.isArray(internalIds) && internalIds.length ? internalIds : (existing?.internalTableIds || []),
+          externalTableIds: Array.isArray(externalIds) && externalIds.length ? externalIds : (existing?.externalTableIds || []),
+          compatibilityScore: Number(r.compatibility_score || existing?.compatibilityScore || 85),
+          summaryHeadline: r.summary_headline || existing?.summaryHeadline || '',
+          lastSynergizedAt: r.last_synergized_at || r.updated_at || existing?.lastSynergizedAt || '',
+          accentColor: domMeta?.color || existing?.accentColor || '#0284c7',
+          sourceOrigin: existing ? 'canonical+db' : 'db-registry'
+        });
+      }
+    } catch {}
+
+    try {
+      const dashRows = (await pgMdcPool.query('SELECT * FROM generated_synergy_dashboards ORDER BY updated_at DESC')).rows;
+      for (const r of dashRows) {
+        let spec = null;
+        let synergySummary = null;
+        let internalIds = [];
+        let externalIds = [];
+        try { spec = r.dashboard_spec_json ? JSON.parse(r.dashboard_spec_json) : null; } catch {}
+        try { synergySummary = r.synergy_summary_json ? JSON.parse(r.synergy_summary_json) : null; } catch {}
+        try { internalIds = JSON.parse(r.internal_table_ids_json || '[]'); } catch {}
+        try { externalIds = JSON.parse(r.external_table_ids_json || '[]'); } catch {}
+
+        dashboardMap.set(r.initiative_id, {
+          initiativeId: r.initiative_id,
+          compatibilityScore: Number(r.compatibility_score || 0),
+          dashboardSpec: spec,
+          synergySummary,
+          isPublished: Boolean(r.is_published),
+          updatedAt: r.updated_at
+        });
+
+        const domMeta = domainMetaMap.get(r.domain_id);
+        const existing = topicMap.get(r.initiative_id);
+        topicMap.set(r.initiative_id, {
+          ...(existing || {}),
+          id: r.initiative_id,
+          title: r.topic_title || existing?.title || r.initiative_id,
+          domainId: r.domain_id || existing?.domainId || 'moral-index',
+          domainTitle: domMeta?.domainTitle || r.domain_title || existing?.domainTitle || r.domain_id,
+          dimensionId: r.dimension_id || existing?.dimensionId || 'synergy_topics',
+          dimensionTitle: r.dimension_title || existing?.dimensionTitle || 'หัวข้อ Synergy',
+          description: existing?.description || synergySummary?.executiveSummary || '',
+          internalTableIds: Array.isArray(internalIds) && internalIds.length ? internalIds : (existing?.internalTableIds || []),
+          externalTableIds: Array.isArray(externalIds) && externalIds.length ? externalIds : (existing?.externalTableIds || []),
+          compatibilityScore: Number(r.compatibility_score || existing?.compatibilityScore || 88),
+          summaryHeadline: spec?.executiveSummary || synergySummary?.executiveSummary || existing?.summaryHeadline || '',
+          lastSynergizedAt: r.updated_at || existing?.lastSynergizedAt || '',
+          accentColor: domMeta?.color || r.accent_color || existing?.accentColor || '#0284c7',
+          hasGeneratedDashboard: Boolean(spec),
+          isPublished: Boolean(r.is_published),
+          sourceOrigin: existing ? 'canonical+ai' : 'db-ai'
+        });
+      }
+    } catch {}
+  }
+
+  return {
+    topics: Array.from(topicMap.values()),
+    domainMetaMap,
+    dashboardMap
+  };
+}
+
+async function handleOpenSynergyApiRequest(req, res, urlObj) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  if (req.method !== 'GET') {
+    res.statusCode = 405;
+    res.end(JSON.stringify({ ok: false, status: 405, code: 'METHOD_NOT_ALLOWED', error: 'Open Synergy API รองรับเฉพาะ HTTP GET' }));
+    return;
+  }
+
+  if (!pgMdcPool) {
+    res.statusCode = 503;
+    res.end(JSON.stringify({ ok: false, status: 503, code: 'DB_UNAVAILABLE', error: 'ฐานข้อมูล DB-MDC ไม่พร้อมให้บริการชั่วคราว' }));
+    return;
+  }
+
+  try {
+    await ensureDefaultAgencyApiKeysPg();
+
+    const headerKey = String(req.headers['x-api-key'] || '').trim();
+    const authHeader = String(req.headers['authorization'] || '').trim();
+    const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const queryKey = String(urlObj.searchParams.get('api_key') || '').trim();
+    const providedKey = headerKey || bearerKey || queryKey;
+
+    if (!providedKey) {
+      res.statusCode = 401;
+      res.end(JSON.stringify({
+        ok: false,
+        status: 401,
+        code: 'MISSING_API_KEY',
+        error: 'Unauthorized: กรุณาส่ง API Key ผ่าน Header "X-API-Key" หรือ "Authorization: Bearer <API_KEY>"'
+      }));
+      return;
+    }
+
+    const keyRes = await pgMdcPool.query(
+      'SELECT * FROM agency_api_keys WHERE api_key = $1 AND is_active = 1',
+      [providedKey]
+    );
+    if (keyRes.rows.length === 0) {
+      res.statusCode = 401;
+      res.end(JSON.stringify({
+        ok: false,
+        status: 401,
+        code: 'INVALID_API_KEY',
+        error: 'Unauthorized: API Key ไม่ถูกต้องหรือถูกเพิกถอนแล้ว กรุณาตรวจสอบ Key ล่าสุดในเมนู หน่วยงาน'
+      }));
+      return;
+    }
+
+    const agRow = keyRes.rows[0];
+    const now = new Date().toISOString();
+    await pgMdcPool.query(
+      'UPDATE agency_api_keys SET request_count = request_count + 1, last_used_at = $1 WHERE agency_code = $2',
+      [now, agRow.agency_code]
+    );
+    const agency = {
+      agencyCode: agRow.agency_code,
+      agencyName: agRow.agency_name,
+      province: agRow.province || 'เชียงราย'
+    };
+
+    const pathname = decodeURIComponent(urlObj.pathname).replace(/\/+$/, '');
+    const provinceParam = String(urlObj.searchParams.get('province') || agency.province || 'เชียงราย').trim();
+    const includeRaw = urlObj.searchParams.get('includeRaw') === 'true' || urlObj.searchParams.get('includeRaw') === '1';
+    const { topics, domainMetaMap, dashboardMap } = await loadMergedSynergyCatalogFromPg();
+
+    // 1. GET /api/v1/synergy/topics
+    if (pathname === '/api/v1/synergy/topics') {
+      const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+      const searchQ = String(urlObj.searchParams.get('search') || '').trim().toLowerCase();
+      let filtered = topics;
+      if (domainIdFilter) {
+        filtered = filtered.filter((t) => t.domainId === domainIdFilter);
+      }
+      if (searchQ) {
+        filtered = filtered.filter(
+          (t) =>
+            String(t.title || '').toLowerCase().includes(searchQ) ||
+            String(t.dimensionTitle || '').toLowerCase().includes(searchQ) ||
+            String(t.domainTitle || '').toLowerCase().includes(searchQ) ||
+            String(t.id || '').toLowerCase().includes(searchQ)
+        );
+      }
+
+      const domainsSummary = Array.from(domainMetaMap.values()).map((d) => ({
+        domainId: d.domainId,
+        domainTitle: d.domainTitle,
+        color: d.color,
+        topicCount: topics.filter((t) => t.domainId === d.domainId).length,
+        endpoint: `/api/v1/synergy/domains/${encodeURIComponent(d.domainId)}?province=${encodeURIComponent(provinceParam)}`
+      }));
+
+      res.statusCode = 200;
+      res.end(JSON.stringify({
+        ok: true,
+        apiVersion: 'v1',
+        generatedAt: now,
+        agency,
+        provinceFilter: provinceParam,
+        totalDomains: domainsSummary.length,
+        totalTopics: filtered.length,
+        domains: domainsSummary,
+        topics: filtered.map((t) => ({
+          id: t.id,
+          title: t.title,
+          domainId: t.domainId,
+          domainTitle: t.domainTitle,
+          dimensionId: t.dimensionId,
+          dimensionTitle: t.dimensionTitle,
+          compatibilityScore: t.compatibilityScore,
+          summaryHeadline: t.summaryHeadline,
+          internalTableIds: t.internalTableIds,
+          externalTableIds: t.externalTableIds,
+          endpoint: `/api/v1/synergy/topics/${encodeURIComponent(t.id)}?province=${encodeURIComponent(provinceParam)}`
+        }))
+      }));
+      return;
+    }
+
+    // 2. GET /api/v1/synergy/domains/:domainId
+    if (pathname.startsWith('/api/v1/synergy/domains/')) {
+      const domainId = pathname.slice('/api/v1/synergy/domains/'.length).trim();
+      const domMeta = domainMetaMap.get(domainId);
+      const domTopics = topics.filter((t) => t.domainId === domainId);
+      if (!domMeta && domTopics.length === 0) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ ok: false, status: 404, code: 'DOMAIN_NOT_FOUND', error: `ไม่พบหมวดหมู่ Synergy รหัส "${domainId}"` }));
+        return;
+      }
+
+      res.statusCode = 200;
+      res.end(JSON.stringify({
+        ok: true,
+        apiVersion: 'v1',
+        generatedAt: now,
+        agency,
+        provinceFilter: provinceParam,
+        domain: {
+          domainId,
+          domainTitle: domMeta?.domainTitle || domainId,
+          description: domMeta?.description || '',
+          totalTopics: domTopics.length
+        },
+        topics: domTopics.map((t) => ({
+          id: t.id,
+          title: t.title,
+          dimensionId: t.dimensionId,
+          dimensionTitle: t.dimensionTitle,
+          compatibilityScore: t.compatibilityScore,
+          summaryHeadline: t.summaryHeadline,
+          provinceHighlight: buildProvinceHighlightForTopic(t, provinceParam),
+          endpoint: `/api/v1/synergy/topics/${encodeURIComponent(t.id)}?province=${encodeURIComponent(provinceParam)}`
+        }))
+      }));
+      return;
+    }
+
+    // 3. GET /api/v1/synergy/topics/:initiativeId
+    if (pathname.startsWith('/api/v1/synergy/topics/')) {
+      const initiativeId = pathname.slice('/api/v1/synergy/topics/'.length).trim();
+      const topic = topics.find((t) => t.id === initiativeId);
+      if (!topic) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({
+          ok: false,
+          status: 404,
+          code: 'TOPIC_NOT_FOUND',
+          error: `ไม่พบหัวข้อ Synergy รหัส "${initiativeId}" กรุณาตรวจสอบรายการหัวข้อจาก GET /api/v1/synergy/topics`
+        }));
+        return;
+      }
+
+      // Look up any live provincial records from central_dataset_pool matching this topic or province
+      const provinceDatasetRows = [];
+      try {
+        const linkedIds = [...(topic.internalTableIds || []), ...(topic.externalTableIds || [])];
+        const dsRes = linkedIds.length > 0
+          ? await pgMdcPool.query(
+              'SELECT id, name, source_agency, cleansed_data_json FROM central_dataset_pool WHERE id = ANY($1::text[]) LIMIT 8',
+              [linkedIds]
+            )
+          : await pgMdcPool.query(
+              'SELECT id, name, source_agency, cleansed_data_json FROM central_dataset_pool WHERE domain_id = $1 LIMIT 6',
+              [topic.domainId]
+            );
+        for (const ds of dsRes.rows) {
+          let rows = [];
+          try { rows = JSON.parse(ds.cleansed_data_json || '[]'); } catch {}
+          if (!Array.isArray(rows)) continue;
+          const matched = provinceParam === 'all'
+            ? rows.slice(0, 10)
+            : rows.filter((row) =>
+                Object.values(row || {}).some((v) => String(v || '').includes(provinceParam))
+              );
+          for (const m of matched.slice(0, 10)) {
+            provinceDatasetRows.push({
+              datasetId: ds.id,
+              datasetName: ds.name,
+              sourceAgency: ds.source_agency || '',
+              record: m
+            });
+          }
+        }
+      } catch {}
+
+      const payload = buildEnrichedTopicApiPayload({
+        topic,
+        provinceFilter: provinceParam,
+        dashboardRecord: dashboardMap.get(initiativeId) || null,
+        provinceDatasetRows,
+        includeRaw,
+        agency
+      });
+      res.statusCode = 200;
+      res.end(JSON.stringify(payload));
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end(JSON.stringify({
+      ok: false,
+      status: 404,
+      code: 'ENDPOINT_NOT_FOUND',
+      error: 'ไม่พบ Endpoint ที่ระบุ รองรับ: /api/v1/synergy/topics, /api/v1/synergy/topics/:id, /api/v1/synergy/domains/:domainId'
+    }));
+  } catch (err) {
+    res.statusCode = 500;
+    res.end(JSON.stringify({ ok: false, status: 500, code: 'INTERNAL_ERROR', error: String(err?.message || err) }));
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -5253,6 +5720,11 @@ const server = http.createServer(async (req, res) => {
         postgres: pgMdcStatus,
         database: 'DB-MDC'
       }));
+      return;
+    }
+
+    if (pathname.startsWith('/api/v1/synergy')) {
+      await handleOpenSynergyApiRequest(req, res, urlObj);
       return;
     }
 

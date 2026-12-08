@@ -2,9 +2,17 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 // @ts-ignore - Built-in Node 22.5+/24+ SQLite module
 import { DatabaseSync } from 'node:sqlite';
 import { CANONICAL_SEED_TASKS, CANONICAL_PROJECT_IDS } from './src/components/moral-center/data/canonicalMoralProjectsData.ts';
+import {
+  DEFAULT_AGENCIES,
+  CANONICAL_SYNERGY_DOMAINS,
+  flattenCanonicalTopics,
+  buildProvinceHighlightForTopic,
+  buildEnrichedTopicApiPayload
+} from './synergyOpenApiCatalog.mjs';
 
 function createPilotSqlitePlugin(): Plugin {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -411,7 +419,38 @@ function createPilotSqlitePlugin(): Plugin {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS agency_api_keys (
+      agency_code TEXT PRIMARY KEY,
+      agency_name TEXT NOT NULL,
+      short_menu_label TEXT NOT NULL DEFAULT '',
+      ministry TEXT DEFAULT '',
+      province TEXT NOT NULL DEFAULT 'เชียงราย',
+      api_key TEXT NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      last_used_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
+
+  const ensureDefaultAgencyKeysSqlite = () => {
+    const now = new Date().toISOString();
+    for (const ag of DEFAULT_AGENCIES) {
+      const exists = db.prepare('SELECT agency_code FROM agency_api_keys WHERE agency_code = ?').get(ag.agencyCode);
+      if (!exists) {
+        const prefix = ag.agencyCode === 'chiangrai-culture' ? 'mdc_cri_' : 'mdc_ag_';
+        const token = `${prefix}${crypto.randomBytes(16).toString('hex')}`;
+        db.prepare(`
+          INSERT INTO agency_api_keys
+            (agency_code, agency_name, short_menu_label, ministry, province, api_key, is_active, request_count, last_used_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, 1, 0, '', ?, ?)
+        `).run(ag.agencyCode, ag.agencyName, ag.shortMenuLabel, ag.ministry, ag.province, token, now, now);
+      }
+    }
+  };
+  ensureDefaultAgencyKeysSqlite();
 
   for (const synAlterSql of [
     "ALTER TABLE synergy_initiatives_registry ADD COLUMN internal_table_ids_json TEXT DEFAULT NULL;",
@@ -645,7 +684,8 @@ function createPilotSqlitePlugin(): Plugin {
             !req.url.startsWith('/api/task-project') &&
             !req.url.startsWith('/api/pms-report') &&
             !req.url.startsWith('/api/duckdb') &&
-            !req.url.startsWith('/api/grant-agency'))
+            !req.url.startsWith('/api/grant-agency') &&
+            !req.url.startsWith('/api/v1/synergy'))
         ) {
           return next();
         }
@@ -3427,6 +3467,168 @@ function createPilotSqlitePlugin(): Plugin {
               res.end(JSON.stringify({ ok: false, error: err.message }));
             }
             return;
+          }
+
+          // 21. Agency Open API Keys Management + Live /api/v1/synergy/* Endpoints (Dev Fallback)
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/agency-api-keys') {
+            ensureDefaultAgencyKeysSqlite();
+            const rows: any[] = db.prepare('SELECT * FROM agency_api_keys ORDER BY created_at ASC').all();
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              ok: true,
+              agencies: rows.map((r) => ({
+                agencyCode: r.agency_code,
+                agencyName: r.agency_name,
+                shortMenuLabel: r.short_menu_label || r.agency_name,
+                ministry: r.ministry || '',
+                province: r.province || 'เชียงราย',
+                apiKey: r.api_key,
+                isActive: Boolean(r.is_active),
+                requestCount: Number(r.request_count || 0),
+                lastUsedAt: r.last_used_at || '',
+                createdAt: r.created_at,
+                updatedAt: r.updated_at
+              }))
+            }));
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/agency-api-keys/rotate') {
+            ensureDefaultAgencyKeysSqlite();
+            const b = await readJsonBody(req);
+            const agencyCode = String(b.agencyCode || 'chiangrai-culture').trim();
+            const prefix = agencyCode === 'chiangrai-culture' ? 'mdc_cri_' : 'mdc_ag_';
+            const newKey = `${prefix}${crypto.randomBytes(16).toString('hex')}`;
+            const now = new Date().toISOString();
+            db.prepare('UPDATE agency_api_keys SET api_key = ?, updated_at = ? WHERE agency_code = ?').run(newKey, now, agencyCode);
+            const r: any = db.prepare('SELECT * FROM agency_api_keys WHERE agency_code = ?').get(agencyCode);
+            res.statusCode = r ? 200 : 404;
+            res.end(JSON.stringify(r ? {
+              ok: true,
+              agency: {
+                agencyCode: r.agency_code,
+                agencyName: r.agency_name,
+                shortMenuLabel: r.short_menu_label || r.agency_name,
+                ministry: r.ministry || '',
+                province: r.province || 'เชียงราย',
+                apiKey: r.api_key,
+                isActive: Boolean(r.is_active),
+                requestCount: Number(r.request_count || 0),
+                lastUsedAt: r.last_used_at || '',
+                createdAt: r.created_at,
+                updatedAt: r.updated_at
+              }
+            } : { ok: false, error: 'Agency not found' }));
+            return;
+          }
+
+          if (pathname.startsWith('/api/v1/synergy')) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+            if (req.method === 'OPTIONS') {
+              res.statusCode = 204;
+              res.end();
+              return;
+            }
+            ensureDefaultAgencyKeysSqlite();
+            const headerKey = String(req.headers['x-api-key'] || '').trim();
+            const authHeader = String(req.headers['authorization'] || '').trim();
+            const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+            const queryKey = String(urlObj.searchParams.get('api_key') || '').trim();
+            const providedKey = headerKey || bearerKey || queryKey;
+            const agRow: any = providedKey
+              ? db.prepare('SELECT * FROM agency_api_keys WHERE api_key = ? AND is_active = 1').get(providedKey)
+              : null;
+            if (!agRow) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ ok: false, status: 401, code: 'INVALID_API_KEY', error: 'Unauthorized: กรุณาระบุ X-API-Key ที่ถูกต้อง' }));
+              return;
+            }
+            const now = new Date().toISOString();
+            db.prepare('UPDATE agency_api_keys SET request_count = request_count + 1, last_used_at = ? WHERE agency_code = ?').run(now, agRow.agency_code);
+            const agency = { agencyCode: agRow.agency_code, agencyName: agRow.agency_name, province: agRow.province || 'เชียงราย' };
+            const provinceParam = String(urlObj.searchParams.get('province') || agency.province || 'เชียงราย').trim();
+            const includeRaw = urlObj.searchParams.get('includeRaw') === 'true' || urlObj.searchParams.get('includeRaw') === '1';
+
+            const topics: any[] = flattenCanonicalTopics();
+            const cleanPath = pathname.replace(/\/+$/, '');
+            if (cleanPath === '/api/v1/synergy/topics') {
+              res.statusCode = 200;
+              res.end(JSON.stringify({
+                ok: true,
+                apiVersion: 'v1',
+                generatedAt: now,
+                agency,
+                provinceFilter: provinceParam,
+                totalDomains: CANONICAL_SYNERGY_DOMAINS.length,
+                totalTopics: topics.length,
+                domains: CANONICAL_SYNERGY_DOMAINS.map((d: any) => ({
+                  domainId: d.domainId,
+                  domainTitle: d.domainTitle,
+                  color: d.color,
+                  topicCount: d.topics.length,
+                  endpoint: `/api/v1/synergy/domains/${encodeURIComponent(d.domainId)}?province=${encodeURIComponent(provinceParam)}`
+                })),
+                topics: topics.map((t) => ({
+                  id: t.id,
+                  title: t.title,
+                  domainId: t.domainId,
+                  domainTitle: t.domainTitle,
+                  dimensionId: t.dimensionId,
+                  dimensionTitle: t.dimensionTitle,
+                  compatibilityScore: t.compatibilityScore,
+                  summaryHeadline: t.summaryHeadline,
+                  internalTableIds: t.internalTableIds,
+                  externalTableIds: t.externalTableIds,
+                  endpoint: `/api/v1/synergy/topics/${encodeURIComponent(t.id)}?province=${encodeURIComponent(provinceParam)}`
+                }))
+              }));
+              return;
+            }
+            if (cleanPath.startsWith('/api/v1/synergy/domains/')) {
+              const domainId = cleanPath.slice('/api/v1/synergy/domains/'.length).trim();
+              const dom = CANONICAL_SYNERGY_DOMAINS.find((d: any) => d.domainId === domainId);
+              if (!dom) {
+                res.statusCode = 404;
+                res.end(JSON.stringify({ ok: false, status: 404, code: 'DOMAIN_NOT_FOUND', error: `ไม่พบหมวดหมู่ "${domainId}"` }));
+                return;
+              }
+              res.statusCode = 200;
+              res.end(JSON.stringify({
+                ok: true,
+                apiVersion: 'v1',
+                generatedAt: now,
+                agency,
+                provinceFilter: provinceParam,
+                domain: { domainId: dom.domainId, domainTitle: dom.domainTitle, description: dom.description, totalTopics: dom.topics.length },
+                topics: dom.topics.map((t: any) => ({
+                  ...t,
+                  provinceHighlight: buildProvinceHighlightForTopic({ ...t, domainId: dom.domainId, domainTitle: dom.domainTitle }, provinceParam),
+                  endpoint: `/api/v1/synergy/topics/${encodeURIComponent(t.id)}?province=${encodeURIComponent(provinceParam)}`
+                }))
+              }));
+              return;
+            }
+            if (cleanPath.startsWith('/api/v1/synergy/topics/')) {
+              const initiativeId = cleanPath.slice('/api/v1/synergy/topics/'.length).trim();
+              const topic = topics.find((t) => t.id === initiativeId);
+              if (!topic) {
+                res.statusCode = 404;
+                res.end(JSON.stringify({ ok: false, status: 404, code: 'TOPIC_NOT_FOUND', error: `ไม่พบหัวข้อ "${initiativeId}"` }));
+                return;
+              }
+              res.statusCode = 200;
+              res.end(JSON.stringify(buildEnrichedTopicApiPayload({
+                topic,
+                provinceFilter: provinceParam,
+                dashboardRecord: null,
+                provinceDatasetRows: [],
+                includeRaw,
+                agency
+              })));
+              return;
+            }
           }
 
           res.statusCode = 404;

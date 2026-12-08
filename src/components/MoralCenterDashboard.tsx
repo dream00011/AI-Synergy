@@ -15,6 +15,7 @@ import {
   BookOpen,
   FileText,
   FileBarChart2,
+  Building2,
   HelpCircle,
   Vote,
   Trophy,
@@ -63,6 +64,7 @@ import { MoralCenterFooter } from './moral-center/components/MoralCenterFooter';
 import { DatasetManagementHubView } from './moral-center/views/DatasetManagementHubView';
 import { GeneratedTopicDashboardView } from './moral-center/views/GeneratedTopicDashboardView';
 import { ReportStudioView } from './moral-center/report/ReportStudioView';
+import { AgencyApiPortalView } from './moral-center/views/AgencyApiPortalView';
 import { onOpenReportStudio } from './moral-center/report/reportStorageService';
 
 interface MoralCenterDashboardProps {
@@ -329,7 +331,7 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="mdc-nav-text">วิเคราะห์</span>
                     </button>
 
-                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู กิจกรรม) */}
+                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
                     <button
                       type="button"
                       className={`mdc-nav-item ${selectedSubItem === 'reports' ? 'active' : ''}`}
@@ -340,6 +342,19 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                         <FileBarChart2 size={21} />
                       </div>
                       <span className="mdc-nav-text">รายงาน</span>
+                    </button>
+
+                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
+                    <button
+                      type="button"
+                      className={`mdc-nav-item ${selectedSubItem === 'agencies' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('agencies')}
+                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy สำหรับหน่วยงานภาคี เช่น วัฒนธรรมจังหวัดเชียงราย)"
+                    >
+                      <div className="mdc-nav-icon-box">
+                        <Building2 size={21} />
+                      </div>
+                      <span className="mdc-nav-text">หน่วยงาน</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -421,7 +436,7 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="moral-slim-btn-label">วิเคราะห์</span>
                     </button>
 
-                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู กิจกรรม) */}
+                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
                     <button
                       type="button"
                       className={`moral-slim-icon-btn ${selectedSubItem === 'reports' ? 'active' : ''}`}
@@ -432,6 +447,19 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                         <FileBarChart2 size={19} />
                       </div>
                       <span className="moral-slim-btn-label">รายงาน</span>
+                    </button>
+
+                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
+                    <button
+                      type="button"
+                      className={`moral-slim-icon-btn ${selectedSubItem === 'agencies' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('agencies')}
+                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy สำหรับหน่วยงานภาคี เช่น วัฒนธรรมจังหวัดเชียงราย)"
+                    >
+                      <div className="moral-nav-item-icon">
+                        <Building2 size={19} />
+                      </div>
+                      <span className="moral-slim-btn-label">หน่วยงาน</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -639,7 +667,10 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
             {/* 10. รายงาน (Interactive Report & Presentation Studio) */}
             {selectedSubItem === 'reports' && <ReportStudioView />}
 
-            {!['moral-analysis', 'reports', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
+            {/* 11. หน่วยงาน (Agency Open API Portal: วัฒนธรรมจังหวัดเชียงราย) */}
+            {selectedSubItem === 'agencies' && <AgencyApiPortalView />}
+
+            {!['moral-analysis', 'reports', 'agencies', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
                'settings', 'pilot-vote', 'datasets'
                ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (
