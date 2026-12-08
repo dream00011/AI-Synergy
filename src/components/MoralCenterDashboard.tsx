@@ -65,6 +65,7 @@ import { DatasetManagementHubView } from './moral-center/views/DatasetManagement
 import { GeneratedTopicDashboardView } from './moral-center/views/GeneratedTopicDashboardView';
 import { ReportStudioView } from './moral-center/report/ReportStudioView';
 import { AgencyApiPortalView } from './moral-center/views/AgencyApiPortalView';
+import { SocialEyeDashboardView } from './moral-center/views/SocialEyeDashboardView';
 import { onOpenReportStudio } from './moral-center/report/reportStorageService';
 
 interface MoralCenterDashboardProps {
@@ -349,17 +350,30 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       </button>
                     )}
 
-                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
+                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู Social Eye — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
                     <button
                       type="button"
                       className={`mdc-nav-item ${selectedSubItem === 'agencies' ? 'active' : ''}`}
                       onClick={() => setSelectedSubItem('agencies')}
-                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy สำหรับหน่วยงานภาคี เช่น วัฒนธรรมจังหวัดเชียงราย)"
+                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy และคลังข้อมูลศูนย์คุณธรรม)"
                     >
                       <div className="mdc-nav-icon-box">
                         <Building2 size={21} />
                       </div>
                       <span className="mdc-nav-text">หน่วยงาน</span>
+                    </button>
+
+                    {/* 3. Social Eye (อยู่ระหว่างเมนู หน่วยงาน และ กิจกรรม — เปิดให้ผู้ใช้ทุกคนเข้าถึงได้) */}
+                    <button
+                      type="button"
+                      className={`mdc-nav-item ${selectedSubItem === 'social-eye' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('social-eye')}
+                      title="Social Eye (วิเคราะห์กระแสสังคมและการรับรู้คุณธรรม 5 ด้าน)"
+                    >
+                      <div className="mdc-nav-icon-box">
+                        <Eye size={21} />
+                      </div>
+                      <span className="mdc-nav-text" data-no-translate="true">Social Eye</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -456,17 +470,30 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       </button>
                     )}
 
-                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
+                    {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู Social Eye — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
                     <button
                       type="button"
                       className={`moral-slim-icon-btn ${selectedSubItem === 'agencies' ? 'active' : ''}`}
                       onClick={() => setSelectedSubItem('agencies')}
-                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy สำหรับหน่วยงานภาคี เช่น วัฒนธรรมจังหวัดเชียงราย)"
+                      title="หน่วยงาน (ศูนย์บริการ Open REST API & API Key ข้อมูล Synergy และคลังข้อมูลศูนย์คุณธรรม)"
                     >
                       <div className="moral-nav-item-icon">
                         <Building2 size={19} />
                       </div>
                       <span className="moral-slim-btn-label">หน่วยงาน</span>
+                    </button>
+
+                    {/* 3. Social Eye (อยู่ระหว่างเมนู หน่วยงาน และ กิจกรรม — เปิดให้ผู้ใช้ทุกคนเข้าถึงได้) */}
+                    <button
+                      type="button"
+                      className={`moral-slim-icon-btn ${selectedSubItem === 'social-eye' ? 'active' : ''}`}
+                      onClick={() => setSelectedSubItem('social-eye')}
+                      title="Social Eye (วิเคราะห์กระแสสังคมและการรับรู้คุณธรรม 5 ด้าน)"
+                    >
+                      <div className="moral-nav-item-icon">
+                        <Eye size={19} />
+                      </div>
+                      <span className="moral-slim-btn-label" data-no-translate="true">Social Eye</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -707,10 +734,15 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               )
             )}
 
-            {/* 11. หน่วยงาน (Agency Open API Portal: วัฒนธรรมจังหวัดเชียงราย) */}
+            {/* 11. หน่วยงาน (Agency Open API Portal: Synergy + MDC Internal Datasets) */}
             {selectedSubItem === 'agencies' && <AgencyApiPortalView />}
 
-            {!['moral-analysis', 'reports', 'agencies', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
+            {/* 12. Social Eye (Social Listening & Public Moral Perception Monitor) */}
+            {selectedSubItem === 'social-eye' && (
+              <SocialEyeDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />
+            )}
+
+            {!['moral-analysis', 'reports', 'agencies', 'social-eye', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
                'settings', 'pilot-vote', 'datasets'
                ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (

@@ -37,6 +37,8 @@ export const MoralCenterFooter: React.FC<MoralCenterFooterProps> = ({
     { label: 'ทุนชีวิต 6 พลัง (พ.ศ. 2565–2568)', id: 'policy-1-2' },
     { label: 'จังหวัดคุณธรรม 77 จังหวัด', id: 'policy-national' },
     { label: 'วิทยากรคุณธรรม (เครือข่าย 5,346 คน)', id: 'policy-moral-lecturers' },
+    { label: 'หน่วยงาน (Open REST API & คลังข้อมูลศูนย์คุณธรรม)', id: 'agencies' },
+    { label: 'Social Eye (วิเคราะห์กระแสสังคมคุณธรรม 5 ด้าน)', id: 'social-eye' },
     { label: 'กิจกรรมนำร่อง 4 ภูมิภาค', id: 'pilot-overview' },
     { label: 'โครงการและการติดตาม (Project Hub)', id: 'project-tracking' },
     { label: 'Moral Credit (หน่วยกิตความดี)', id: 'policy-moral-credit' }

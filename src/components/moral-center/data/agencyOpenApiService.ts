@@ -51,7 +51,43 @@ export interface LiveApiTestResult {
   requestUrl: string;
   data: any;
   rawText: string;
+  isCsv?: boolean;
   testedAt: string;
+}
+
+export interface MdcDatasetColumnMeta {
+  name: string;
+  type: string;
+}
+
+export interface MdcInternalDatasetItem {
+  id: string;
+  name: string;
+  domainId: string;
+  domainTitle: string;
+  accentColor: string;
+  engine: string;
+  category: string;
+  cleansingStatus: 'cleansed' | 'raw';
+  geoGranularity: 'province' | 'region' | 'national';
+  hasPersonalData: boolean;
+  privacyMode: 'pdpa_masked' | 'public_aggregate';
+  description: string;
+  rowCount: number;
+  columnCount: number;
+  columns: MdcDatasetColumnMeta[];
+  updatedAt?: string | null;
+  endpoint: string;
+  csvEndpoint: string;
+}
+
+export interface MdcInternalDatasetDomainSummary {
+  domainId: string;
+  domainTitle: string;
+  color: string;
+  description: string;
+  isSystem: boolean;
+  datasetCount: number;
 }
 
 export function getPublicApiBaseOrigin(): string {
@@ -213,12 +249,16 @@ export async function executeLiveSynergyApiTest(
       cache: 'no-store'
     });
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
     const rawText = await res.text();
+    const isCsv = contentType.includes('text/csv') || endpointPath.includes('format=csv');
     let parsed: any = null;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = { raw: rawText };
+    if (!isCsv) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = { raw: rawText };
+      }
     }
     return {
       ok: res.ok,
@@ -227,7 +267,8 @@ export async function executeLiveSynergyApiTest(
       latencyMs,
       requestUrl,
       data: parsed,
-      rawText: JSON.stringify(parsed, null, 2),
+      rawText: isCsv ? rawText.replace(/^\uFEFF/, '') : JSON.stringify(parsed, null, 2),
+      isCsv,
       testedAt: new Date().toLocaleTimeString('th-TH')
     };
   } catch (err: any) {
@@ -320,6 +361,117 @@ let
         Table.FromRecords(Source[topics])
     else
         Record.ToTable(Source)
+in
+    ResultTable`;
+
+  return { curl, javascript, python, powerbi };
+}
+
+export async function fetchMdcInternalDatasetsCatalogFromApi(
+  apiKey: string,
+  provinceFilter: string
+): Promise<{
+  domains: MdcInternalDatasetDomainSummary[];
+  datasets: MdcInternalDatasetItem[];
+  fromLiveServer: boolean;
+}> {
+  if (!apiKey) {
+    return { domains: [], datasets: [], fromLiveServer: false };
+  }
+  try {
+    const res = await fetch(
+      `/api/v1/datasets?province=${encodeURIComponent(provinceFilter)}`,
+      {
+        headers: { 'X-API-Key': apiKey, Accept: 'application/json' },
+        cache: 'no-store'
+      }
+    );
+    if (!res.ok) return { domains: [], datasets: [], fromLiveServer: false };
+    const json = await res.json();
+    if (!json?.ok || !Array.isArray(json.datasets)) {
+      return { domains: [], datasets: [], fromLiveServer: false };
+    }
+    return {
+      domains: Array.isArray(json.domains) ? json.domains : [],
+      datasets: json.datasets as MdcInternalDatasetItem[],
+      fromLiveServer: true
+    };
+  } catch {
+    return { domains: [], datasets: [], fromLiveServer: false };
+  }
+}
+
+export function buildDatasetApiCodeSnippets(params: {
+  endpointPath: string;
+  csvEndpointPath: string;
+  apiKey: string;
+  datasetName: string;
+}): ApiCodeSnippets {
+  const origin = getPublicApiBaseOrigin();
+  const fullUrl = `${origin}${params.endpointPath}`;
+  const fullCsvUrl = `${origin}${params.csvEndpointPath}`;
+  const key = params.apiKey || 'YOUR_API_KEY';
+
+  const curl = `# ดึงชุดข้อมูลภายในศูนย์คุณธรรม (JSON): ${params.datasetName}
+curl -X GET "${fullUrl}" \\
+  -H "X-API-Key: ${key}" \\
+  -H "Accept: application/json"
+
+# หรือดาวน์โหลดเป็นไฟล์ CSV (UTF-8 BOM เปิดใน Excel ได้ทันที)
+curl -X GET "${fullCsvUrl}" \\
+  -H "X-API-Key: ${key}" \\
+  -o "${params.endpointPath.split('/').pop()?.split('?')[0] || 'dataset'}.csv"`;
+
+  const javascript = `// JavaScript / TypeScript (Browser fetch หรือ Node.js 18+)
+const response = await fetch("${fullUrl}", {
+  method: "GET",
+  headers: {
+    "X-API-Key": "${key}",
+    "Accept": "application/json"
+  }
+});
+
+if (!response.ok) {
+  throw new Error(\`HTTP \${response.status}: ตรวจสอบ API Key หรือรหัสชุดข้อมูล\`);
+}
+
+const payload = await response.json();
+console.log("ชุดข้อมูล:", payload.dataset?.name);
+console.log("การกรองพื้นที่:", payload.provinceFilterMode, payload.provinceFilterNote);
+console.log("จำนวนแถวทั้งหมด:", payload.pagination?.total, "คืนค่า:", payload.records?.length);
+console.table(payload.records?.slice(0, 5));`;
+
+  const python = `# Python 3 (pip install requests pandas)
+import requests
+import pandas as pd
+
+url = "${fullUrl}"
+headers = {"X-API-Key": "${key}", "Accept": "application/json"}
+
+resp = requests.get(url, headers=headers, timeout=20)
+resp.raise_for_status()
+payload = resp.json()
+
+df = pd.DataFrame(payload.get("records", []))
+print("ชุดข้อมูล:", payload.get("dataset", {}).get("name"))
+print("โหมด PDPA:", payload.get("privacyMode"), "| Pagination:", payload.get("pagination"))
+print(df.head())`;
+
+  const powerbi = `// Power BI Desktop / Microsoft Excel (Power Query -> Blank Query -> Advanced Editor)
+// วิธีที่ 1: ดึง JSON พร้อม Metadata (หรือเปลี่ยน ApiUrl เป็น ?format=csv แล้วใช้ Csv.Document)
+let
+    ApiUrl = "${fullUrl}",
+    ApiKey = "${key}",
+    Source = Json.Document(
+        Web.Contents(ApiUrl, [
+            Headers = [
+                #"X-API-Key" = ApiKey,
+                #"Accept" = "application/json"
+            ]
+        ])
+    ),
+    RecordsList = Source[records],
+    ResultTable = Table.FromRecords(RecordsList)
 in
     ResultTable`;
 

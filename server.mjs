@@ -10,6 +10,10 @@ import {
   buildProvinceHighlightForTopic,
   buildEnrichedTopicApiPayload
 } from './synergyOpenApiCatalog.mjs';
+import {
+  buildInternalDatasetsCatalog,
+  resolveInternalDatasetPayload
+} from './mdcInternalDatasetsApi.mjs';
 
 let pgPool = null;
 let pgMdcPool = null;
@@ -6002,7 +6006,232 @@ async function handleOpenSynergyApiRequest(req, res, urlObj) {
       ok: false,
       status: 404,
       code: 'ENDPOINT_NOT_FOUND',
-      error: 'ไม่พบ Endpoint ที่ระบุ รองรับ: /api/v1/synergy/topics, /api/v1/synergy/topics/:id, /api/v1/synergy/domains/:domainId'
+      error: 'ไม่พบ Endpoint ที่ระบุ รองรับ: /api/v1/synergy/topics, /api/v1/synergy/topics/:id, /api/v1/synergy/domains/:domainId, /api/v1/datasets, /api/v1/datasets/:datasetId'
+    }));
+  } catch (err) {
+    res.statusCode = 500;
+    res.end(JSON.stringify({ ok: false, status: 500, code: 'INTERNAL_ERROR', error: String(err?.message || err) }));
+  }
+}
+
+async function handleOpenInternalDatasetsApiRequest(req, res, urlObj) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  if (req.method !== 'GET') {
+    res.statusCode = 405;
+    res.end(JSON.stringify({
+      ok: false,
+      status: 405,
+      code: 'METHOD_NOT_ALLOWED',
+      error: 'MDC Internal Datasets Open API รองรับเฉพาะ HTTP GET'
+    }));
+    return;
+  }
+
+  if (!pgMdcPool) {
+    res.statusCode = 503;
+    res.end(JSON.stringify({
+      ok: false,
+      status: 503,
+      code: 'DB_UNAVAILABLE',
+      error: 'ฐานข้อมูล DB-MDC ไม่พร้อมให้บริการชั่วคราว'
+    }));
+    return;
+  }
+
+  try {
+    await ensureDefaultAgencyApiKeysPg();
+
+    const headerKey = String(req.headers['x-api-key'] || '').trim();
+    const authHeader = String(req.headers['authorization'] || '').trim();
+    const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const queryKey = String(urlObj.searchParams.get('api_key') || '').trim();
+    const providedKey = headerKey || bearerKey || queryKey;
+
+    if (!providedKey) {
+      res.statusCode = 401;
+      res.end(JSON.stringify({
+        ok: false,
+        status: 401,
+        code: 'MISSING_API_KEY',
+        error: 'Unauthorized: กรุณาส่ง API Key ผ่าน Header "X-API-Key" หรือ "Authorization: Bearer <API_KEY>"'
+      }));
+      return;
+    }
+
+    const keyRes = await pgMdcPool.query(
+      'SELECT * FROM agency_api_keys WHERE api_key = $1 AND is_active = 1',
+      [providedKey]
+    );
+    if (keyRes.rows.length === 0) {
+      res.statusCode = 401;
+      res.end(JSON.stringify({
+        ok: false,
+        status: 401,
+        code: 'INVALID_API_KEY',
+        error: 'Unauthorized: API Key ไม่ถูกต้องหรือถูกเพิกถอนแล้ว กรุณาตรวจสอบ Key ล่าสุดในเมนู หน่วยงาน'
+      }));
+      return;
+    }
+
+    const agRow = keyRes.rows[0];
+    const now = new Date().toISOString();
+    await pgMdcPool.query(
+      'UPDATE agency_api_keys SET request_count = request_count + 1, last_used_at = $1 WHERE agency_code = $2',
+      [now, agRow.agency_code]
+    );
+    const agency = {
+      agencyCode: agRow.agency_code,
+      agencyName: agRow.agency_name,
+      province: agRow.province || 'เชียงราย'
+    };
+
+    const pathname = decodeURIComponent(urlObj.pathname).replace(/\/+$/, '');
+    const provinceParam = String(urlObj.searchParams.get('province') || agency.province || 'เชียงราย').trim();
+
+    // 1. GET /api/v1/datasets (Catalog of all MDC internal datasets)
+    if (pathname === '/api/v1/datasets') {
+      const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+      const searchQ = String(urlObj.searchParams.get('search') || '').trim().toLowerCase();
+
+      let customMdcTopics = [];
+      let customMdcPoolRows = [];
+      const pgTableRowCounts = {};
+      try {
+        const [topicsRes, poolRes, coffeeCnt, regCnt] = await Promise.all([
+          pgMdcPool.query('SELECT * FROM mdc_core_topics ORDER BY created_at ASC'),
+          pgMdcPool.query("SELECT * FROM central_dataset_pool WHERE category = 'mdc_core' ORDER BY updated_at DESC"),
+          pgMdcPool.query('SELECT COUNT(*)::int AS cnt FROM pilot_coffee_groups'),
+          pgMdcPool.query('SELECT COUNT(*)::int AS cnt FROM pilot_agency_registrations')
+        ]);
+        customMdcTopics = topicsRes.rows || [];
+        customMdcPoolRows = poolRes.rows || [];
+        pgTableRowCounts.pilot_coffee_groups = Number(coffeeCnt.rows[0]?.cnt || 0);
+        pgTableRowCounts.pilot_agency_registrations = Number(regCnt.rows[0]?.cnt || 0);
+      } catch (dbErr) {
+        console.warn('[Open Datasets API] Warning reading DB metadata:', dbErr.message);
+      }
+
+      const catalog = buildInternalDatasetsCatalog({
+        cwd,
+        distDir,
+        provinceParam,
+        customMdcTopics,
+        customMdcPoolRows,
+        pgTableRowCounts
+      });
+
+      let filtered = catalog.datasets;
+      if (domainIdFilter) {
+        filtered = filtered.filter((d) => d.domainId === domainIdFilter);
+      }
+      if (searchQ) {
+        filtered = filtered.filter(
+          (d) =>
+            String(d.id || '').toLowerCase().includes(searchQ) ||
+            String(d.name || '').toLowerCase().includes(searchQ) ||
+            String(d.domainTitle || '').toLowerCase().includes(searchQ) ||
+            String(d.description || '').toLowerCase().includes(searchQ)
+        );
+      }
+
+      res.statusCode = 200;
+      res.end(JSON.stringify({
+        ok: true,
+        apiVersion: 'v1',
+        generatedAt: now,
+        agency,
+        provinceFilter: provinceParam,
+        scopeNote: 'เปิดเฉพาะคลังข้อมูลภายในของศูนย์คุณธรรม (4 หมวดหลัก 20 ตาราง + ชุดข้อมูล mdc_core ใน DB-MDC) ไม่รวมชุดข้อมูล external_agency',
+        totalDomains: catalog.domains.length,
+        totalDatasets: filtered.length,
+        domains: catalog.domains,
+        datasets: filtered
+      }));
+      return;
+    }
+
+    // 2. GET /api/v1/datasets/:datasetId (Live records with PDPA masking, smart province filter, pagination & JSON/CSV)
+    if (pathname.startsWith('/api/v1/datasets/')) {
+      const datasetId = pathname.slice('/api/v1/datasets/'.length).trim();
+      const limitParam = urlObj.searchParams.get('limit');
+      const offsetParam = urlObj.searchParams.get('offset');
+      const searchParam = urlObj.searchParams.get('search') || '';
+      const formatParam = urlObj.searchParams.get('format') || 'json';
+
+      const result = await resolveInternalDatasetPayload({
+        datasetId,
+        cwd,
+        distDir,
+        provinceParam,
+        limitParam,
+        offsetParam,
+        searchParam,
+        formatParam,
+        agency,
+        loadPostgresSystemTable: async (tblName) => {
+          if (tblName === 'pilot_coffee_groups') {
+            const r = await pgMdcPool.query(
+              'SELECT key, name, theme_color, accent_bg, is_custom, order_index FROM pilot_coffee_groups ORDER BY order_index ASC'
+            );
+            return r.rows || [];
+          }
+          if (tblName === 'pilot_agency_registrations') {
+            const r = await pgMdcPool.query(
+              'SELECT id, province, region, agency_name, agency_type, first_name, last_name, position, participant_level, coordinator_name, participant_role, district, subdistrict, phone, email, contact_info, coffee_group, trial_project_name, trial_project_summary, activity_date, synergy_topic, created_at FROM pilot_agency_registrations ORDER BY created_at DESC'
+            );
+            return r.rows || [];
+          }
+          return [];
+        },
+        loadPostgresMdcCoreRow: async (id) => {
+          const r = await pgMdcPool.query(
+            "SELECT * FROM central_dataset_pool WHERE id = $1 AND category = 'mdc_core' LIMIT 1",
+            [id]
+          );
+          return r.rows[0] || null;
+        }
+      });
+
+      if (!result) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({
+          ok: false,
+          status: 404,
+          code: 'DATASET_NOT_FOUND',
+          error: `ไม่พบชุดข้อมูลภายในศูนย์คุณธรรมรหัส "${datasetId}" (API นี้เปิดเฉพาะข้อมูลภายในศูนย์คุณธรรม กรุณาตรวจสอบรายการจาก GET /api/v1/datasets)`
+        }));
+        return;
+      }
+
+      if (result.isCsv) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+        res.end(result.csvText);
+        return;
+      }
+
+      res.statusCode = 200;
+      res.end(JSON.stringify(result.jsonPayload));
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end(JSON.stringify({
+      ok: false,
+      status: 404,
+      code: 'ENDPOINT_NOT_FOUND',
+      error: 'ไม่พบ Endpoint ที่ระบุ รองรับ: GET /api/v1/datasets และ GET /api/v1/datasets/:datasetId'
     }));
   } catch (err) {
     res.statusCode = 500;
@@ -6031,6 +6260,11 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/v1/synergy')) {
       await handleOpenSynergyApiRequest(req, res, urlObj);
+      return;
+    }
+
+    if (pathname.startsWith('/api/v1/datasets')) {
+      await handleOpenInternalDatasetsApiRequest(req, res, urlObj);
       return;
     }
 

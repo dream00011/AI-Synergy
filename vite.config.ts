@@ -13,6 +13,10 @@ import {
   buildProvinceHighlightForTopic,
   buildEnrichedTopicApiPayload
 } from './synergyOpenApiCatalog.mjs';
+import {
+  buildInternalDatasetsCatalog,
+  resolveInternalDatasetPayload
+} from './mdcInternalDatasetsApi.mjs';
 
 function createPilotSqlitePlugin(): Plugin {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -698,7 +702,8 @@ function createPilotSqlitePlugin(): Plugin {
             !req.url.startsWith('/api/pms-report') &&
             !req.url.startsWith('/api/duckdb') &&
             !req.url.startsWith('/api/grant-agency') &&
-            !req.url.startsWith('/api/v1/synergy'))
+            !req.url.startsWith('/api/v1/synergy') &&
+            !req.url.startsWith('/api/v1/datasets'))
         ) {
           return next();
         }
@@ -3779,6 +3784,155 @@ function createPilotSqlitePlugin(): Plugin {
                 includeRaw,
                 agency
               })));
+              return;
+            }
+          }
+
+          // 22. MDC Internal Datasets Open REST API (/api/v1/datasets & /api/v1/datasets/:datasetId - Dev Fallback)
+          if (pathname.startsWith('/api/v1/datasets')) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, Authorization');
+            if (req.method === 'OPTIONS') {
+              res.statusCode = 204;
+              res.end();
+              return;
+            }
+            if (req.method !== 'GET') {
+              res.statusCode = 405;
+              res.end(JSON.stringify({ ok: false, status: 405, code: 'METHOD_NOT_ALLOWED', error: 'MDC Internal Datasets Open API รองรับเฉพาะ HTTP GET' }));
+              return;
+            }
+            ensureDefaultAgencyKeysSqlite();
+            const headerKey = String(req.headers['x-api-key'] || '').trim();
+            const authHeader = String(req.headers['authorization'] || '').trim();
+            const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+            const queryKey = String(urlObj.searchParams.get('api_key') || '').trim();
+            const providedKey = headerKey || bearerKey || queryKey;
+            const agRow: any = providedKey
+              ? db.prepare('SELECT * FROM agency_api_keys WHERE api_key = ? AND is_active = 1').get(providedKey)
+              : null;
+            if (!agRow) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ ok: false, status: 401, code: 'INVALID_API_KEY', error: 'Unauthorized: กรุณาระบุ X-API-Key ที่ถูกต้อง' }));
+              return;
+            }
+            const now = new Date().toISOString();
+            db.prepare('UPDATE agency_api_keys SET request_count = request_count + 1, last_used_at = ? WHERE agency_code = ?').run(now, agRow.agency_code);
+            const agency = { agencyCode: agRow.agency_code, agencyName: agRow.agency_name, province: agRow.province || 'เชียงราย' };
+            const provinceParam = String(urlObj.searchParams.get('province') || agency.province || 'เชียงราย').trim();
+            const cleanPath = pathname.replace(/\/+$/, '');
+            const devCwd = process.cwd();
+
+            if (cleanPath === '/api/v1/datasets') {
+              const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+              const searchQ = String(urlObj.searchParams.get('search') || '').trim().toLowerCase();
+              let customMdcTopics: any[] = [];
+              let customMdcPoolRows: any[] = [];
+              const pgTableRowCounts: Record<string, number> = {};
+              try {
+                customMdcTopics = db.prepare('SELECT * FROM mdc_core_topics ORDER BY created_at ASC').all();
+              } catch {}
+              try {
+                customMdcPoolRows = db.prepare("SELECT * FROM central_dataset_pool WHERE category = 'mdc_core' ORDER BY updated_at DESC").all();
+              } catch {}
+              try {
+                const cRow: any = db.prepare('SELECT COUNT(*) AS cnt FROM pilot_coffee_groups').get();
+                pgTableRowCounts.pilot_coffee_groups = Number(cRow?.cnt || 0);
+              } catch {}
+              try {
+                const rRow: any = db.prepare('SELECT COUNT(*) AS cnt FROM pilot_agency_registrations').get();
+                pgTableRowCounts.pilot_agency_registrations = Number(rRow?.cnt || 0);
+              } catch {}
+
+              const catalog = buildInternalDatasetsCatalog({
+                cwd: devCwd,
+                distDir: '',
+                provinceParam,
+                customMdcTopics,
+                customMdcPoolRows,
+                pgTableRowCounts
+              });
+              let filtered = catalog.datasets;
+              if (domainIdFilter) {
+                filtered = filtered.filter((d: any) => d.domainId === domainIdFilter);
+              }
+              if (searchQ) {
+                filtered = filtered.filter(
+                  (d: any) =>
+                    String(d.id || '').toLowerCase().includes(searchQ) ||
+                    String(d.name || '').toLowerCase().includes(searchQ) ||
+                    String(d.domainTitle || '').toLowerCase().includes(searchQ) ||
+                    String(d.description || '').toLowerCase().includes(searchQ)
+                );
+              }
+              res.statusCode = 200;
+              res.end(JSON.stringify({
+                ok: true,
+                apiVersion: 'v1',
+                generatedAt: now,
+                agency,
+                provinceFilter: provinceParam,
+                scopeNote: 'เปิดเฉพาะคลังข้อมูลภายในของศูนย์คุณธรรม (4 หมวดหลัก 20 ตาราง + ชุดข้อมูล mdc_core ในคลังกลาง) ไม่รวม external_agency',
+                totalDomains: catalog.domains.length,
+                totalDatasets: filtered.length,
+                domains: catalog.domains,
+                datasets: filtered
+              }));
+              return;
+            }
+
+            if (cleanPath.startsWith('/api/v1/datasets/')) {
+              const datasetId = cleanPath.slice('/api/v1/datasets/'.length).trim();
+              const result = await resolveInternalDatasetPayload({
+                datasetId,
+                cwd: devCwd,
+                distDir: '',
+                provinceParam,
+                limitParam: urlObj.searchParams.get('limit'),
+                offsetParam: urlObj.searchParams.get('offset'),
+                searchParam: urlObj.searchParams.get('search') || '',
+                formatParam: urlObj.searchParams.get('format') || 'json',
+                agency,
+                loadPostgresSystemTable: async (tblName: string) => {
+                  try {
+                    if (tblName === 'pilot_coffee_groups') {
+                      return db.prepare('SELECT key, name, theme_color, accent_bg, is_custom, order_index FROM pilot_coffee_groups ORDER BY order_index ASC').all();
+                    }
+                    if (tblName === 'pilot_agency_registrations') {
+                      return db.prepare('SELECT * FROM pilot_agency_registrations ORDER BY created_at DESC').all();
+                    }
+                  } catch {}
+                  return [];
+                },
+                loadPostgresMdcCoreRow: async (id: string) => {
+                  try {
+                    return db.prepare("SELECT * FROM central_dataset_pool WHERE id = ? AND category = 'mdc_core' LIMIT 1").get(id) || null;
+                  } catch {
+                    return null;
+                  }
+                }
+              });
+
+              if (!result) {
+                res.statusCode = 404;
+                res.end(JSON.stringify({
+                  ok: false,
+                  status: 404,
+                  code: 'DATASET_NOT_FOUND',
+                  error: `ไม่พบชุดข้อมูลภายในศูนย์คุณธรรมรหัส "${datasetId}"`
+                }));
+                return;
+              }
+              if (result.isCsv) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+                res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+                res.end(result.csvText);
+                return;
+              }
+              res.statusCode = 200;
+              res.end(JSON.stringify(result.jsonPayload));
               return;
             }
           }
