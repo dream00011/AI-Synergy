@@ -4044,7 +4044,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               }}
                             >
                               <FileSpreadsheet size={15} />
-                              <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV)</span>
+                              <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV/JSON)</span>
                               {importDrawer === 'mdc_file' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
                           </div>
@@ -4079,7 +4079,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               }}
                             >
                               <FileSpreadsheet size={15} />
-                              <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV)</span>
+                              <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV/JSON)</span>
                               {importDrawer === 'file' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
 
@@ -4154,7 +4154,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               {importDrawer === 'mdc_file' ? '🏛️ นำเข้าชุดข้อมูลของศูนย์คุณธรรม (MDC Core Data Ingestion)' : '📂 นำเข้าชุด File ข้อมูลภายนอก (External File Ingestion)'}
                             </h4>
                             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                              รองรับไฟล์ Excel (.xlsx, .xls) และ CSV พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ และเตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน
+                              รองรับไฟล์ Excel (.xlsx, .xls), CSV และ JSON (.json) พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ และเตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน
                             </p>
                           </div>
                         </div>
@@ -4325,7 +4325,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           type="file"
                           ref={fileInputRef}
                           onChange={handleFileUpload}
-                          accept=".xlsx, .xls, .csv"
+                          accept=".xlsx, .xls, .csv, .json"
                           style={{ display: 'none' }}
                         />
 
@@ -4367,7 +4367,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               <UploadCloud size={28} color="#0284c7" />
                             </div>
                             <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                              ลากไฟล์ Excel (.xlsx, .xls) หรือ .CSV มาวางที่นี่
+                              ลากไฟล์ Excel (.xlsx, .xls), .CSV หรือ .JSON มาวางที่นี่
                             </div>
                             <div style={{ fontSize: '12px', color: '#64748b' }}>
                               หรือคลิกที่กรอบนี้เพื่อเลือกไฟล์จากเครื่องคอมพิวเตอร์ของคุณ

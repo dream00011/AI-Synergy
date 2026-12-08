@@ -1186,7 +1186,7 @@ export const ProjectTrackingDashboardView: React.FC<ProjectTrackingDashboardView
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".docx,.odt,.xlsx,.xls,.csv,.pdf,.txt"
+                      accept=".docx,.odt,.xlsx,.xls,.csv,.json,.pdf,.txt"
                       style={{ display: 'none' }}
                       onChange={handleFileInputChange}
                     />
@@ -1200,7 +1200,7 @@ export const ProjectTrackingDashboardView: React.FC<ProjectTrackingDashboardView
                     </h3>
 
                     <p className="proj-dropzone-sub">
-                      รองรับไฟล์เอกสารข้อความโครงการ (Text-based): .docx, .odt, .xlsx, .csv, .pdf (ไม่ใช้ภาพสแกน)
+                      รองรับไฟล์เอกสารข้อความโครงการ (Text-based): .docx, .odt, .xlsx, .csv, .json, .pdf (ไม่ใช้ภาพสแกน)
                     </p>
 
                     <div className="proj-dropzone-tags">
@@ -1208,6 +1208,7 @@ export const ProjectTrackingDashboardView: React.FC<ProjectTrackingDashboardView
                       <span className="proj-format-tag">.ODT</span>
                       <span className="proj-format-tag">.XLSX / .XLS</span>
                       <span className="proj-format-tag">.CSV</span>
+                      <span className="proj-format-tag">.JSON</span>
                       <span className="proj-format-tag">.PDF (Text)</span>
                     </div>
                   </div>

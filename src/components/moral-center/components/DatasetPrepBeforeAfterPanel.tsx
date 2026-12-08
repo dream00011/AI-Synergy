@@ -28,6 +28,7 @@ import {
   loadRawSourceOverride,
   downloadRowsAsCsv,
   downloadRowsAsXlsx,
+  downloadRowsAsJson,
   type SixStepPrepReport
 } from '../data/sixStepDataPrepEngine';
 import { parseSpreadsheetFile } from '../data/smartSpreadsheetParser';
@@ -342,11 +343,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
         fontFamily: "'Kanit', sans-serif"
       }}
     >
-      {/* Hidden input for Admin to replace raw baseline with a real CSV/Excel file */}
+      {/* Hidden input for Admin to replace raw baseline with a real CSV/Excel/JSON file */}
       <input
         ref={rawOverrideInputRef}
         type="file"
-        accept=".csv,.xlsx,.xls"
+        accept=".csv,.xlsx,.xls,.json"
         onChange={handleUploadRealRawSource}
         style={{ display: 'none' }}
       />
@@ -562,6 +563,38 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                 <span>{activeTab === 'before' ? 'โหลด .XLSX ต้นทาง' : 'โหลด .XLSX พร้อมใช้'}</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() =>
+                  downloadRowsAsJson(
+                    activeTab === 'before' ? report.rawRows : report.cleansedRows,
+                    activeTab === 'before' ? report.rawCsvFileName : report.cleanCsvFileName,
+                    {
+                      datasetName: displayName,
+                      source: sourceAgency || 'Moral Data Center (MDC Synergy)',
+                      privacyMode: activeTab === 'before' ? 'full_admin' : 'pdpa_masked',
+                      extraMeta: { datasetId, stage: activeTab === 'before' ? 'raw_before_prep' : 'cleansed_after_prep' }
+                    }
+                  )
+                }
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '8px',
+                  border: '1px solid #c4b5fd',
+                  background: '#ffffff',
+                  color: '#5b21b6',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px'
+                }}
+              >
+                <Download size={12} color="#7c3aed" />
+                <span>{activeTab === 'before' ? 'โหลด .JSON ต้นทาง' : 'โหลด .JSON พร้อมใช้'}</span>
+              </button>
+
               {activeTab === 'before' && (
                 <>
                   <button
@@ -580,7 +613,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                       alignItems: 'center',
                       gap: '5px'
                     }}
-                    title="อัปโหลดไฟล์ .csv หรือ .xlsx ต้นฉบับจริงมาแทนที่เพื่อประมวลผล 6 ขั้นตอนใหม่"
+                    title="อัปโหลดไฟล์ .csv, .xlsx หรือ .json ต้นฉบับจริงมาแทนที่เพื่อประมวลผล 6 ขั้นตอนใหม่"
                   >
                     <UploadCloud size={12} />
                     <span>อัปโหลดไฟล์ต้นฉบับจริง</span>
@@ -1010,6 +1043,20 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                         >
                           .XLSX
                         </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadRowsAsJson(report.rawRows, report.rawCsvFileName, {
+                              datasetName: displayName,
+                              source: sourceAgency || 'Moral Data Center (MDC Synergy)',
+                              privacyMode: 'full_admin',
+                              extraMeta: { datasetId, stage: 'raw_before_prep' }
+                            })
+                          }
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #fca5a5', background: '#ffffff', color: '#991b1b', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .JSON
+                        </button>
                       </div>
                     </div>
 
@@ -1106,6 +1153,20 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
                           style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#ffffff', color: '#065f46', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
                         >
                           .XLSX
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadRowsAsJson(report.cleansedRows, report.cleanCsvFileName, {
+                              datasetName: displayName,
+                              source: sourceAgency || 'Moral Data Center (MDC Synergy)',
+                              privacyMode: 'pdpa_masked',
+                              extraMeta: { datasetId, stage: 'cleansed_after_prep' }
+                            })
+                          }
+                          style={{ padding: '3px 7px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#ffffff', color: '#065f46', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          .JSON
                         </button>
                       </div>
                     </div>

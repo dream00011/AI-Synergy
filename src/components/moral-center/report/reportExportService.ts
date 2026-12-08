@@ -839,3 +839,69 @@ export function exportReportToAnimatedHtml(doc: ReportDocument): void {
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   triggerDownloadBlob(blob, `${sanitizeFilename(doc.title)}_Interactive_Slide.html`);
 }
+
+/**
+ * 5. Export JSON (.json) — โครงสร้างรายงานฉบับสมบูรณ์ (หน้า, บล็อกข้อความ, KPI, กราฟ, ตาราง และธีม)
+ * สามารถ Import กลับเข้ามาแก้ไขต่อใน Report Studio ได้ 100%
+ */
+export function exportReportToJson(doc: ReportDocument): void {
+  const payload = {
+    schemaVersion: 'mdc-report-v1',
+    exportedAt: new Date().toISOString(),
+    source: 'Moral Data Center (MDC Report Studio)',
+    title: doc.title,
+    pageCount: doc.pages.length,
+    report: doc
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+  triggerDownloadBlob(blob, `${sanitizeFilename(doc.title)}_Report.json`);
+}
+
+/**
+ * 6. Parse & Validate Imported Report JSON (.json)
+ * Returns a fresh draft ReportDocument with a new ID so existing saved DB reports are never overwritten.
+ */
+export function parseImportedReportJson(jsonText: string): ReportDocument {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(jsonText.replace(/^\uFEFF/, '').trim());
+  } catch (err: any) {
+    throw new Error(`ไฟล์ JSON รูปแบบไม่ถูกต้อง: ${err?.message || 'กรุณาตรวจสอบไฟล์ .json'}`);
+  }
+
+  const candidate = parsed?.report && typeof parsed.report === 'object' ? parsed.report : parsed;
+  if (!candidate || typeof candidate !== 'object' || !Array.isArray(candidate.pages) || candidate.pages.length === 0) {
+    throw new Error('ไฟล์ JSON นี้ไม่ใช่โครงสร้างรายงาน Report Studio (ไม่พบข้อมูลหน้า pages / blocks)');
+  }
+
+  const validPages = candidate.pages.map((p: any, idx: number) => ({
+    id: typeof p?.id === 'string' && p.id.trim() ? p.id : `page_${Date.now()}_${idx + 1}`,
+    title: typeof p?.title === 'string' && p.title.trim() ? p.title : `หน้า ${idx + 1}`,
+    blocks: Array.isArray(p?.blocks) ? p.blocks : []
+  }));
+
+  const nowIso = new Date().toISOString();
+  const baseTitle = typeof candidate.title === 'string' && candidate.title.trim() ? candidate.title.trim() : 'รายงานนำเข้าจาก JSON';
+  const rawMeta = candidate.sourceMeta && typeof candidate.sourceMeta === 'object' ? candidate.sourceMeta : {};
+  const validTier = rawMeta.userTier === 'A1' || rawMeta.userTier === 'A2' || rawMeta.userTier === 'A3' ? rawMeta.userTier : 'A1';
+
+  return {
+    id: `report_import_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: baseTitle.includes('(นำเข้า') ? baseTitle : `${baseTitle} (นำเข้า JSON)`,
+    subtitle: typeof candidate.subtitle === 'string' ? candidate.subtitle : '',
+    sourceMeta: {
+      pageId: typeof rawMeta.pageId === 'string' && rawMeta.pageId ? rawMeta.pageId : 'imported-json',
+      domainTitle: typeof rawMeta.domainTitle === 'string' && rawMeta.domainTitle ? rawMeta.domainTitle : 'นำเข้าจากไฟล์ JSON',
+      topicTitle: typeof rawMeta.topicTitle === 'string' && rawMeta.topicTitle ? rawMeta.topicTitle : baseTitle,
+      userTier: validTier,
+      externalAgency: typeof rawMeta.externalAgency === 'string' ? rawMeta.externalAgency : undefined,
+      generatedAt: typeof rawMeta.generatedAt === 'string' && rawMeta.generatedAt ? rawMeta.generatedAt : nowIso
+    },
+    aspectRatio: candidate.aspectRatio || 'A4-portrait',
+    templateId: candidate.templateId || 'policy-brief',
+    themeColor: typeof candidate.themeColor === 'string' && candidate.themeColor ? candidate.themeColor : '#1e3a8a',
+    pages: validPages,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+}

@@ -35,7 +35,8 @@ import {
   type DuckDbTableData,
   ALL_DUCKDB_TABLES_META,
   fetchDuckDbTable,
-  exportTableToCsv
+  exportTableToCsv,
+  exportTableToJson
 } from '../data/moralDuckDbDatasetService';
 import {
   getTopicSynergyAttribution,
@@ -241,6 +242,11 @@ export const MdcTopicSynergyDatasetViewer: React.FC<MdcTopicSynergyDatasetViewer
   const handleExportCsv = () => {
     if (!tableData) return;
     exportTableToCsv(activeTableName, tableData);
+  };
+
+  const handleExportJson = () => {
+    if (!tableData) return;
+    exportTableToJson(activeTableName, tableData, activeMeta.displayName, activeMeta.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)');
   };
 
   // Format cell value
@@ -519,6 +525,17 @@ export const MdcTopicSynergyDatasetViewer: React.FC<MdcTopicSynergyDatasetViewer
               >
                 <Download size={13} style={{ marginRight: 5 }} />
                 <span>Export CSV</span>
+              </button>
+
+              <button
+                type="button"
+                className="mdc-duckdb-export-btn"
+                onClick={handleExportJson}
+                disabled={!tableData}
+                title="ดาวน์โหลดชุดข้อมูลตารางนี้เป็นไฟล์ JSON (UTF-8)"
+              >
+                <Download size={13} style={{ marginRight: 5 }} />
+                <span>Export JSON</span>
               </button>
 
               <button

@@ -385,7 +385,7 @@ export const CreateSynergyInitiativeModal: React.FC<CreateSynergyInitiativeModal
                   <input
                     type="file"
                     id="create-synergy-file"
-                    accept=".csv, .xlsx, .xls"
+                    accept=".csv, .xlsx, .xls, .json"
                     onChange={handleFileChange}
                     style={{ display: 'none' }}
                   />
@@ -395,7 +395,7 @@ export const CreateSynergyInitiativeModal: React.FC<CreateSynergyInitiativeModal
                   >
                     <FileSpreadsheet size={30} color="#e11d48" />
                     <span style={{ fontSize: '13px', fontWeight: 700, color: '#9f1239' }}>
-                      {uploadFileName ? `เลือกไฟล์แล้ว: ${uploadFileName}` : 'ลากวางไฟล์ CSV/Excel หรือคลิกเพื่ออัปโหลด'}
+                      {uploadFileName ? `เลือกไฟล์แล้ว: ${uploadFileName}` : 'ลากวางไฟล์ CSV/Excel/JSON หรือคลิกเพื่ออัปโหลด'}
                     </span>
                     <span style={{ fontSize: '11px', color: '#64748b' }}>
                       ระบบจะสร้างเป็นตาราง DuckDB อัตโนมัติ

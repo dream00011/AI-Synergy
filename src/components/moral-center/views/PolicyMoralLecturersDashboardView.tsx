@@ -1,4 +1,5 @@
 import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
 import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
 import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
@@ -445,6 +446,95 @@ export const PolicyMoralLecturersDashboardView: React.FC<PolicyMoralLecturersDas
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  // Export JSON Handler (Respects PDPA Toggle)
+  const handleExportJSON = () => {
+    let filePrefix = 'MoralTeacher';
+    let datasetTitle = 'ทำเนียบวิทยากรคุณธรรม';
+    let records: Record<string, any>[] = [];
+
+    if (activeDatasetTab === 'directory') {
+      filePrefix = 'MoralTeacher_Directory_5346';
+      datasetTitle = 'ทำเนียบวิทยากรคุณธรรมรายบุคคล';
+      records = filteredLecturers.map((r) => ({
+        รหัสวิทยากร: r.username,
+        'ชื่อ-นามสกุล': formatName(r.name),
+        จังหวัด: r.province,
+        อำเภอ: r.district,
+        ตำบล: r.subDistrict,
+        ภูมิภาค: r.region,
+        ระดับสมรรถนะ: r.level,
+        หลักสูตรที่ผ่านการอบรม: r.course,
+        'ปีที่อบรม(พ.ศ.)': r.year,
+        มิติความเชี่ยวชาญ: r.competency || '-',
+        สถานะการปฏิบัติงาน: r.status || 'พร้อมปฏิบัติงาน'
+      }));
+    } else if (activeDatasetTab === 'provincial') {
+      filePrefix = 'MoralTeacher_Provincial_77';
+      datasetTitle = 'สถิติวิทยากรคุณธรรมรายจังหวัด (77 จังหวัด)';
+      records = filteredProvincial.map((p) => ({
+        จังหวัด: p.province,
+        ภูมิภาค: p.region,
+        'จำนวนรวม(คน)': p.total,
+        'ระดับCoach(คน)': p.coach,
+        'ระดับNewComer(คน)': p.newComer,
+        'พอเพียง(คน)': p.sufficiency,
+        'วินัยรับผิดชอบ(คน)': p.discipline,
+        'จิตอาสา(คน)': p.volunteering,
+        'สุจริต(คน)': p.integrity,
+        'กตัญญู(คน)': p.gratitude,
+        'เครือข่ายปปช(คน)': p.paccNetwork
+      }));
+    } else if (activeDatasetTab === 'regional') {
+      filePrefix = 'MoralTeacher_Strategic_6_Regions';
+      datasetTitle = 'วิทยากรคุณธรรม 6 ภูมิภาคยุทธศาสตร์';
+      records = MDC_STRATEGIC_6_REGIONS_TABLE.map((r) => ({
+        ภูมิภาคยุทธศาสตร์: r.region,
+        'สัดส่วน(%)': r.sharePct,
+        'จำนวนวิทยากร(คน)': r.dbCount,
+        ความครอบคลุมจังหวัด: r.coverage,
+        ระดับความพร้อม: r.readiness
+      }));
+    } else if (activeDatasetTab === 'competencies') {
+      filePrefix = 'MoralTeacher_Competencies_and_Sectors';
+      datasetTitle = 'วิทยากรคุณธรรมแยกตามมิติคุณธรรมและภาคส่วน';
+      records = [
+        ...MDC_MORAL_COMPETENCIES.map((c) => ({ ประเภท: '5 มิติคุณธรรม', 'ชื่อมิติ/ภาคส่วน': c.name, 'สัดส่วน(%)': c.pct, 'จำนวน(คน)': c.count, 'บทบาท/รายละเอียด': c.note })),
+        ...MDC_INSTITUTIONAL_SECTORS.map((s) => ({ ประเภท: '5 ภาคส่วนสถาบัน', 'ชื่อมิติ/ภาคส่วน': s.name, 'สัดส่วน(%)': s.pct, 'จำนวน(คน)': s.count, 'บทบาท/รายละเอียด': s.role }))
+      ];
+    } else if (activeDatasetTab === 'annual_trend') {
+      filePrefix = 'MoralTeacher_Annual_Trend_2562_2568';
+      datasetTitle = 'แนวโน้มวิทยากรคุณธรรมรายปี (2562–2568)';
+      records = MDC_LECTURERS_YEAR_TREND.map((y) => ({
+        'ปี พ.ศ.': y.year,
+        'จำนวนรวมสะสม(คน)': y.total,
+        'New Comer(คน)': y.newComer,
+        'Coach(คน)': y.coach,
+        ภาคกลาง: y.central,
+        ภาคอีสาน: y.northeast,
+        ภาคเหนือ: y.north,
+        ภาคใต้: y.south
+      }));
+    } else if (activeDatasetTab === 'whitespace') {
+      filePrefix = 'MoralTeacher_WhiteSpace_Deficit_15';
+      datasetTitle = 'จังหวัดขาดแคลนวิทยากรคุณธรรม (White Space)';
+      records = MDC_WHITE_SPACE_PROVINCES.map((w, idx) => ({
+        ลำดับ: idx + 1,
+        จังหวัด: w.province,
+        ภูมิภาค: w.region,
+        'จำนวนวิทยากร(คน)': w.count,
+        สถานะความขาดแคลน: w.status
+      }));
+    }
+
+    downloadStructuredJson(`${filePrefix}_${new Date().toISOString().split('T')[0]}.json`, {
+      datasetName: datasetTitle,
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — ทำเนียบวิทยากรคุณธรรม',
+      privacyMode: activeDatasetTab === 'directory' ? (showRealNames ? 'full_admin' : 'pdpa_masked') : 'public_aggregate',
+      records,
+      extraMeta: { activeDatasetTab }
+    });
   };
 
   return (
@@ -1050,6 +1140,29 @@ export const PolicyMoralLecturersDashboardView: React.FC<PolicyMoralLecturersDas
                 >
                   <Download size={16} />
                   <span>ส่งออก CSV</span>
+                </button>
+
+                {/* Export JSON */}
+                <button
+                  type="button"
+                  onClick={handleExportJSON}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    border: '1.5px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    color: '#5b21b6',
+                    fontSize: '13.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                  title="ส่งออกข้อมูลตารางนี้เป็นไฟล์ JSON (UTF-8)"
+                >
+                  <Download size={16} color="#7c3aed" />
+                  <span>ส่งออก JSON</span>
                 </button>
               </div>
             </div>

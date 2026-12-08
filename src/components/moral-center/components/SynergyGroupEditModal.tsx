@@ -696,7 +696,7 @@ export const SynergyGroupEditModal: React.FC<SynergyGroupEditModalProps> = ({
                   <input
                     type="file"
                     id="synergy-file-upload"
-                    accept=".csv, .xlsx, .xls"
+                    accept=".csv, .xlsx, .xls, .json"
                     onChange={handleFileChange}
                     style={{ display: 'none' }}
                   />
@@ -712,10 +712,10 @@ export const SynergyGroupEditModal: React.FC<SynergyGroupEditModalProps> = ({
                   >
                     <FileSpreadsheet size={28} color="#0284c7" />
                     <span style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>
-                      {uploadFileName ? `เลือกไฟล์แล้ว: ${uploadFileName}` : 'คลิกเพื่อเลือกไฟล์ CSV หรือ Excel'}
+                      {uploadFileName ? `เลือกไฟล์แล้ว: ${uploadFileName}` : 'คลิกเพื่อเลือกไฟล์ CSV, Excel หรือ JSON'}
                     </span>
                     <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                      รองรับ .csv, .xlsx (ระบบจะแปลงเข้า DuckDB อัตโนมัติ)
+                      รองรับ .csv, .xlsx, .json (ระบบจะแปลงเข้า DuckDB อัตโนมัติ)
                     </span>
                   </label>
                 </div>

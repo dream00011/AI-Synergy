@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -91,6 +92,19 @@ function exportRowsToCsv(table: SynergySourceTablePreview) {
   a.download = `${table.name.replace(/[^a-zA-Z0-9ก-๙_-]/g, '_')}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function exportRowsToJson(table: SynergySourceTablePreview, topicTitle: string) {
+  const headers = table.columns || [];
+  if (headers.length === 0) return;
+  downloadStructuredJson(`${table.name.replace(/[^a-zA-Z0-9ก-๙_-]/g, '_')}.json`, {
+    datasetName: table.name,
+    source: table.sourceAgency || `MDC Synergy (${topicTitle})`,
+    privacyMode: 'public_aggregate',
+    columns: headers,
+    records: table.rows || [],
+    extraMeta: { topicTitle }
+  });
 }
 
 export const GeneratedSynergyDashboardView: React.FC<GeneratedSynergyDashboardViewProps> = ({
@@ -964,6 +978,27 @@ export const GeneratedSynergyDashboardView: React.FC<GeneratedSynergyDashboardVi
               >
                 <Download size={14} />
                 <span>ส่งออก CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => exportRowsToJson(activeSourceTable, record.topicTitle)}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '9px',
+                  border: '1px solid #c4b5fd',
+                  background: '#f5f3ff',
+                  color: '#5b21b6',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                <Download size={14} />
+                <span>ส่งออก JSON</span>
               </button>
             </div>
 

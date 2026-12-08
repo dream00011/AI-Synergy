@@ -3,6 +3,7 @@
  * Data source is generated from data/moral_index_datasets.duckdb.
  */
 import { GENERATED_MORAL_DUCKDB_DATA } from './generatedMoralDuckDbData';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 
 export interface DuckDbColumn {
   name: string;
@@ -415,4 +416,32 @@ export function exportTableToCsv(tableName: string, data: DuckDbTableData): void
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Exports any DuckDB table dataset as a standardized UTF-8 Structured JSON (.json) file.
+ */
+export function exportTableToJson(tableName: string, data: DuckDbTableData, displayName?: string, sourceAgency?: string): void {
+  const rawHeaders = data.columns.map((c) => c.name);
+  const displayHeaders = rawHeaders.map((h) => (h === 'สัดส่วน (%)' || h === 'สัดส่วน' ? 'สัดส่วนผู้ประเมิน (%)' : h));
+  const records = data.rows.map((row) => {
+    const out: Record<string, any> = {};
+    rawHeaders.forEach((h, idx) => {
+      let val = row[h];
+      if (val === undefined && h.includes('สัดส่วน')) {
+        val = row['สัดส่วนผู้ประเมิน (%)'] ?? row['สัดส่วน (%)'];
+      }
+      out[displayHeaders[idx]] = val !== undefined && val !== null ? val : '';
+    });
+    return out;
+  });
+
+  downloadStructuredJson(`${tableName}_${new Date().toISOString().slice(0, 10)}.json`, {
+    datasetName: displayName || tableName,
+    source: sourceAgency || 'Moral Data Center (DuckDB Analytical)',
+    privacyMode: 'public_aggregate',
+    columns: displayHeaders,
+    records,
+    extraMeta: { tableName }
+  });
 }

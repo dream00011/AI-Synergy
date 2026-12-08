@@ -19,6 +19,7 @@ import {
   formatThaiMetricNumber,
   type TopicDatasetForAi
 } from '../data/aiDashboardGeneratorService';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 
 export interface GeneratedTopicDatasetTableViewerProps {
   topicId: string;
@@ -205,30 +206,62 @@ export const GeneratedTopicDatasetTableViewer: React.FC<GeneratedTopicDatasetTab
             ตารางสำรวจชุดข้อมูลทั้งหมดในหมวด &ldquo;{topicTitle}&rdquo;
           </h3>
           <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
-            แสดงข้อมูลจริงครบทุกแถวจากฐานข้อมูล PostgreSQL DB-MDC พร้อมค้นหา เรียงลำดับ และส่งออกไฟล์ CSV
+            แสดงข้อมูลจริงครบทุกแถวจากฐานข้อมูล PostgreSQL DB-MDC พร้อมค้นหา เรียงลำดับ และส่งออกไฟล์ CSV / JSON
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => downloadRowsAsCsv(activeDataset.name, columns, filteredAndSortedRows)}
-          style={{
-            padding: '8px 14px',
-            borderRadius: '10px',
-            border: '1px solid #a7f3d0',
-            background: '#ecfdf5',
-            color: '#047857',
-            fontSize: '12px',
-            fontWeight: 800,
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-        >
-          <Download size={14} />
-          <span>ดาวน์โหลด CSV ({filteredAndSortedRows.length.toLocaleString()} แถว)</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => downloadRowsAsCsv(activeDataset.name, columns, filteredAndSortedRows)}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '10px',
+              border: '1px solid #a7f3d0',
+              background: '#ecfdf5',
+              color: '#047857',
+              fontSize: '12px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Download size={14} />
+            <span>ดาวน์โหลด CSV ({filteredAndSortedRows.length.toLocaleString()} แถว)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadStructuredJson(activeDataset.name, {
+                datasetName: activeDataset.name,
+                source: `MDC Topic Dashboard (${topicTitle})`,
+                privacyMode: 'public_aggregate',
+                columns,
+                records: filteredAndSortedRows,
+                extraMeta: { topicId, topicTitle, datasetId: activeDataset.id }
+              })
+            }
+            style={{
+              padding: '8px 14px',
+              borderRadius: '10px',
+              border: '1px solid #c4b5fd',
+              background: '#f5f3ff',
+              color: '#5b21b6',
+              fontSize: '12px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Download size={14} />
+            <span>ดาวน์โหลด JSON ({filteredAndSortedRows.length.toLocaleString()} แถว)</span>
+          </button>
+        </div>
       </div>
 
       {/* Dataset Tabs (when >= 1 datasets) */}

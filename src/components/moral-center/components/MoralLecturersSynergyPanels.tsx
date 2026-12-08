@@ -31,6 +31,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { Thailand3dShadedMap, getProvinceThaiName } from './Thailand3dShadedMap';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import { ChartFormulaDrawer, type ChartFormulaData } from './ChartFormulaDrawer';
 import { ChartDrillDownToolbar } from './ChartDrillDownToolbar';
 import { SeniorDrillDownChartCard } from './SeniorDrillDownChartCard';
@@ -125,6 +126,15 @@ export const MoralLecturersSynergyPanels: React.FC<MoralLecturersSynergyPanelsPr
     a.download = 'bi_ready_moral_synergy_dashboard.csv';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadBiJson = () => {
+    downloadStructuredJson('bi_ready_moral_synergy_dashboard.json', {
+      datasetName: 'ชุดข้อมูลบูรณาการระดับภูมิภาค (BI-Ready Moral Synergy Dashboard)',
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — วิทยากรคุณธรรม Synergy',
+      privacyMode: 'public_aggregate',
+      records: BI_READY_MASTER_DATASET
+    });
   };
 
   const handleCopyPython = () => {
@@ -1692,6 +1702,26 @@ export const MoralLecturersSynergyPanels: React.FC<MoralLecturersSynergyPanelsPr
                 >
                   <Download size={15} />
                   <span>ดาวน์โหลด bi_ready_moral_synergy_dashboard.csv</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadBiJson}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    color: '#5b21b6',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Download size={15} />
+                  <span>ดาวน์โหลด .JSON</span>
                 </button>
                 <button
                   type="button"

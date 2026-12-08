@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import { ReportActionBar } from '../report/ReportActionBar';
 import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
 import { openReportInStudio } from '../report/reportStorageService';
@@ -376,6 +377,67 @@ export const MoralCreditSynergyTopicView: React.FC<MoralCreditSynergyTopicViewPr
     document.body.removeChild(link);
   };
 
+  // Export JSON Handler (Respects PDPA Toggle)
+  const handleExportJSON = () => {
+    let fileSuffix = 'merged_matrix';
+    let records: Record<string, any>[] = [];
+
+    if (activeDatasetTab === 'internal_provincial') {
+      fileSuffix = 'internal_provincial';
+      records = filteredProvincial.map((p) => ({
+        จังหวัด: p.province,
+        ภาค: p.region,
+        'สมาชิกผู้ทำความดี(คน)': p.moralUsers,
+        'แต้มสะสมรวม(แต้ม)': p.moralTotalPts,
+        'สัดส่วนทำดีต่อเนื่อง(%)': p.continuousRatioPct,
+        แหล่งข้อมูล: 'ระบบ Moral Credit (ศูนย์คุณธรรม)'
+      }));
+    } else if (activeDatasetTab === 'internal_raw') {
+      fileSuffix = 'internal_raw_transactions';
+      records = filteredRawRows.map((r) => ({
+        ลำดับ: r.rowId,
+        รหัสสมาชิก: r.memberId,
+        'ชื่อ-นามสกุล': showRealNames ? r.fullName : maskName(r.fullName),
+        'สังกัด/หน่วยงาน': r.agency,
+        จังหวัด: r.province,
+        หมวดความดี: r.category,
+        พฤติกรรมความดี: r.deedTitle,
+        'ความถี่(ครั้ง)': r.frequency,
+        แต้มที่ได้รับ: r.points,
+        ระดับTier: r.tier
+      }));
+    } else if (activeDatasetTab === 'external_agency') {
+      fileSuffix = 'external_agency';
+      records = filteredExternal.map((p) => ({
+        จังหวัด: p.province,
+        ภาค: p.region,
+        ชื่อตัวชี้วัดภายนอก: currentTopic.externalMetricName,
+        ค่าสถิติภายนอก: p.externalMetricFormatted,
+        สถานะเชิงพื้นที่: p.riskLevel,
+        หน่วยงาน: currentTopic.externalAgencyShort
+      }));
+    } else {
+      records = filteredProvinces.map((p) => ({
+        จังหวัด: p.province,
+        ภาค: p.region,
+        'สมาชิก(คน)': p.moralUsers,
+        'แต้มรวม(แต้ม)': p.moralTotalPts,
+        'ทำดีต่อเนื่อง(%)': p.continuousRatioPct,
+        ตัวชี้วัดภายนอก: p.externalMetricFormatted,
+        สถานะเชิงพื้นที่: p.riskLevel,
+        คะแนนSynergy: Number(p.synergyScore.toFixed(1))
+      }));
+    }
+
+    downloadStructuredJson(`MoralCredit_${fileSuffix}_${currentTopic.key}_${new Date().toISOString().split('T')[0]}.json`, {
+      datasetName: `${currentTopic.fullName} (${fileSuffix})`,
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — Moral Credit Synergy',
+      privacyMode: activeDatasetTab === 'internal_raw' ? (showRealNames ? 'full_admin' : 'pdpa_masked') : 'public_aggregate',
+      records,
+      extraMeta: { topicKey: currentTopic.key, activeDatasetTab }
+    });
+  };
+
   // Unique regions for filter dropdown
   const uniqueRegions = useMemo(() => {
     const set = new Set(currentTopic.provincialData.map((p) => p.region));
@@ -412,27 +474,49 @@ export const MoralCreditSynergyTopicView: React.FC<MoralCreditSynergyTopicViewPr
             </p>
           </div>
 
-          {/* Action: Export CSV */}
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: '1.5px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#334155',
-              fontSize: '14px',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            <Download size={16} />
-            <span>ส่งออก CSV ({activeDatasetTab === 'internal_provincial' ? 'สถิติจังหวัด' : activeDatasetTab === 'internal_raw' ? 'บันทึกธุรกรรม' : activeDatasetTab === 'external_agency' ? 'ข้อมูลภายนอก' : 'ตารางบูรณาการ'})</span>
-          </button>
+          {/* Action: Export CSV & JSON */}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1.5px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={16} />
+              <span>ส่งออก CSV ({activeDatasetTab === 'internal_provincial' ? 'สถิติจังหวัด' : activeDatasetTab === 'internal_raw' ? 'บันทึกธุรกรรม' : activeDatasetTab === 'external_agency' ? 'ข้อมูลภายนอก' : 'ตารางบูรณาการ'})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJSON}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1.5px solid #c4b5fd',
+                background: '#f5f3ff',
+                color: '#5b21b6',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={16} color="#7c3aed" />
+              <span>ส่งออก JSON</span>
+            </button>
+          </div>
         </div>
 
         {/* Visual Synergy Formula Equation Box with Clickable Buttons */}

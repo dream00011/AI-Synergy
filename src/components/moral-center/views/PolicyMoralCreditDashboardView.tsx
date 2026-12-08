@@ -1,4 +1,5 @@
 import { PublishedPageSynergySection } from '../components/PublishedPageSynergySection';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import { GeneratedTopicEmbeddedSection } from '../components/GeneratedTopicDashboardRenderer';
 import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
 import { usePublishedDomainSynergies } from '../components/usePublishedDomainSynergies';
@@ -283,6 +284,45 @@ export const PolicyMoralCreditDashboardView: React.FC<PolicyMoralCreditDashboard
     a.download = `Moral_Credit_Dataset_Export_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // JSON Export Handler (Respects PDPA Toggle)
+  const handleExportJson = () => {
+    const columns = [
+      'ลำดับ',
+      'รหัสสมาชิก',
+      'ชื่อ-นามสกุล',
+      'หน่วยงาน/สังกัด',
+      'อำเภอ',
+      'จังหวัด',
+      'ระดับขั้น',
+      'ชื่อความดี',
+      'มิติคุณธรรม',
+      'จำนวนครั้ง',
+      'คะแนนครั้งนี้',
+      'คะแนนสะสมรวม'
+    ];
+    const records = filteredRows.map((r) => ({
+      ลำดับ: r.rowId,
+      รหัสสมาชิก: `MDC-${String(r.memberId).padStart(3, '0')}`,
+      'ชื่อ-นามสกุล': showRealNames ? r.fullName : `สมาชิก MDC-${String(r.memberId).padStart(3, '0')}`,
+      'หน่วยงาน/สังกัด': r.agency || '-',
+      อำเภอ: r.district || '-',
+      จังหวัด: r.province || '-',
+      ระดับขั้น: r.tier || '-',
+      ชื่อความดี: r.deedTitle,
+      มิติคุณธรรม: r.category || '-',
+      จำนวนครั้ง: r.frequency,
+      คะแนนครั้งนี้: r.points,
+      คะแนนสะสมรวม: r.memberTotalScore
+    }));
+    downloadStructuredJson(`Moral_Credit_Dataset_Export_${new Date().toISOString().slice(0, 10)}.json`, {
+      datasetName: 'Moral Credit — บันทึกความดีและเครดิตคุณธรรม',
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — Moral Credit',
+      privacyMode: showRealNames ? 'full_admin' : 'pdpa_masked',
+      columns,
+      records
+    });
   };
 
   // Data for Chart 1: Donut of 5 Moral Dimensions
@@ -867,6 +907,29 @@ export const PolicyMoralCreditDashboardView: React.FC<PolicyMoralCreditDashboard
                 >
                   <Download size={15} />
                   <span>ส่งออก CSV ({filteredRows.length})</span>
+                </button>
+
+                {/* Export JSON Button */}
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 16px',
+                    borderRadius: '8px',
+                    border: '1px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    color: '#5b21b6',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                  title="ส่งออกข้อมูลบันทึกความดีเป็นไฟล์ JSON (UTF-8)"
+                >
+                  <Download size={15} color="#7c3aed" />
+                  <span>ส่งออก JSON ({filteredRows.length})</span>
                 </button>
               </div>
             </div>

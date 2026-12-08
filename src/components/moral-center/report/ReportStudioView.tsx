@@ -4,6 +4,7 @@ import {
   FileSpreadsheet,
   Presentation,
   Download,
+  Upload,
   FolderOpen,
   Save,
   Undo2,
@@ -63,9 +64,11 @@ import { buildDefaultStarterReport } from './reportSnapshotBuilder';
 import { applyAiPromptToReport } from './reportAiCopilotService';
 import {
   exportReportToAnimatedHtml,
+  exportReportToJson,
   exportReportToPdf,
   exportReportToPptx,
-  exportReportToWord
+  exportReportToWord,
+  parseImportedReportJson
 } from './reportExportService';
 import { AnimatedReportChart } from './AnimatedReportChart';
 import { FloatingRichTextDialog } from './FloatingRichTextDialog';
@@ -125,6 +128,7 @@ export const ReportStudioView: React.FC = () => {
   const chartRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const editableRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const importReportJsonInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onOutsideClick = (e: MouseEvent) => {
@@ -676,7 +680,24 @@ export const ReportStudioView: React.FC = () => {
     }
   };
 
-  const handleExport = async (kind: 'word' | 'pdf' | 'pptx' | 'html') => {
+  const handleImportReportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const importedDoc = parseImportedReportJson(text);
+      setUndoStack((u) => [...u.slice(-24), cloneDoc(doc)]);
+      setRedoStack([]);
+      clearAllSelections();
+      setDoc(importedDoc);
+      showToast(`นำเข้ารายงาน "${importedDoc.title}" (${importedDoc.pages.length} หน้า) ขึ้นหน้ากระดาษแล้ว — กด "บันทึก" เพื่อเก็บลงฐานข้อมูล`);
+    } catch (err: any) {
+      showToast(`❌ นำเข้า JSON ไม่สำเร็จ: ${String(err?.message || err)}`);
+    }
+  };
+
+  const handleExport = async (kind: 'word' | 'pdf' | 'pptx' | 'html' | 'json') => {
     setExportingType(kind);
     // Temporarily clear selections so exported capture has zero chrome borders
     clearAllSelections();
@@ -693,6 +714,9 @@ export const ReportStudioView: React.FC = () => {
       } else if (kind === 'pptx') {
         await exportReportToPptx(doc, chartRefs.current);
         showToast('ส่งออกไฟล์ PowerPoint (.pptx) พร้อมกราฟแก้ไขได้สำเร็จแล้ว');
+      } else if (kind === 'json') {
+        exportReportToJson(doc);
+        showToast('ส่งออกโครงสร้างรายงานและข้อมูลกราฟเป็นไฟล์ JSON (.json) สำเร็จแล้ว');
       } else {
         exportReportToAnimatedHtml(doc);
         showToast('ส่งออกไฟล์สไลด์นำเสนอกราฟเคลื่อนไหว (.html) สำเร็จแล้ว');
@@ -864,6 +888,35 @@ export const ReportStudioView: React.FC = () => {
                   }}
                 >
                   <Redo2 size={16} />
+                </button>
+                <input
+                  ref={importReportJsonInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportReportJsonFile}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => importReportJsonInputRef.current?.click()}
+                  title="นำเข้าไฟล์รายงาน .json กลับมาแก้ไขบนหน้ากระดาษ (ยังไม่ทับรายการเดิมจนกว่าจะกดบันทึก)"
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: '9px',
+                    border: '1px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    color: '#5b21b6',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    fontFamily: 'inherit'
+                  }}
+                >
+                  <Upload size={14} />
+                  <span>Import JSON</span>
                 </button>
                 <button
                   type="button"
@@ -1239,6 +1292,14 @@ export const ReportStudioView: React.FC = () => {
                         icon: Code2,
                         color: '#059669',
                         bg: '#ecfdf5'
+                      },
+                      {
+                        kind: 'json' as const,
+                        label: 'Export JSON (.json)',
+                        sub: 'โครงสร้างรายงาน+ข้อมูลกราฟ (Import กลับได้)',
+                        icon: Code2,
+                        color: '#7c3aed',
+                        bg: '#f5f3ff'
                       }
                     ].map((opt) => {
                       const Icon = opt.icon;

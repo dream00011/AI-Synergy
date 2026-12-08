@@ -248,6 +248,62 @@ export const AgencyApiPortalView: React.FC = () => {
     }
   };
 
+  const handleDownloadDatasetJson = async (datasetId: string) => {
+    const path = buildDatasetPath(datasetId, 'json');
+    try {
+      const res = await fetch(path, {
+        headers: { 'X-API-Key': activeAgency.apiKey, Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        alert(`ไม่สามารถดาวน์โหลด JSON ได้ (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${datasetId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const freshAgencies = await fetchAgencyApiKeysFromApi();
+      if (freshAgencies.length > 0) setAgencies(freshAgencies);
+    } catch (err: any) {
+      alert(err?.message || 'เกิดข้อผิดพลาดระหว่างดาวน์โหลด JSON');
+    }
+  };
+
+  const handleDownloadTopicJson = async (topicId: string) => {
+    const path = buildTopicPath(topicId);
+    try {
+      const res = await fetch(path, {
+        headers: { 'X-API-Key': activeAgency.apiKey, Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        alert(`ไม่สามารถดาวน์โหลด JSON ได้ (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `synergy_${topicId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const freshAgencies = await fetchAgencyApiKeysFromApi();
+      if (freshAgencies.length > 0) setAgencies(freshAgencies);
+    } catch (err: any) {
+      alert(err?.message || 'เกิดข้อผิดพลาดระหว่างดาวน์โหลด JSON');
+    }
+  };
+
   const handleTryLiveEndpoint = async (key: string, endpointPath: string, resultKey?: string) => {
     const targetKey = resultKey || key;
     setTestingEndpointKey(key);
@@ -1194,6 +1250,28 @@ export const AgencyApiPortalView: React.FC = () => {
                                       <Play size={12} />
                                       <span>{testingEndpointKey === topic.id ? 'กำลังทดสอบ...' : 'ทดสอบเรียก API จริง (Try It Live)'}</span>
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadTopicJson(topic.id)}
+                                      style={{
+                                        padding: '6px 11px',
+                                        borderRadius: '7px',
+                                        border: '1px solid rgba(167, 139, 250, 0.5)',
+                                        background: 'rgba(139, 92, 246, 0.2)',
+                                        color: '#ddd6fe',
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        fontFamily: 'inherit'
+                                      }}
+                                      title="ดาวน์โหลดผลลัพธ์หัวข้อ Synergy นี้เป็นไฟล์ JSON"
+                                    >
+                                      <Download size={12} />
+                                      <span>ดาวน์โหลด .JSON</span>
+                                    </button>
                                   </div>
                                 </div>
 
@@ -1774,6 +1852,29 @@ export const AgencyApiPortalView: React.FC = () => {
                                   >
                                     <Download size={12} />
                                     <span>ดาวน์โหลด .CSV</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadDatasetJson(ds.id)}
+                                    style={{
+                                      padding: '6px 11px',
+                                      borderRadius: '7px',
+                                      border: '1px solid rgba(167, 139, 250, 0.5)',
+                                      background: 'rgba(139, 92, 246, 0.2)',
+                                      color: '#ddd6fe',
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      fontFamily: 'inherit'
+                                    }}
+                                    title="ดาวน์โหลดชุดข้อมูลภายในนี้เป็นไฟล์ JSON (UTF-8)"
+                                  >
+                                    <Download size={12} />
+                                    <span>ดาวน์โหลด .JSON</span>
                                   </button>
                                 </div>
                               </div>

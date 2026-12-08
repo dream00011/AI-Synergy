@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { downloadStructuredJson, matrixToRecordObjects } from '../utils/jsonExportUtils';
 import {
   ComposedChart,
   Bar,
@@ -172,6 +173,16 @@ export const MoralCreditSynergyPanels: React.FC<MoralCreditSynergyPanelsProps> =
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadJson = (filename: string, datasetName: string, headers: string[], rows: (string | number)[][]) => {
+    downloadStructuredJson(filename, {
+      datasetName,
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — Moral Credit Synergy',
+      privacyMode: 'public_aggregate',
+      columns: headers,
+      records: matrixToRecordObjects(headers, rows)
+    });
   };
 
   // Filtered Data for Topic 1.1 (Financial MCWS)
@@ -836,6 +847,52 @@ export const MoralCreditSynergyPanels: React.FC<MoralCreditSynergyPanelsProps> =
               >
                 <Download size={15} />
                 <span>ส่งออก CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadJson(
+                    'moral_credit_1_1_financial_mcws.json',
+                    'Moral Credit × วินัยการเงินและหนี้ครัวเรือน (MCWS)',
+                    [
+                      'ภูมิภาค',
+                      'แต้มวินัยการเงินเฉลี่ย (เต็ม 1000)',
+                      'ดัชนีคุณธรรมพอเพียง (เต็ม 5)',
+                      'สัดส่วนครัวเรือนมีเงินออม (%)',
+                      'หนี้เพื่อการอุปโภคบริโภค (บาท/ครัวเรือน)',
+                      'คะแนนเครดิตคุณธรรม (MCWS 0-100)',
+                      'คาดการณ์อัตราชำระหนี้ตรงเวลา (%)',
+                      'กลุ่มระดับความเสี่ยง (Credit Risk Tier)'
+                    ],
+                    MORAL_CREDIT_FINANCIAL_DATA.map((r) => [
+                      r.region,
+                      r.moralPoints,
+                      r.sufficiencyScore,
+                      r.savingRatePct,
+                      r.consumerDebtThb,
+                      r.mcwsScore,
+                      r.repaymentRatePct,
+                      r.tierLabel
+                    ])
+                  )
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 13px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor: '#f5f3ff',
+                  color: '#5b21b6',
+                  border: '1px solid #c4b5fd'
+                }}
+              >
+                <Download size={15} />
+                <span>ส่งออก JSON</span>
               </button>
             </div>
           </div>
@@ -1611,6 +1668,52 @@ export const MoralCreditSynergyPanels: React.FC<MoralCreditSynergyPanelsProps> =
                 <Download size={15} />
                 <span>ส่งออก CSV</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadJson(
+                    'moral_credit_1_2_stem_mwai.json',
+                    'Moral Credit × แหล่งเรียนรู้ STEM (MWAI)',
+                    [
+                      'ภูมิภาค',
+                      'เด็กยากจนพิเศษ กสศ. (คน)',
+                      'การแลกแต้มแหล่งเรียนรู้ (ครั้ง)',
+                      'สัดส่วนการแลกแต้ม (%)',
+                      'คะแนนพลังสร้างปัญญา (เต็ม 5 / Benchmark 4.05)',
+                      'ดัชนีเข้าถึงปัญญา (MWAI)',
+                      'ศูนย์เรียนรู้วิทย์ประจำภาค (แห่ง)',
+                      'สถานะความเหลื่อมล้ำเชิงพื้นที่'
+                    ],
+                    MORAL_CREDIT_STEM_DATA.map((r) => [
+                      r.region,
+                      r.poorStudents,
+                      r.redemptions,
+                      r.redemptionRatePct,
+                      r.wisdomScore,
+                      r.mwaiIndex,
+                      r.centersCount,
+                      r.statusLabel
+                    ])
+                  )
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 13px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor: '#f5f3ff',
+                  color: '#5b21b6',
+                  border: '1px solid #c4b5fd'
+                }}
+              >
+                <Download size={15} />
+                <span>ส่งออก JSON</span>
+              </button>
             </div>
           </div>
 
@@ -2241,6 +2344,52 @@ export const MoralCreditSynergyPanels: React.FC<MoralCreditSynergyPanelsProps> =
                 <Download size={15} />
                 <span>ส่งออก CSV</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadJson(
+                    'moral_credit_1_3_civic_bcr.json',
+                    'Moral Credit × การลดภาระงบประมาณท้องถิ่น (BCR)',
+                    [
+                      'พื้นที่เทศบาลนำร่อง',
+                      'ผู้เข้าร่วมสะสมแต้ม (คน)',
+                      'ปริมาณขยะรีไซเคิลคัดแยก (ตัน)',
+                      'งบกำจัดขยะที่ประหยัดได้ (ล้านบาท)',
+                      'อุบัติเหตุที่ลดลง (คดี)',
+                      'มูลค่าความสูญเสียอุบัติเหตุที่ลดได้ (ล้านบาท)',
+                      'งบอุดหนุนแต้มความดี (ล้านบาท)',
+                      'ความคุ้มค่าทางเศรษฐศาสตร์ (BCR เท่า)'
+                    ],
+                    MORAL_CREDIT_CIVIC_DATA.map((r) => [
+                      r.municipality,
+                      r.participants,
+                      r.recycledWasteTons,
+                      r.wasteBudgetSavedMthb,
+                      r.accidentsReducedCases,
+                      r.accidentCostSavedMthb,
+                      r.subsidyCostMthb,
+                      r.bcrRatio
+                    ])
+                  )
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 13px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor: '#f5f3ff',
+                  color: '#5b21b6',
+                  border: '1px solid #c4b5fd'
+                }}
+              >
+                <Download size={15} />
+                <span>ส่งออก JSON</span>
+              </button>
             </div>
           </div>
 
@@ -2489,6 +2638,54 @@ export const MoralCreditSynergyPanels: React.FC<MoralCreditSynergyPanelsProps> =
           >
             <Download size={15} />
             <span>ส่งออกผังยุทธศาสตร์ (CSV)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleDownloadJson(
+                'moral_credit_master_policy_synergy_matrix.json',
+                'ผังยุทธศาสตร์บูรณาการ Moral Credit Policy Synergy Matrix',
+                [
+                  'กลไกขับเคลื่อน',
+                  'มิติการบูรณาการเชิงยุทธศาสตร์',
+                  'ข้อมูลศูนย์คุณธรรม (Internal)',
+                  'ข้อมูลภายนอกที่นำมาเชื่อมโยง (External Synergy)',
+                  'ตัวแปรและสมการสถิติหลัก',
+                  'รูปแบบกราฟนำเสนอ',
+                  'ข้อเสนอแนะเชิงนโยบายและการชี้เป้างบประมาณ',
+                  'วงเงินงบประมาณ',
+                  'หน่วยงานเป้าหมาย'
+                ],
+                MORAL_CREDIT_MASTER_POLICY_MATRIX.map((m) => [
+                  m.mechanism,
+                  m.strategicDimension,
+                  m.internalDataset,
+                  m.externalSynergyDatasets,
+                  `${m.statisticalFormulaTitle}: ${m.statisticalEquationText}`,
+                  m.chartPresentation,
+                  m.policyAndBudgetTargeting,
+                  m.budgetAmountText,
+                  m.targetAgencies
+                ])
+              )
+            }
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 14px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              backgroundColor: '#f5f3ff',
+              color: '#5b21b6',
+              border: '1px solid #c4b5fd'
+            }}
+          >
+            <Download size={15} />
+            <span>ส่งออกผังยุทธศาสตร์ (JSON)</span>
           </button>
         </div>
 

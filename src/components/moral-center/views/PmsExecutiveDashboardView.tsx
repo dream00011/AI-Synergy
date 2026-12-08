@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { downloadObjectAsJson } from '../utils/jsonExportUtils';
 import {
   TrendingUp,
   FolderKanban,
@@ -199,6 +200,22 @@ export const PmsExecutiveDashboardView: React.FC = () => {
     } finally {
       setIsExporting(false);
     }
+  };
+
+  // Export Executive Dashboard Data & KPIs to JSON
+  const handleExportJson = () => {
+    setIsExportMenuOpen(false);
+    downloadObjectAsJson(`PMS_Executive_Dashboard_FY${fiscalYear}_${quarter.replace(/\s+/g, '')}.json`, {
+      schemaVersion: 'mdc-pms-executive-v1',
+      exportedAt: new Date().toISOString(),
+      source: 'Moral Data Center (PMS Executive Dashboard)',
+      fiscalYear,
+      quarter,
+      stats,
+      kpis
+    });
+    setToastMessage('✓ ส่งออกไฟล์ JSON เรียบร้อยแล้ว');
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   // Browser Print Preview (Menus hidden by @media print)
@@ -621,6 +638,50 @@ export const PmsExecutiveDashboardView: React.FC = () => {
                     </div>
                     <div style={{ fontSize: '11px', color: '#64748b' }}>
                       เอกสาร Word พร้อมตารางข้อมูล
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 2.5: JSON */}
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid transparent',
+                    background: 'transparent',
+                    color: '#0f172a',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f5f3ff')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <div
+                    style={{
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '8px',
+                      backgroundColor: '#ede9fe',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}
+                  >
+                    <Download size={16} color="#7c3aed" />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#7c3aed' }}>
+                      Export .JSON (ข้อมูลและ KPI)
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748b' }}>
+                      ข้อมูลสรุปผู้บริหารและตัวชี้วัดรูปแบบ JSON
                     </div>
                   </div>
                 </button>

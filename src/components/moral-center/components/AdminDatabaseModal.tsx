@@ -43,6 +43,7 @@ import {
   type LiveDatabaseInventory,
   type LiveDatabaseTableInfo
 } from '../data/centralDatasetPoolService';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 
 interface AdminDatabaseModalProps {
   isOpen: boolean;
@@ -274,6 +275,19 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
     link.download = `${selectedTableName}_data_${new Date().toISOString().split('T')[0]}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportJson = () => {
+    if (!tableDataResult || !tableDataResult.rows || tableDataResult.rows.length === 0) return;
+    const cols = tableDataResult.columns.map((c) => c.name);
+    downloadStructuredJson(`${selectedTableName}_data_${new Date().toISOString().split('T')[0]}.json`, {
+      datasetName: selectedTableName,
+      source: `Admin Master View (${currentTableEngine})`,
+      privacyMode: 'full_admin',
+      columns: cols,
+      records: processedRows,
+      extraMeta: { tableName: selectedTableName, engine: currentTableEngine }
+    });
   };
 
   const renderPageIcon = (iconName: string) => {
@@ -1350,6 +1364,31 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                     <span>ดาวน์โหลด CSV ({processedRows.length})</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    disabled={!tableDataResult || !tableDataResult.rows || tableDataResult.rows.length === 0}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      backgroundColor: 'rgba(139, 92, 246, 0.16)',
+                      color: '#c4b5fd',
+                      border: '1px solid rgba(167, 139, 250, 0.45)',
+                      borderRadius: '10px',
+                      padding: '8px 14px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: tableDataResult?.rows?.length ? 'pointer' : 'not-allowed',
+                      opacity: tableDataResult?.rows?.length ? 1 : 0.5,
+                      transition: 'all 0.15s'
+                    }}
+                    title="ดาวน์โหลดข้อมูลตารางนี้เป็นไฟล์ JSON (UTF-8)"
+                  >
+                    <Download size={14} />
+                    <span>ดาวน์โหลด JSON ({processedRows.length})</span>
+                  </button>
+
                   {activePageMeta && onNavigatePage && (
                     <button
                       type="button"
@@ -1572,6 +1611,29 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                 >
                   <Download size={14} />
                   <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  disabled={!tableDataResult || tableDataResult.rows.length === 0}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+                    color: '#ddd6fe',
+                    border: '1px solid rgba(139, 92, 246, 0.38)',
+                    borderRadius: '10px',
+                    padding: '7px 14px',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    cursor: !tableDataResult || tableDataResult.rows.length === 0 ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s'
+                  }}
+                  title="ดาวน์โหลดชุดข้อมูลเป็น JSON (UTF-8)"
+                >
+                  <Download size={14} />
+                  <span>Export JSON</span>
                 </button>
               </div>
             </div>

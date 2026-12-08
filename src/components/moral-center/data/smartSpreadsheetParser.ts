@@ -1,7 +1,9 @@
 // ----------------------------------------------------------------------------
-// Smart Spreadsheet & CSV Parser for Thai Government / Institutional Reports
+// Smart Spreadsheet, CSV & JSON Parser for Thai Government / Institutional Reports
 // Handles:
 // - UTF-8 BOM, UTF-16LE/BE, and Windows-874 (TIS-620) Thai legacy encodings
+// - Structured JSON (.json): Array of Objects, { records/data/rows: [...] },
+//   { columns, rows }, 2D Arrays, and automatic dot-flattening of nested objects
 // - Multi-line report header banners (e.g. BOT FI_CB_011_S4, NSO, NESDC)
 // - Auto header row detection + 2-tier grouped super-headers + manual override
 // - Auto semantic naming for populated columns with blank headers (ลำดับ, จังหวัด / พื้นที่)
@@ -632,13 +634,311 @@ export function buildParsedTableFromMatrix(
 }
 
 /**
+ * Flatten a potentially nested JSON object using dot notation (`stats.score`).
+ * Primitive arrays are joined with ", "; null/undefined map to "".
+ */
+export function flattenJsonRecord(
+  input: Record<string, any>,
+  prefix = ''
+): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!input || typeof input !== 'object') return out;
+
+  for (const [rawKey, value] of Object.entries(input)) {
+    const key = prefix ? `${prefix}.${rawKey}` : rawKey;
+    if (value === null || value === undefined) {
+      out[key] = '';
+    } else if (Array.isArray(value)) {
+      if (value.length === 0) {
+        out[key] = '';
+      } else if (value.every((item) => item === null || item === undefined || typeof item !== 'object')) {
+        out[key] = value
+          .filter((item) => item !== null && item !== undefined && String(item).trim() !== '')
+          .map((item) => String(item))
+          .join(', ');
+      } else {
+        out[key] = JSON.stringify(value);
+      }
+    } else if (typeof value === 'object') {
+      const nestedEntries = Object.entries(value);
+      if (nestedEntries.length === 0) {
+        out[key] = '';
+      } else {
+        Object.assign(out, flattenJsonRecord(value, key));
+      }
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+const JSON_ARRAY_ENVELOPE_KEYS = [
+  'records',
+  'data',
+  'rows',
+  'items',
+  'results',
+  'datasets',
+  'projects',
+  'entries',
+  'list',
+  'topics'
+];
+
+function extractMetadataFromJsonEnvelope(parsed: Record<string, any>): {
+  suggestedTitle: string | null;
+  suggestedAgency: string | null;
+  reportMetadata: string[];
+} {
+  const reportMetadata: string[] = [];
+  const titleVal =
+    parsed.datasetName ||
+    parsed.dataset?.name ||
+    parsed.title ||
+    parsed.name ||
+    null;
+  const agencyVal =
+    parsed.sourceAgency ||
+    parsed.agency?.agencyName ||
+    (typeof parsed.agency === 'string' ? parsed.agency : null) ||
+    parsed.source ||
+    null;
+
+  if (typeof titleVal === 'string' && titleVal.trim()) {
+    reportMetadata.push(titleVal.trim());
+  }
+  if (typeof agencyVal === 'string' && agencyVal.trim()) {
+    reportMetadata.push(`ที่มา: ${agencyVal.trim()}`);
+  }
+  if (typeof parsed.exportedAt === 'string' && parsed.exportedAt.trim()) {
+    reportMetadata.push(`วันที่เรียกข้อมูล: ${parsed.exportedAt.trim()}`);
+  }
+  if (typeof parsed.privacyMode === 'string' && parsed.privacyMode.trim()) {
+    reportMetadata.push(`โหมดข้อมูลส่วนบุคคล: ${parsed.privacyMode.trim()}`);
+  }
+
+  return {
+    suggestedTitle: typeof titleVal === 'string' && titleVal.trim() ? titleVal.trim() : null,
+    suggestedAgency: typeof agencyVal === 'string' && agencyVal.trim() ? agencyVal.trim() : null,
+    reportMetadata
+  };
+}
+
+/**
+ * Parse JSON text into SmartSpreadsheetParseResult supporting:
+ * 1) Array of objects: [{...}, {...}]
+ * 2) Structured envelope: { records/data/rows/items/results: [...] } (incl. MDC JSON Export & Open REST API)
+ * 3) Matrix envelope: { columns/headers: [...], rows/data: [[...]] }
+ * 4) Top-level 2D array: [["col1", "col2"], ["val1", "val2"]]
+ * 5) Single flat object: { ... } -> 1-row table
+ */
+export function parseJsonTextToSpreadsheetResult(
+  jsonText: string,
+  fileName: string,
+  detectedEncoding = 'UTF-8 (JSON)'
+): SmartSpreadsheetParseResult {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(jsonText.replace(/^\uFEFF/, '').trim());
+  } catch (err: any) {
+    throw new Error(
+      `ไฟล์ JSON รูปแบบไม่ถูกต้อง (Invalid JSON syntax): ${err?.message || 'กรุณาตรวจสอบวงเล็บหรือเครื่องหมายจุลภาคในไฟล์ .json'}`
+    );
+  }
+
+  if (parsed === null || parsed === undefined || typeof parsed !== 'object') {
+    throw new Error('ไฟล์ JSON ไม่มีข้อมูลรูปแบบตาราง (ต้องเป็น Array ของรายการข้อมูล หรือ Object ที่มีคีย์ records / data / rows)');
+  }
+
+  let suggestedTitle: string | null = null;
+  let suggestedAgency: string | null = null;
+  let reportMetadata: string[] = [];
+  let rawRecords: Record<string, any>[] = [];
+  let explicitColumns: string[] | null = null;
+
+  // Case A: Top-level array
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) {
+      throw new Error('ไฟล์ JSON เป็นรายการว่าง (0 แถว) ไม่สามารถนำเข้าเป็นชุดข้อมูลได้');
+    }
+    // Top-level 2D array (matrix)
+    if (Array.isArray(parsed[0])) {
+      const matrix: string[][] = parsed.map((r: any) =>
+        Array.isArray(r) ? r.map((c) => (c === null || c === undefined ? '' : String(c))) : [String(r ?? '')]
+      );
+      return buildParsedTableFromMatrix(matrix, fileName, 'JSON', detectedEncoding, 0);
+    }
+    // Array of objects (or primitives)
+    rawRecords = parsed.map((item: any, idx: number) => {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        return flattenJsonRecord(item);
+      }
+      return { ลำดับ: idx + 1, ค่าข้อมูล: item ?? '' };
+    });
+  } else {
+    // Case B: Envelope object
+    const meta = extractMetadataFromJsonEnvelope(parsed);
+    suggestedTitle = meta.suggestedTitle;
+    suggestedAgency = meta.suggestedAgency;
+    reportMetadata = meta.reportMetadata;
+
+    // Matrix envelope: { columns/headers: string[], rows/data: any[][] }
+    const colCandidate = Array.isArray(parsed.columns)
+      ? parsed.columns
+      : Array.isArray(parsed.headers)
+        ? parsed.headers
+        : null;
+    if (colCandidate && colCandidate.length > 0) {
+      explicitColumns = colCandidate
+        .map((c: any) => (typeof c === 'string' ? c.trim() : typeof c?.name === 'string' ? c.name.trim() : ''))
+        .filter(Boolean);
+    }
+
+    let arrayCandidate: any[] | null = null;
+    for (const key of JSON_ARRAY_ENVELOPE_KEYS) {
+      if (Array.isArray(parsed[key])) {
+        arrayCandidate = parsed[key];
+        break;
+      }
+    }
+    // Fallback: pick first non-empty array of objects on the top-level object
+    if (!arrayCandidate) {
+      for (const [, val] of Object.entries(parsed)) {
+        if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'object' && val[0] !== null) {
+          arrayCandidate = val;
+          break;
+        }
+      }
+    }
+
+    if (arrayCandidate) {
+      if (arrayCandidate.length === 0) {
+        throw new Error('ไฟล์ JSON มีอาร์เรย์ข้อมูลว่าง (0 แถว) กรุณาตรวจสอบว่าคีย์ records / data / rows มีรายการข้อมูลอย่างน้อย 1 แถว');
+      }
+      if (Array.isArray(arrayCandidate[0])) {
+        const hdrs =
+          explicitColumns && explicitColumns.length > 0
+            ? explicitColumns
+            : arrayCandidate[0].map((_: any, i: number) => `คอลัมน์_${i + 1}`);
+        const dataSlice = explicitColumns && explicitColumns.length > 0 ? arrayCandidate : arrayCandidate.slice(1);
+        rawRecords = dataSlice.map((rowArr: any[]) => {
+          const obj: Record<string, any> = {};
+          hdrs.forEach((h, idx) => {
+            const v = Array.isArray(rowArr) ? rowArr[idx] : '';
+            obj[h] = v === null || v === undefined ? '' : v;
+          });
+          return obj;
+        });
+      } else {
+        rawRecords = arrayCandidate.map((item: any, idx: number) => {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            return flattenJsonRecord(item);
+          }
+          return { ลำดับ: idx + 1, ค่าข้อมูล: item ?? '' };
+        });
+      }
+    } else {
+      // Single flat object -> wrap as 1-row table
+      const flat = flattenJsonRecord(parsed);
+      if (Object.keys(flat).length === 0) {
+        throw new Error('ไฟล์ JSON เป็นอ็อบเจกต์ว่าง ไม่พบคอลัมน์หรือแถวข้อมูลสำหรับนำเข้า');
+      }
+      rawRecords = [flat];
+    }
+  }
+
+  // Build ordered union of columns (honoring explicitColumns first if present & matching keys)
+  const unionCols = collectUnionColumnKeys(rawRecords);
+  const finalColumns: string[] = [];
+  const seenCols = new Set<string>();
+  if (explicitColumns) {
+    for (const c of explicitColumns) {
+      if (unionCols.includes(c) && !seenCols.has(c)) {
+        seenCols.add(c);
+        finalColumns.push(c);
+      }
+    }
+  }
+  for (const c of unionCols) {
+    if (!seenCols.has(c)) {
+      seenCols.add(c);
+      finalColumns.push(c);
+    }
+  }
+
+  if (finalColumns.length === 0) {
+    throw new Error('ไม่พบคอลัมน์ข้อมูลในไฟล์ JSON ที่อัปโหลด');
+  }
+
+  const normalizedRows: Record<string, any>[] = rawRecords.map((r) => {
+    const obj: Record<string, any> = {};
+    for (const col of finalColumns) {
+      const val = r[col];
+      obj[col] = val === undefined || val === null ? '' : val;
+    }
+    return obj;
+  });
+
+  const rawMatrix: string[][] = [
+    finalColumns,
+    ...normalizedRows.map((r) => finalColumns.map((col) => (r[col] === null || r[col] === undefined ? '' : String(r[col]))))
+  ];
+
+  return {
+    fileName,
+    sheetName: 'JSON',
+    detectedEncoding,
+    rawMatrix,
+    headerRowIndex: 0,
+    autoDetectedHeaderRowIndex: 0,
+    parentGroupRowIndex: null,
+    columns: finalColumns,
+    rows: normalizedRows,
+    reportMetadata,
+    footnotes: [],
+    inferredColumns: [],
+    prunedEmptyColumnCount: 0,
+    skippedBlankRowCount: 0,
+    suggestedAgency,
+    suggestedTitle
+  };
+}
+
+/**
  * Convenience parser for raw ArrayBuffer (works in both Browser FileReader and Node tests).
+ * Automatically supports Excel (.xlsx/.xls), CSV/TSV, and JSON (.json).
  */
 export function parseSpreadsheetBuffer(
   buffer: ArrayBuffer,
   fileName: string,
   overrideHeaderRowIndex?: number
 ): SmartSpreadsheetParseResult {
+  const lowerName = (fileName || '').toLowerCase().trim();
+  const bytes = new Uint8Array(buffer);
+
+  // Detect JSON either by extension or by sniffing leading '{' / '[' (when not Excel ZIP PK / OLE)
+  const isZipOrOle =
+    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+
+  if (lowerName.endsWith('.json')) {
+    const decoded = decodeCsvBytesToText(bytes);
+    return parseJsonTextToSpreadsheetResult(decoded.text, fileName, `${decoded.encoding} (JSON)`);
+  }
+
+  if (!isZipOrOle && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
+    const decoded = decodeCsvBytesToText(bytes);
+    const trimmed = decoded.text.trimStart();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return parseJsonTextToSpreadsheetResult(decoded.text, fileName, `${decoded.encoding} (JSON)`);
+      } catch {
+        // Fall through to CSV/Spreadsheet parser if it wasn't actually JSON
+      }
+    }
+  }
+
   const { matrix, sheetName, encoding } = extractRawMatrixFromBuffer(buffer, fileName);
   return buildParsedTableFromMatrix(matrix, fileName, sheetName, encoding, overrideHeaderRowIndex);
 }

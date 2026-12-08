@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { downloadStructuredJson } from '../utils/jsonExportUtils';
 import { ReportActionBar } from '../report/ReportActionBar';
 import { buildStructuredReportDocument } from '../report/reportSnapshotBuilder';
 import { openReportInStudio } from '../report/reportStorageService';
@@ -443,6 +444,71 @@ export const MoralTeacherSynergyTopicView: React.FC<MoralTeacherSynergyTopicView
     document.body.removeChild(link);
   };
 
+  // Export JSON Handler (Respects PDPA Toggle)
+  const handleExportJSON = () => {
+    let fileSuffix = 'merged_matrix';
+    let records: Record<string, any>[] = [];
+
+    if (activeDatasetTab === 'internal_provincial') {
+      fileSuffix = 'internal_provincial';
+      records = filteredProvincial.map((p) => ({
+        จังหวัด: p.province,
+        ภูมิภาค: p.region,
+        คะแนนคุณธรรม: Number(p.moralScore.toFixed(2)),
+        'วิทยากรทั้งหมด(คน)': p.totalLecturers,
+        'ระดับCoach(คน)': p.coachCount,
+        ความหนาแน่นต่อแสนปชช: p.densityPer100k
+      }));
+    } else if (activeDatasetTab === 'internal_directory') {
+      fileSuffix = 'internal_directory';
+      records = filteredDirectory.map((d) => ({
+        รหัส: d.id,
+        'ชื่อ-นามสกุล': showRealNames ? d.name : maskName(d.name),
+        จังหวัด: d.province,
+        อำเภอ: d.district,
+        ภูมิภาค: d.region,
+        ระดับ: d.level,
+        หลักสูตรที่อบรม: d.course,
+        รุ่น: d.gen,
+        ปีที่ขึ้นทะเบียน: d.year
+      }));
+    } else if (activeDatasetTab === 'external_agency') {
+      fileSuffix = 'external_agency';
+      records = filteredExternal.map((p) => ({
+        จังหวัด: p.province,
+        ภูมิภาค: p.region,
+        ตัวชี้วัดภายนอก: p.externalMetricLabel,
+        ค่าสถิติภายนอก: p.externalMetricValue,
+        'ดัชนีความเสี่ยง(%)': p.riskIndexPct,
+        ระดับความเสี่ยง: p.riskLevel,
+        หน่วยงาน: currentTopic.externalAgencyShort
+      }));
+    } else {
+      records = filteredProvinces.map((p) => ({
+        จังหวัด: p.province,
+        ภูมิภาค: p.region,
+        คะแนนคุณธรรม: Number(p.moralScore.toFixed(2)),
+        'วิทยากรทั้งหมด(คน)': p.totalLecturers,
+        'ระดับCoach(คน)': p.coachCount,
+        ความหนาแน่นต่อแสนปชช: p.densityPer100k,
+        ตัวชี้วัดภายนอก: p.externalMetricLabel,
+        ค่าสถิติภายนอก: p.externalMetricValue,
+        'ดัชนีความเสี่ยง(%)': p.riskIndexPct,
+        ระดับความเสี่ยง: p.riskLevel,
+        พิกัดจตุภาค: `${p.quadrant} (${p.quadrantDesc})`,
+        'การวิเคราะห์เชิงประจักษ์ / สถานะพื้นที่': p.recommendedIntervention
+      }));
+    }
+
+    downloadStructuredJson(`MoralTeacher_${fileSuffix}_${currentTopic.key}_${new Date().toISOString().split('T')[0]}.json`, {
+      datasetName: `${currentTopic.fullName} (${fileSuffix})`,
+      source: 'ศูนย์คุณธรรม (องค์การมหาชน) — วิทยากรคุณธรรม Synergy',
+      privacyMode: activeDatasetTab === 'internal_directory' ? (showRealNames ? 'full_admin' : 'pdpa_masked') : 'public_aggregate',
+      records,
+      extraMeta: { topicKey: currentTopic.key, activeDatasetTab }
+    });
+  };
+
 
   // Render Provincial Synergy Dataset Panel (Moved into Chart 2 [ชุดข้อมูล] button)
   const renderProvincialDatasetPanel = () => (
@@ -488,27 +554,49 @@ export const MoralTeacherSynergyTopicView: React.FC<MoralTeacherSynergyTopicView
             </h3>
           </div>
 
-          {/* Action: Export CSV */}
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: '1.5px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#334155',
-              fontSize: '14px',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
-          >
-            <Download size={16} />
-            <span>ส่งออก CSV ({activeDatasetTab === 'internal_provincial' ? 'สถิติจังหวัด' : activeDatasetTab === 'internal_directory' ? 'ทำเนียบวิทยากร' : activeDatasetTab === 'external_agency' ? 'ข้อมูลภายนอก' : 'ตารางบูรณาการ'})</span>
-          </button>
+          {/* Action: Export CSV & JSON */}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1.5px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={16} />
+              <span>ส่งออก CSV ({activeDatasetTab === 'internal_provincial' ? 'สถิติจังหวัด' : activeDatasetTab === 'internal_directory' ? 'ทำเนียบวิทยากร' : activeDatasetTab === 'external_agency' ? 'ข้อมูลภายนอก' : 'ตารางบูรณาการ'})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJSON}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1.5px solid #c4b5fd',
+                background: '#f5f3ff',
+                color: '#5b21b6',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={16} color="#7c3aed" />
+              <span>ส่งออก JSON</span>
+            </button>
+          </div>
         </div>
 
         {/* Visual Synergy Formula Equation Box with Clickable Buttons */}

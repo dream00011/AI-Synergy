@@ -226,7 +226,7 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
         const newItem: InternalDatasetInput = {
           id: `custom_int_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           name: file.name.replace(/\.[^/.]+$/, ''),
-          sourceType: `ไฟล์ ${file.name.endsWith('.csv') ? 'CSV' : 'Excel'} ภายใน`,
+          sourceType: `ไฟล์ ${file.name.toLowerCase().endsWith('.json') ? 'JSON' : file.name.toLowerCase().endsWith('.csv') ? 'CSV' : 'Excel'} ภายใน`,
           category: 'ข้อมูลศูนย์คุณธรรมนำเข้าใหม่',
           columns: cols,
           rowCount: parsed.rows.length,
@@ -645,7 +645,7 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
                   >
                     <UploadCloud size={36} color="#38bdf8" style={{ margin: '0 auto 8px' }} />
                     <div style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc' }}>
-                      ลากวางไฟล์ Excel (.xlsx, .xls) หรือ CSV ศูนย์คุณธรรมที่นี่
+                      ลากวางไฟล์ Excel (.xlsx, .xls), CSV หรือ JSON (.json) ศูนย์คุณธรรมที่นี่
                     </div>
                     <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
                       หรือคลิกเพื่อเลือกไฟล์จากคอมพิวเตอร์ของคุณ (รองรับการแปลงเข้า DuckDB อัตโนมัติ)
@@ -653,7 +653,7 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
                     <input
                       ref={fileInputInternalRef}
                       type="file"
-                      accept=".xlsx,.xls,.csv"
+                      accept=".xlsx,.xls,.csv,.json"
                       multiple
                       onChange={handleInternalFileChange}
                       style={{ display: 'none' }}
@@ -784,7 +784,7 @@ export const DatasetImportSynergyStudio: React.FC<DatasetImportSynergyStudioProp
                 <input
                   ref={fileInputExternalRef}
                   type="file"
-                  accept=".xlsx,.xls,.csv"
+                  accept=".xlsx,.xls,.csv,.json"
                   multiple
                   onChange={handleExternalFileChange}
                   style={{ display: 'none' }}

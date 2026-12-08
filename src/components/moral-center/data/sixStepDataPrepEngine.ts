@@ -13,6 +13,10 @@ import {
   type TransformationAuditRecord
 } from './dataCleansingService';
 import { collectUnionColumnKeys } from './smartSpreadsheetParser';
+import {
+  downloadStructuredJson,
+  type JsonPrivacyMode
+} from '../utils/jsonExportUtils';
 
 export interface StepChangeDetail {
   rowLabel: string;
@@ -1558,7 +1562,7 @@ export function buildDatasetSixStepReport(
 }
 
 // ----------------------------------------------------------------------------
-// 3. FILE DOWNLOAD UTILITIES (.csv UTF-8 BOM, .xlsx Excel, .log Execution Log)
+// 3. FILE DOWNLOAD UTILITIES (.csv UTF-8 BOM, .xlsx Excel, .json UTF-8, .log Execution Log)
 // ----------------------------------------------------------------------------
 export function downloadRowsAsCsv(rows: Record<string, any>[], filename: string): void {
   if (!rows || rows.length === 0) return;
@@ -1593,6 +1597,26 @@ export function downloadRowsAsXlsx(rows: Record<string, any>[], filename: string
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
   const outName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
   XLSX.writeFile(wb, outName);
+}
+
+export function downloadRowsAsJson(
+  rows: Record<string, any>[],
+  filename: string,
+  meta?: {
+    datasetName?: string;
+    source?: string;
+    privacyMode?: JsonPrivacyMode;
+    extraMeta?: Record<string, any>;
+  }
+): void {
+  if (!rows || rows.length === 0) return;
+  downloadStructuredJson(filename, {
+    datasetName: meta?.datasetName || filename.replace(/\.(csv|xlsx?|json)$/i, ''),
+    source: meta?.source || 'Moral Data Center (MDC Synergy)',
+    privacyMode: meta?.privacyMode || 'public_aggregate',
+    records: rows,
+    extraMeta: meta?.extraMeta
+  });
 }
 
 export function formatPrepLogText(report: SixStepPrepReport): string {

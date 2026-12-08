@@ -14,6 +14,7 @@ import {
 import {
   downloadRowsAsCsv,
   downloadRowsAsXlsx,
+  downloadRowsAsJson,
   type SixStepPrepReport,
   type PrepLogEntry
 } from '../data/sixStepDataPrepEngine';
@@ -602,6 +603,33 @@ export const SixStepUploadPipelineCard: React.FC<SixStepUploadPipelineCardProps>
             >
               <FileSpreadsheet size={12} color="#059669" />
               <span>โหลด .XLSX พร้อมใช้</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                downloadRowsAsJson(report.cleansedRows, report.cleanCsvFileName, {
+                  datasetName: report.datasetName,
+                  source: report.sourceAgency || 'Moral Data Center (MDC Synergy)',
+                  privacyMode: 'pdpa_masked',
+                  extraMeta: { datasetId: report.datasetId, stage: 'cleansed_after_prep' }
+                })
+              }
+              style={{
+                padding: '5px 10px',
+                borderRadius: '7px',
+                border: '1px solid #c4b5fd',
+                background: '#f5f3ff',
+                color: '#5b21b6',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Download size={12} color="#7c3aed" />
+              <span>โหลด .JSON พร้อมใช้</span>
             </button>
           </div>
         </div>

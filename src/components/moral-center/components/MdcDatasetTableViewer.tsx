@@ -24,7 +24,8 @@ import {
   MORAL_INDEX_TABLES_META,
   LIFE_CAPITAL_TABLES_META,
   fetchDuckDbTable,
-  exportTableToCsv
+  exportTableToCsv,
+  exportTableToJson
 } from '../data/moralDuckDbDatasetService';
 import './MdcDatasetTableViewer.css';
 
@@ -162,6 +163,11 @@ export const MdcDatasetTableViewer: React.FC<MdcDatasetTableViewerProps> = ({
     exportTableToCsv(activeTableName, tableData);
   };
 
+  const handleExportJson = () => {
+    if (!tableData) return;
+    exportTableToJson(activeTableName, tableData, activeMeta.displayName, activeMeta.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)');
+  };
+
   // Format column header display
   const formatColumnTitle = (colName: string): string => {
     if (colName === 'สัดส่วน (%)' || colName === 'สัดส่วน') {
@@ -213,7 +219,7 @@ export const MdcDatasetTableViewer: React.FC<MdcDatasetTableViewerProps> = ({
           <p className="mdc-duckdb-subtitle">{activeMeta.description}</p>
         </div>
 
-        <div className="mdc-duckdb-header-right">
+        <div className="mdc-duckdb-header-right" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="mdc-duckdb-export-btn"
@@ -223,6 +229,16 @@ export const MdcDatasetTableViewer: React.FC<MdcDatasetTableViewerProps> = ({
           >
             <Download size={14} style={{ marginRight: 6 }} />
             <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            className="mdc-duckdb-export-btn"
+            onClick={handleExportJson}
+            disabled={!tableData}
+            title="ดาวน์โหลดชุดข้อมูลตารางที่เลือกเป็นไฟล์ JSON (UTF-8)"
+          >
+            <Download size={14} style={{ marginRight: 6 }} />
+            <span>Export JSON</span>
           </button>
         </div>
       </div>

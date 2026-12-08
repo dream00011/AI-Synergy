@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { downloadObjectAsJson, downloadStructuredJson } from '../utils/jsonExportUtils';
 import {
   UserCheck,
   Coffee,
@@ -5950,6 +5951,28 @@ export const PilotRegionalActivityView: React.FC<PilotRegionalActivityViewProps>
                     <Download size={15} />
                     <span>{isExportingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลด PDF (.pdf)'}</span>
                   </button>
+                  <button
+                    type="button"
+                    className="full-grant-action-btn"
+                    onClick={() => {
+                      downloadObjectAsJson(`Proposal_${propProjectName || hackathonChallenge || province}_${new Date().toISOString().slice(0, 10)}.json`, {
+                        schemaVersion: 'mdc-hackathon-proposal-v1',
+                        exportedAt: new Date().toISOString(),
+                        source: 'Moral Data Center (Hackathon Full Grant Proposal)',
+                        province,
+                        projectName: propProjectName || hackathonChallenge,
+                        challengeTopic: hackathonChallenge,
+                        grantAgency: selectedGrantAgency ? { id: selectedGrantAgency.id, name: selectedGrantAgency.name } : null,
+                        fullProposalText
+                      });
+                    }}
+                    disabled={isGeneratingFullProposal || !fullProposalText.trim()}
+                    style={{ background: '#f5f3ff', color: '#5b21b6', border: '1px solid #c4b5fd' }}
+                    title="ดาวน์โหลดข้อเสนอโครงการฉบับสมบูรณ์เป็นไฟล์ JSON (UTF-8)"
+                  >
+                    <Download size={15} />
+                    <span>ดาวน์โหลด JSON (.json)</span>
+                  </button>
                 </div>
               </div>
 
@@ -6067,6 +6090,62 @@ export const PilotRegionalActivityView: React.FC<PilotRegionalActivityViewProps>
                         : 'กำลังสร้าง PDF...'
                       : `Export PDF ทุกโครงการ (${allProjects.length})`}
                   </span>
+                </button>
+              )}
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={allProjects.length === 0}
+                  onClick={() => {
+                    if (allProjects.length === 0) return;
+                    const groupMap: Record<string, string> = {};
+                    coffeeGroups.forEach((g) => {
+                      groupMap[g.key] = g.name;
+                    });
+                    downloadStructuredJson(`Hackathon_Scoreboard_${province}_${new Date().toISOString().slice(0, 10)}.json`, {
+                      datasetName: `ผลคะแนนโครงการ Hackathon จ.${province}`,
+                      source: 'Moral Data Center (Hackathon Scoreboard)',
+                      privacyMode: 'full_admin',
+                      extraMeta: { province },
+                      records: allProjects.map((p, idx) => ({
+                        rank: idx + 1,
+                        id: p.id,
+                        projectName: p.projectName,
+                        proposerName: p.proposerName,
+                        proposerPosition: p.proposerPosition || '',
+                        proposerAgency: p.proposerAgency,
+                        proposerLevel: p.proposerLevel,
+                        groupKey: p.groupKey,
+                        groupName: groupMap[p.groupKey] || p.groupName || p.groupKey,
+                        targetMoralVirtue: p.targetMoralVirtue,
+                        aiScore: p.aiScore,
+                        rawAiScore: p.rawAiScore ?? p.aiScore,
+                        aiScoreBreakdown: p.aiScoreBreakdown || null,
+                        aiRecommendations: p.aiRecommendations || '',
+                        communityVotes: p.communityVotes,
+                        createdAt: p.createdAt
+                      }))
+                    });
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '8px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    color: '#5b21b6',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: allProjects.length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: allProjects.length === 0 ? 0.5 : 1
+                  }}
+                  title={`ส่งออกผลคะแนนและรายละเอียดทุกโครงการใน จ.${province} เป็นไฟล์ JSON (UTF-8)`}
+                >
+                  <Download size={15} />
+                  <span>Export JSON ทุกโครงการ ({allProjects.length})</span>
                 </button>
               )}
 

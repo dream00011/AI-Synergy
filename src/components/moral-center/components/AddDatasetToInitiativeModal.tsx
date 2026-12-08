@@ -388,7 +388,7 @@ export const AddDatasetToInitiativeModal: React.FC<AddDatasetToInitiativeModalPr
                 <input
                   type="file"
                   id="drag-drop-file-upload"
-                  accept=".csv, .xlsx, .xls"
+                  accept=".csv, .xlsx, .xls, .json"
                   onChange={handleFileChange}
                   style={{ display: 'none' }}
                 />
@@ -404,7 +404,7 @@ export const AddDatasetToInitiativeModal: React.FC<AddDatasetToInitiativeModalPr
                 >
                   <FileSpreadsheet size={34} color="#0284c7" />
                   <span style={{ fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
-                    {fileName ? `ไฟล์ที่เลือก: ${fileName}` : 'ลากวางไฟล์ CSV หรือ Excel ที่นี่ หรือคลิกเพื่อเลือกไฟล์'}
+                    {fileName ? `ไฟล์ที่เลือก: ${fileName}` : 'ลากวางไฟล์ CSV, Excel หรือ JSON ที่นี่ หรือคลิกเพื่อเลือกไฟล์'}
                   </span>
                   <span style={{ fontSize: '11.5px', color: '#64748b' }}>
                     ระบบจะทำการแปลงเป็นตาราง DuckDB อัตโนมัติและเชื่อมโยงกับ Synergy ทันที
