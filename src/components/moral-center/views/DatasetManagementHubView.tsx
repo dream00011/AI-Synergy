@@ -64,6 +64,8 @@ import {
   resolveDatasetMeta,
   syncDynamicCentralPoolDatasetsToRegistry,
   syncMdcTopicsAndInitiativesToRegistry,
+  createSynergyDimension,
+  deleteSynergyDimension,
   createSynergyInitiative,
   reSynergizeInitiative,
   addTableToInitiative,
@@ -102,7 +104,6 @@ import {
   type ApiSchemaFieldDef,
   fetchCentralDatasetsFromApi,
   saveCentralDatasetToApi,
-  updateCentralDatasetSynergyDomainsToApi,
   deleteCentralDatasetFromApi,
   fetchApiSchedulesFromApi,
   saveApiScheduleToApi,
@@ -114,6 +115,10 @@ import {
   fetchSynergyInitiativesFromApi,
   saveSynergyInitiativeToApi,
   deleteSynergyInitiativeFromApi,
+  fetchSynergyDimensionsFromApi,
+  saveSynergyDimensionToApi,
+  deleteSynergyDimensionFromApi,
+  type SynergyDimensionRecord,
   fetchMdcCoreTopicsFromApi,
   saveMdcCoreTopicToApi,
   deleteMdcCoreTopicFromApi,
@@ -276,6 +281,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     getHierarchicalDomainConfigs()
   );
   const [dbSynergyInitiatives, setDbSynergyInitiatives] = useState<any[]>([]);
+  const [dbSynergyDimensions, setDbSynergyDimensions] = useState<SynergyDimensionRecord[]>([]);
 
   // Active Selections
   const [activeDomainId, setActiveDomainId] = useState<DomainId>('moral-index');
@@ -289,7 +295,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [compatPanelOverrideByInit, setCompatPanelOverrideByInit] = useState<Record<string, boolean>>({});
   const [compatRunTriggerKey, setCompatRunTriggerKey] = useState<number>(0);
 
-  // Inline "+ เพิ่มหัวข้อ Synergy" form in left Synergy Sub-tree
+  // Inline "+ เพิ่มหัวข้อ Synergy" (Main Dimension) & "+ เพิ่มหัวข้อ Synergy ในมิตินี้" (Data Sub-Topic) forms in left Synergy Sub-tree
+  const [addingMainDimensionDomainId, setAddingMainDimensionDomainId] = useState<string | null>(null);
+  const [newMainDimensionTitle, setNewMainDimensionTitle] = useState<string>('');
   const [addingSubTopicTarget, setAddingSubTopicTarget] = useState<{ domainId: string; dimensionId: string } | null>(null);
   const [newSubTopicTitle, setNewSubTopicTitle] = useState<string>('');
 
@@ -380,7 +388,19 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   });
   const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
   const [editingScheduleDatasetId, setEditingScheduleDatasetId] = useState<string | null>(null);
+  const [isCreatingApiSchedule, setIsCreatingApiSchedule] = useState<boolean>(false);
   const [isSyncingApiNow, setIsSyncingApiNow] = useState<boolean>(false);
+
+  // Lookup active API schedules by datasetId so created API datasets display live countdown badges in Central Pool
+  const apiScheduleByDatasetId = useMemo(() => {
+    const map: Record<string, any> = {};
+    for (const sched of apiSchedules) {
+      if (sched?.datasetId && sched.isActive !== false && !map[sched.datasetId]) {
+        map[sched.datasetId] = sched;
+      }
+    }
+    return map;
+  }, [apiSchedules]);
 
   // Inline PostgreSQL Target Table Viewer State (no popup dialog)
   const apiDrawerTopRef = useRef<HTMLDivElement | null>(null);
@@ -431,7 +451,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     sourceAgency: string;
     sourceWebsite: string;
     targetDomain: string;
-    synergyDomains: string[];
     cleanImmediately: boolean;
     apiKey: string;
   }>({
@@ -439,7 +458,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     sourceAgency: '',
     sourceWebsite: '',
     targetDomain: 'moral-index',
-    synergyDomains: [],
     cleanImmediately: true,
     apiKey: ''
   });
@@ -484,11 +502,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Top Section Selector for Repository: 'mdc_core' (Button 1: ข้อมูลของศูนย์คุณธรรม) | 'external' (Button 2: ข้อมูลภายนอก)
   const [poolViewSection, setPoolViewSection] = useState<'mdc_core' | 'external'>('mdc_core');
 
-  // Domain filter for External datasets by Synergy Menus ('all' | built-in DomainId | custom MDC topic ID) + Agency/Table Search
-  const [externalTopicFilter, setExternalTopicFilter] = useState<string>('all');
+  // Agency/Table Search for External datasets
   const [externalAgencySearch, setExternalAgencySearch] = useState<string>('');
-  const [editingSynergyDomainsDatasetId, setEditingSynergyDomainsDatasetId] = useState<string | null>(null);
-  const [savingSynergyDomainsDatasetId, setSavingSynergyDomainsDatasetId] = useState<string | null>(null);
 
   // Collapsible Accordion State (default: all collapsed for clean vertical list)
   const [expandedMdcDomainCards, setExpandedMdcDomainCards] = useState<Record<string, boolean>>({});
@@ -556,14 +571,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const loadPoolData = async () => {
     setIsLoadingPool(true);
     try {
-      const [ds, sched, mdcTopics, extAgencies, genDashboards, synInitiatives, genSynergies] = await Promise.all([
+      const [ds, sched, mdcTopics, extAgencies, genDashboards, synInitiatives, genSynergies, synDimensions] = await Promise.all([
         fetchCentralDatasetsFromApi(),
         fetchApiSchedulesFromApi(),
         fetchMdcCoreTopicsFromApi(),
         fetchExternalPartnerAgenciesFromApi(),
         fetchGeneratedDashboardsFromApi(),
         fetchSynergyInitiativesFromApi(),
-        fetchGeneratedSynergyDashboardsFromApi()
+        fetchGeneratedSynergyDashboardsFromApi(),
+        fetchSynergyDimensionsFromApi()
       ]);
       syncDynamicCentralPoolDatasetsToRegistry(ds);
       setPoolDatasets(ds);
@@ -571,9 +587,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       setCustomMdcTopics(mdcTopics);
       setCustomExternalAgencies(extAgencies);
       setDbSynergyInitiatives(synInitiatives);
+      setDbSynergyDimensions(synDimensions);
 
-      // Sync all MDC Core Topics (built-in + newly added custom topics) & DB Synergy initiatives into Left Synergy Tree
-      const syncedDomains = syncMdcTopicsAndInitiativesToRegistry(mdcTopics, synInitiatives);
+      // Sync all MDC Core Topics, Custom Main Synergy Dimensions & DB Synergy initiatives into Left Synergy Tree
+      const syncedDomains = syncMdcTopicsAndInitiativesToRegistry(mdcTopics, synInitiatives, synDimensions);
       setDomainConfigs(syncedDomains);
 
       const genMap: Record<string, GeneratedDashboardRecord> = {};
@@ -1156,14 +1173,83 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
   };
 
-  // Keep Left Synergy Tree automatically synced whenever customMdcTopics or dbSynergyInitiatives change
+  // Keep Left Synergy Tree automatically synced whenever customMdcTopics, dbSynergyDimensions, or dbSynergyInitiatives change
   useEffect(() => {
-    if (customMdcTopics.length === 0 && dbSynergyInitiatives.length === 0) return;
-    const synced = syncMdcTopicsAndInitiativesToRegistry(customMdcTopics, dbSynergyInitiatives);
+    if (customMdcTopics.length === 0 && dbSynergyInitiatives.length === 0 && dbSynergyDimensions.length === 0) return;
+    const synced = syncMdcTopicsAndInitiativesToRegistry(customMdcTopics, dbSynergyInitiatives, dbSynergyDimensions);
     setDomainConfigs(synced);
-  }, [customMdcTopics, dbSynergyInitiatives]);
+  }, [customMdcTopics, dbSynergyInitiatives, dbSynergyDimensions]);
 
-  // Create a new Synergy sub-topic under a Domain + Dimension (persisted to PostgreSQL DB-MDC)
+  // Level 1: Create a new Main Synergy Dimension under a Domain (persisted to PostgreSQL synergy_dimensions)
+  const handleCreateSynergyMainDimension = async (domainId: DomainId, rawTitle: string) => {
+    const cleanTitle = rawTitle.trim();
+    if (!cleanTitle) {
+      showToast('⚠️ กรุณาระบุชื่อหัวข้อหลัก Synergy');
+      return;
+    }
+    const targetDomain = domainConfigs.find((d) => d.domainId === domainId);
+    const newDim = createSynergyDimension({
+      domainId,
+      title: cleanTitle,
+      color: targetDomain?.color || '#0284c7',
+      iconName: 'Sparkles'
+    });
+    const record: SynergyDimensionRecord = {
+      id: newDim.id,
+      domainId,
+      title: newDim.title,
+      description: newDim.description,
+      iconName: newDim.iconName,
+      color: newDim.color,
+      isCustom: true
+    };
+    await saveSynergyDimensionToApi(record);
+    setDbSynergyDimensions((prev) => [record, ...prev.filter((x) => x.id !== record.id)]);
+    setDomainConfigs(getHierarchicalDomainConfigs());
+    setExpandedDomains((prev) => ({ ...prev, [domainId]: true }));
+    setExpandedDimensions((prev) => ({
+      ...prev,
+      [newDim.id]: true,
+      [`${domainId}:${newDim.id}`]: true
+    }));
+    setActiveDomainId(domainId);
+    setActiveDimensionId(newDim.id);
+    setNavMode('dimension_overview');
+    setAddingMainDimensionDomainId(null);
+    setNewMainDimensionTitle('');
+    showToast(`✨ สร้างหัวข้อหลัก "${cleanTitle}" สำเร็จ! กด "+ เพิ่มหัวข้อ Synergy ในมิตินี้" เพื่อเพิ่มหัวข้อชี้ข้อมูลได้เลย`);
+  };
+
+  // Delete a user-created Main Synergy Dimension (with confirmation)
+  const handleDeleteSynergyDimension = async (domainId: DomainId, dim: DimensionTopicConfig) => {
+    const childCount = dim.initiatives?.length || 0;
+    const msg =
+      childCount > 0
+        ? `ยืนยันการลบหัวข้อหลัก "${dim.title}" พร้อมหัวข้อย่อยข้างใน ${childCount} รายการใช่หรือไม่?\n(ชุดข้อมูลในคลังกลางจะยังคงอยู่อย่างปลอดภัย)`
+        : `ยืนยันการลบหัวข้อหลัก "${dim.title}" ออกจากระบบใช่หรือไม่?`;
+    if (!confirm(msg)) return;
+
+    const removedIds = deleteSynergyDimension(domainId, dim.id);
+    await deleteSynergyDimensionFromApi(dim.id);
+    setDbSynergyDimensions((prev) => prev.filter((x) => x.id !== dim.id));
+    if (removedIds.length > 0) {
+      const removedSet = new Set(removedIds);
+      setDbSynergyInitiatives((prev) => prev.filter((x) => !removedSet.has(x.id)));
+      setGeneratedSynergyByInit((prev) => {
+        const next = { ...prev };
+        for (const id of removedIds) delete next[id];
+        return next;
+      });
+    }
+    setDomainConfigs(getHierarchicalDomainConfigs());
+    if (activeDimensionId === dim.id) {
+      setActiveDimensionId('overview');
+      setNavMode('dimension_overview');
+    }
+    showToast(`🗑️ ลบหัวข้อหลัก "${dim.title}" เรียบร้อยแล้ว`);
+  };
+
+  // Level 2: Create a new Synergy sub-topic (data pairing initiative) under a Domain + Main Dimension (persisted to PostgreSQL DB-MDC)
   const handleCreateSynergySubTopic = async (
     domainId: DomainId,
     dimensionId: string,
@@ -1505,35 +1591,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     };
   };
 
-  // Auto-reset externalTopicFilter to 'all' if the currently selected custom topic is removed
-  useEffect(() => {
-    if (externalTopicFilter !== 'all' && !allMdcTopics.some((t) => t.domainId === externalTopicFilter)) {
-      setExternalTopicFilter('all');
-    }
-  }, [externalTopicFilter, allMdcTopics]);
-
-  // Domain counts for all Synergy Menus (4 System Topics + all Custom MDC Topics) in External Datasets
-  const externalDomainCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      'moral-index': 0,
-      'life-capital': 0,
-      'moral-credit': 0,
-      'moral-lecturers': 0
-    };
-    for (const topic of allMdcTopics) {
-      if (!(topic.domainId in counts)) {
-        counts[topic.domainId] = 0;
-      }
-    }
-    for (const ds of externalPoolDatasets) {
-      const meta = resolveExternalDatasetCatalogInfo(ds);
-      for (const dom of meta.synergyDomains) {
-        counts[dom] = (counts[dom] || 0) + 1;
-      }
-    }
-    return counts;
-  }, [externalPoolDatasets, allMdcTopics]);
-
   // Existing unique external agencies from Central Pool + PostgreSQL external_partner_agencies
   const existingExternalAgencies = useMemo(() => {
     const map: Record<string, { agency: string; website: string; count: number; isCustom: boolean }> = {};
@@ -1587,10 +1644,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
       const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
 
-      if (externalTopicFilter !== 'all') {
-        if (!catalogMeta.synergyDomains.includes(externalTopicFilter)) return false;
-      }
-
       if (searchQ) {
         const haystacks = [
           catalogMeta.primaryAgency,
@@ -1619,25 +1672,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
     > = {};
 
-    // Ensure custom agencies from PostgreSQL DB-MDC appear immediately even with 0 datasets (when viewing all Synergy menus)
-    if (externalTopicFilter === 'all') {
-      for (const ag of customExternalAgencies) {
-        const name = (ag.name || '').trim();
-        if (!name) continue;
-        if (searchQ) {
-          const haystacks = [name, ag.shortName || '', ag.website || '', ag.description || ''];
-          if (!haystacks.some((h) => h.toLowerCase().includes(searchQ))) continue;
-        }
-        groups[name] = {
-          agency: name,
-          agencyShort: ag.shortName || name,
-          website: ag.website || '',
-          description: ag.description || '',
-          customRecord: ag,
-          domains: new Set<string>(),
-          datasets: []
-        };
+    // Ensure custom agencies from PostgreSQL DB-MDC appear immediately even with 0 datasets
+    for (const ag of customExternalAgencies) {
+      const name = (ag.name || '').trim();
+      if (!name) continue;
+      if (searchQ) {
+        const haystacks = [name, ag.shortName || '', ag.website || '', ag.description || ''];
+        if (!haystacks.some((h) => h.toLowerCase().includes(searchQ))) continue;
       }
+      groups[name] = {
+        agency: name,
+        agencyShort: ag.shortName || name,
+        website: ag.website || '',
+        description: ag.description || '',
+        customRecord: ag,
+        domains: new Set<string>(),
+        datasets: []
+      };
     }
 
     for (const ds of filtered) {
@@ -1688,7 +1739,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         }
         return b.datasets.length - a.datasets.length || a.agency.localeCompare(b.agency, 'th');
       });
-  }, [externalPoolDatasets, customExternalAgencies, externalDataFilter, externalTopicFilter, externalAgencySearch]);
+  }, [externalPoolDatasets, customExternalAgencies, externalDataFilter, externalAgencySearch]);
 
   // Create or Update Custom External Partner Agency (PostgreSQL DB-MDC)
   const handleSaveExternalAgency = async (
@@ -1765,61 +1816,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     setImportMeta((prev) => ({
       ...prev,
       sourceAgency: agencyName,
-      sourceWebsite: website || '',
-      synergyDomains:
-        externalTopicFilter !== 'all'
-          ? Array.from(new Set([...prev.synergyDomains, externalTopicFilter]))
-          : prev.synergyDomains
+      sourceWebsite: website || ''
     }));
     setTimeout(() => {
       mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
-  };
-
-  // Quick-open External Import Drawer (File or API) pre-tagged to a specific Synergy Menu (including custom MDC topics)
-  const handleOpenExternalImportForSynergyTopic = (topicId: string, drawerMode: 'file' | 'api') => {
-    setPoolViewSection('external');
-    setIsAgencyEditorOpen(false);
-    setEditingExternalAgency(null);
-    setImportDrawer(drawerMode);
-    setImportMeta((prev) => ({
-      ...prev,
-      synergyDomains: topicId && topicId !== 'all' ? [topicId] : []
-    }));
-    setTimeout(() => {
-      mdcDrawerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  };
-
-  // Toggle a Synergy Menu link on an External Dataset and persist immediately to PostgreSQL DB-MDC
-  const handleToggleDatasetSynergyDomain = async (ds: any, topicId: string) => {
-    const catalogMeta = resolveExternalDatasetCatalogInfo(ds);
-    const currentDomains = catalogMeta.synergyDomains || [];
-    const isRemoving = currentDomains.includes(topicId);
-    const nextDomains = isRemoving
-      ? currentDomains.filter((d) => d !== topicId)
-      : [...currentDomains, topicId];
-
-    setSavingSynergyDomainsDatasetId(ds.id);
-    try {
-      const res = await updateCentralDatasetSynergyDomainsToApi(ds.id, nextDomains);
-      if (!res.ok) {
-        alert(`ไม่สามารถบันทึกเมนู Synergy ได้: ${res.error || 'กรุณาลองใหม่อีกครั้ง'}`);
-        return;
-      }
-      const savedDomains = res.synergyDomains || nextDomains;
-      setPoolDatasets((prev) =>
-        prev.map((item) => (item.id === ds.id ? { ...item, synergyDomains: savedDomains } : item))
-      );
-      const badgeMeta = getSynergyTopicBadgeMeta(topicId);
-      showToast(
-        isRemoving
-          ? `✂️ นำ "${ds.name}" ออกจากเมนู Synergy "${badgeMeta.label}" แล้ว`
-          : `🔗 ผูก "${ds.name}" เข้าเมนู Synergy "${badgeMeta.label}" เรียบร้อยแล้ว`
-      );
-    } finally {
-      setSavingSynergyDomainsDatasetId(null);
-    }
   };
 
   // Create or Update Custom MDC Core Topic (PostgreSQL DB-MDC)
@@ -1889,15 +1890,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     }
     if (importMeta.targetDomain === topic.domainId) {
       setImportMeta((prev) => ({ ...prev, targetDomain: 'moral-index' }));
-    }
-    if (importMeta.synergyDomains.includes(topic.domainId)) {
-      setImportMeta((prev) => ({
-        ...prev,
-        synergyDomains: prev.synergyDomains.filter((id) => id !== topic.domainId)
-      }));
-    }
-    if (externalTopicFilter === topic.domainId) {
-      setExternalTopicFilter('all');
     }
     await loadPoolData();
     notifyGeneratedDashboardsUpdated();
@@ -2529,8 +2521,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       id: isMdc ? `mdc_custom_${Date.now()}` : `ext_${Date.now()}`,
       name: dsName,
       category: isMdc ? 'mdc_core' : 'external_agency',
-      domainId: isMdc ? importMeta.targetDomain : (importMeta.synergyDomains[0] || 'unassigned'),
-      synergyDomains: isMdc ? undefined : importMeta.synergyDomains,
+      domainId: isMdc ? importMeta.targetDomain : 'unassigned',
+      synergyDomains: isMdc ? undefined : [],
       sourceType: 'CSV/Excel',
       sourceAgency: importMeta.sourceAgency.trim() || (isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : ''),
       sourceWebsite: isMdc ? 'https://moralcenter.or.th' : (importMeta.sourceWebsite.trim() || ''),
@@ -2579,7 +2571,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         sourceAgency: '',
         sourceWebsite: '',
         targetDomain: 'moral-index',
-        synergyDomains: [],
         cleanImmediately: true,
         apiKey: ''
       });
@@ -2653,90 +2644,100 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     const schedId = editingScheduleId || `sched_${Date.now()}`;
     const datasetId = editingScheduleDatasetId || `api_${Date.now()}`;
     const targetTableName = buildFullPgTableName(newSchedule.targetTableName || datasetId);
+    const chosenAgency = importMeta.sourceAgency.trim() || 'API Partner Service';
+    const chosenWebsite = importMeta.sourceWebsite.trim() || newSchedule.endpointUrl.trim();
 
-    const payload = {
-      id: schedId,
-      datasetId,
-      datasetName: dsName,
-      endpointUrl: newSchedule.endpointUrl,
-      httpMethod: newSchedule.httpMethod,
-      headers: parsedHeaders,
-      scheduleType: newSchedule.scheduleType,
-      scheduleTime: newSchedule.scheduleTime,
-      scheduleDays: newSchedule.scheduleDays,
-      customDates: newSchedule.customDates,
-      targetTableName,
-      schemaFields: newSchedule.schemaFields,
-      syncMode: newSchedule.syncMode,
-      sequenceKeyField: newSchedule.sequenceKeyField,
-      lastCursorValue: newSchedule.lastCursorValue,
-      sqlQueryTemplate: newSchedule.sqlQueryTemplate,
-      sourceTableName: newSchedule.sourceTableName || targetTableName,
-      sqlDeliveryMode: newSchedule.sqlDeliveryMode,
-      isActive: true,
-      lastStatus: 'pending',
-      lastMessage: isEditing
-        ? `อัปเดตตาราง PostgreSQL (${targetTableName}) โหมด ${newSchedule.syncMode} แล้ว รอรอบการทำงาน`
-        : `สร้างตาราง PostgreSQL (${targetTableName}) แล้ว รอรอบการทำงาน`
-    };
-
-    const saved = await saveApiScheduleToApi(payload);
-    if (!saved) {
-      alert('ไม่สามารถบันทึกรอบเวลา API ได้ กรุณาลองใหม่อีกครั้ง');
-      return;
-    }
-
-    if (!isEditing) {
-      const isCleaned = importMeta.cleanImmediately;
-      const syntheticApiRows = THAILAND_77_PROVINCES.map((prov, idx) => ({
-        id: idx + 1,
-        'จังหวัด': prov,
-        'ค่าสถิติจากAPI': Math.round(50 + Math.random() * 45),
-        'ปี_พศ': 2567
-      }));
-
-      const result = runFourStepCleansingPipeline(dsName, syntheticApiRows);
-      const newDs = {
-        id: datasetId,
-        name: dsName,
-        category: 'external_agency',
-        domainId: importMeta.synergyDomains[0] || 'unassigned',
-        synergyDomains: importMeta.synergyDomains,
-        sourceType: 'API Service (PostgreSQL)',
-        sourceAgency: importMeta.sourceAgency.trim() || 'API Partner Service',
-        sourceWebsite: importMeta.sourceWebsite.trim() || newSchedule.endpointUrl,
-        rowCount: syntheticApiRows.length,
-        columnCount: newSchedule.schemaFields.length || 4,
-        columns: newSchedule.schemaFields.map((f) => ({ name: f.name, type: f.pgType })),
-        rawData: syntheticApiRows,
-        cleansedData: isCleaned ? result.cleansedData : [],
-        isCleansed: isCleaned,
-        isReadyForSynergy: isCleaned
+    setIsCreatingApiSchedule(true);
+    try {
+      const payload = {
+        id: schedId,
+        datasetId,
+        datasetName: dsName,
+        sourceAgency: chosenAgency,
+        sourceWebsite: chosenWebsite,
+        endpointUrl: newSchedule.endpointUrl.trim(),
+        httpMethod: newSchedule.httpMethod,
+        headers: parsedHeaders,
+        scheduleType: newSchedule.scheduleType,
+        scheduleTime: newSchedule.scheduleTime,
+        scheduleDays: newSchedule.scheduleDays,
+        customDates: newSchedule.customDates,
+        targetTableName,
+        schemaFields: newSchedule.schemaFields,
+        syncMode: newSchedule.syncMode,
+        sequenceKeyField: newSchedule.sequenceKeyField,
+        lastCursorValue: newSchedule.lastCursorValue,
+        sqlQueryTemplate: newSchedule.sqlQueryTemplate,
+        sourceTableName: newSchedule.sourceTableName || targetTableName,
+        sqlDeliveryMode: newSchedule.sqlDeliveryMode,
+        isActive: true,
+        lastStatus: 'pending',
+        lastMessage: isEditing
+          ? `อัปเดตตาราง PostgreSQL (${targetTableName}) โหมด ${newSchedule.syncMode} แล้ว รอรอบการทำงาน`
+          : `สร้างตาราง PostgreSQL (${targetTableName}) แล้ว รอรอบการทำงาน`
       };
 
-      await saveCentralDatasetToApi(newDs);
-      if (isCleaned) {
-        await saveTransformationLogToApi(result.auditRecord);
+      const saved = await saveApiScheduleToApi(payload);
+      if (!saved) {
+        alert('ไม่สามารถบันทึกรอบเวลา API ได้ กรุณาลองใหม่อีกครั้ง');
+        return;
       }
+
+      let initialSyncRes: any = null;
+      if (!isEditing) {
+        // Register Dataset immediately in Central Pool under selected Agency so it is selectable for Synergy
+        const newDs = {
+          id: datasetId,
+          name: dsName,
+          category: 'external_agency',
+          domainId: 'unassigned',
+          synergyDomains: [],
+          sourceType: 'API Service (PostgreSQL)',
+          sourceAgency: chosenAgency,
+          sourceWebsite: chosenWebsite,
+          rowCount: 0,
+          columnCount: newSchedule.schemaFields.length || 0,
+          columns: newSchedule.schemaFields.map((f) => ({ name: f.name, type: f.pgType })),
+          rawData: [],
+          cleansedData: [],
+          isCleansed: true,
+          isReadyForSynergy: true
+        };
+
+        await saveCentralDatasetToApi(newDs);
+
+        // Attempt initial live API sync automatically (non-blocking: keeps pending schedule & ready dataset if endpoint is temporarily unreachable)
+        initialSyncRes = await triggerImmediateApiSyncFromApi(schedId, { preservePendingOnFail: true });
+        setExpandedExternalAgencies((prev) => ({ ...prev, [chosenAgency]: true }));
+      }
+
+      await loadPoolData();
+
+      if (isEditing) {
+        showToast(`✏️ อัปเดตรอบเวลา & ตาราง PostgreSQL "${targetTableName}" สำเร็จ!`);
+      } else if (initialSyncRes?.ok) {
+        const sr = initialSyncRes.syncResult;
+        showToast(
+          `🎉 สร้าง API Service + ดึงข้อมูลจริงสำเร็จ (${sr?.totalRows ?? 0} แถว) พร้อมเลือกนำไป Synergy แล้ว!`
+        );
+      } else {
+        showToast(
+          `🔌 สร้างตาราง PostgreSQL "${targetTableName}" & Dataset พร้อมเลือก Synergy แล้ว (เริ่มนับถอยหลังรอบ Sync ถัดไป)`
+        );
+      }
+
+      setImportMeta({
+        datasetName: '',
+        sourceAgency: '',
+        sourceWebsite: '',
+        targetDomain: 'moral-index',
+        cleanImmediately: true,
+        apiKey: ''
+      });
+      resetScheduleForm();
+    } finally {
+      setIsCreatingApiSchedule(false);
     }
-
-    await loadPoolData();
-
-    showToast(
-      isEditing
-        ? `✏️ อัปเดตรอบเวลา & ตาราง PostgreSQL "${targetTableName}" สำเร็จ!`
-        : `🔌 เชื่อมต่อ API + สร้างตาราง PostgreSQL "${targetTableName}" (${newSchedule.syncMode}) สำเร็จ!`
-    );
-    setImportMeta({
-      datasetName: '',
-      sourceAgency: '',
-      sourceWebsite: '',
-      targetDomain: 'moral-index',
-      synergyDomains: [],
-      cleanImmediately: true,
-      apiKey: ''
-    });
-    resetScheduleForm();
   };
 
   // Start Editing an existing API Schedule
@@ -2747,9 +2748,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       Array.isArray(sched.schemaFields) && sched.schemaFields.length > 0
         ? sched.schemaFields
         : DEFAULT_PG_SCHEMA_FIELDS;
+    const matchedDs = poolDatasets.find((d) => d.id === sched.datasetId);
     setImportMeta((prev) => ({
       ...prev,
-      datasetName: sched.datasetName || ''
+      datasetName: sched.datasetName || '',
+      sourceAgency: sched.sourceAgency || matchedDs?.sourceAgency || prev.sourceAgency,
+      sourceWebsite: sched.sourceWebsite || matchedDs?.sourceWebsite || prev.sourceWebsite
     }));
     setNewSchedule({
       datasetName: sched.datasetName || '',
@@ -2914,104 +2918,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
             </option>
           ))}
         </select>
-      </div>
-    );
-  };
-
-  // Reusable External Synergy Menu Multi-Select Picker (4 System Topics + all Custom MDC Topics)
-  const renderExternalSynergyDomainsPicker = () => {
-    const toggleImportSynergyDomain = (topicId: string) => {
-      setImportMeta((prev) => {
-        const exists = prev.synergyDomains.includes(topicId);
-        return {
-          ...prev,
-          synergyDomains: exists
-            ? prev.synergyDomains.filter((id) => id !== topicId)
-            : [...prev.synergyDomains, topicId]
-        };
-      });
-    };
-
-    return (
-      <div
-        style={{
-          padding: '12px 14px',
-          borderRadius: '12px',
-          background: '#f8fafc',
-          border: '1px solid #e2e8f0',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '8px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '12px', fontWeight: 800, color: '#334155', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <Tag size={13} color="#0284c7" />
-            <span>เชื่อมโยงเข้าเมนู Synergy (เลือกได้หลายหัวข้อ — ไม่บังคับ):</span>
-            {importMeta.synergyDomains.length > 0 && (
-              <span
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 800,
-                  padding: '1px 7px',
-                  borderRadius: '999px',
-                  background: '#e0f2fe',
-                  color: '#0369a1'
-                }}
-              >
-                เลือกแล้ว {importMeta.synergyDomains.length} หัวข้อ
-              </span>
-            )}
-          </span>
-          {importMeta.synergyDomains.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setImportMeta((prev) => ({ ...prev, synergyDomains: [] }))}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                color: '#64748b',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                padding: '2px 4px'
-              }}
-            >
-              ล้างที่เลือก
-            </button>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {allMdcTopics.map((topic) => {
-            const badge = getSynergyTopicBadgeMeta(topic.domainId);
-            const isActive = importMeta.synergyDomains.includes(topic.domainId);
-            return (
-              <button
-                key={topic.domainId}
-                type="button"
-                onClick={() => toggleImportSynergyDomain(topic.domainId)}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: '999px',
-                  border: isActive ? `1.5px solid ${badge.color}` : '1px solid #cbd5e1',
-                  background: isActive ? badge.bg : '#ffffff',
-                  color: isActive ? badge.color : '#475569',
-                  fontSize: '12px',
-                  fontWeight: isActive ? 800 : 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  transition: 'all 0.14s ease'
-                }}
-              >
-                {isActive ? <Check size={12} /> : renderDomainIcon(topic.iconName, 12, badge.color)}
-                <span>{badge.label}</span>
-              </button>
-            );
-          })}
-        </div>
       </div>
     );
   };
@@ -3440,11 +3346,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           );
                         }
 
-                        // กลุ่ม "synergy_topics": แสดงเฉพาะหัวข้อที่ผู้ใช้สร้างเอง + ปุ่ม "+ เพิ่มหัวข้อ Synergy" โดยตรงใต้ปุ่มภาพรวม (ไม่มีหัวข้อตัวอย่างภาพรวมค้าง)
+                        // กลุ่ม "synergy_topics": แสดงปุ่ม "+ เพิ่มหัวข้อ Synergy" (สำหรับสร้างหัวข้อหลัก/มิติใหม่) โดยตรงใต้ปุ่มภาพรวม
                         if (dim.id === 'synergy_topics') {
-                          const isAddingHere =
-                            addingSubTopicTarget?.domainId === dom.domainId &&
-                            addingSubTopicTarget?.dimensionId === dim.id;
+                          const isAddingMainDim = addingMainDimensionDomainId === dom.domainId;
                           return (
                             <div
                               key={dim.id}
@@ -3522,34 +3426,37 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 </div>
                               )}
 
-                              {isAddingHere ? (
+                              {isAddingMainDim ? (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
                                   style={{
-                                    padding: '8px',
-                                    borderRadius: '8px',
+                                    padding: '9px',
+                                    borderRadius: '9px',
                                     background: '#f0f9ff',
-                                    border: '1.5px solid #38bdf8',
+                                    border: '1.5px solid #0284c7',
                                     display: 'flex',
                                     flexDirection: 'column',
                                     gap: '6px'
                                   }}
                                 >
+                                  <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0369a1' }}>
+                                    สร้างหัวข้อหลัก / มิติ Synergy ใหม่
+                                  </div>
                                   <input
                                     type="text"
                                     autoFocus
-                                    value={newSubTopicTitle}
-                                    onChange={(e) => setNewSubTopicTitle(e.target.value)}
+                                    value={newMainDimensionTitle}
+                                    onChange={(e) => setNewMainDimensionTitle(e.target.value)}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Enter') {
                                         e.preventDefault();
-                                        handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle);
+                                        handleCreateSynergyMainDimension(dom.domainId, newMainDimensionTitle);
                                       } else if (e.key === 'Escape') {
-                                        setAddingSubTopicTarget(null);
-                                        setNewSubTopicTitle('');
+                                        setAddingMainDimensionDomainId(null);
+                                        setNewMainDimensionTitle('');
                                       }
                                     }}
-                                    placeholder={`ชื่อหัวข้อ Synergy ใต้ ${dom.domainTitle}...`}
+                                    placeholder={`เช่น วัฒนธรรมชุมชน, เศรษฐกิจพอเพียง...`}
                                     style={{
                                       width: '100%',
                                       padding: '7px 9px',
@@ -3558,14 +3465,15 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       fontSize: '12.5px',
                                       fontWeight: 600,
                                       color: '#0f172a',
-                                      boxSizing: 'border-box'
+                                      boxSizing: 'border-box',
+                                      background: '#ffffff'
                                     }}
                                   />
                                   <div style={{ display: 'flex', gap: '6px' }}>
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle)
+                                        handleCreateSynergyMainDimension(dom.domainId, newMainDimensionTitle)
                                       }
                                       style={{
                                         flex: 1,
@@ -3579,13 +3487,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         cursor: 'pointer'
                                       }}
                                     >
-                                      สร้างหัวข้อ
+                                      สร้างหัวข้อหลัก
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setAddingSubTopicTarget(null);
-                                        setNewSubTopicTitle('');
+                                        setAddingMainDimensionDomainId(null);
+                                        setNewMainDimensionTitle('');
                                       }}
                                       style={{
                                         padding: '6px 8px',
@@ -3607,8 +3515,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setAddingSubTopicTarget({ domainId: dom.domainId, dimensionId: dim.id });
-                                    setNewSubTopicTitle(`${dom.domainTitle} × `);
+                                    setAddingMainDimensionDomainId(dom.domainId);
+                                    setNewMainDimensionTitle('');
                                   }}
                                   style={{
                                     padding: '7px 10px',
@@ -3669,14 +3577,35 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 color: isDimActive ? '#0284c7' : '#334155'
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                                 {renderDimensionIcon(dim.iconName, 14, isDimActive ? '#0284c7' : '#64748b')}
-                                <span>{dim.title}</span>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dim.title}</span>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                                 <span style={{ fontSize: '11px', color: '#94a3b8' }}>
                                   ({dim.initiatives?.length || 0})
                                 </span>
+                                {dim.isCustom && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteSynergyDimension(dom.domainId, dim);
+                                    }}
+                                    title="ลบหัวข้อหลักนี้"
+                                    style={{
+                                      border: 'none',
+                                      background: 'transparent',
+                                      color: '#94a3b8',
+                                      cursor: 'pointer',
+                                      padding: '2px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center'
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
                                 {isDimExpanded ? <ChevronDown size={14} color="#94a3b8" /> : <ChevronRight size={14} color="#94a3b8" />}
                               </div>
                             </div>
@@ -4371,8 +4300,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </div>
                         )}
                       </div>
-
-                      {importDrawer === 'file' && renderExternalSynergyDomainsPicker()}
 
                       {/* DRAG & DROP ZONE */}
                       <div
@@ -5220,8 +5147,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         </div>
                       </div>
 
-                      {!editingScheduleId && renderExternalSynergyDomainsPicker()}
-
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
@@ -5275,14 +5200,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         onChangeDates={(dates) => setNewSchedule({ ...newSchedule, customDates: dates })}
                       />
 
-                      <ApiScheduleCountdownBadge
-                        compact
-                        scheduleType={newSchedule.scheduleType}
-                        scheduleTime={newSchedule.scheduleTime}
-                        scheduleDays={newSchedule.scheduleDays}
-                        customDates={newSchedule.customDates}
-                      />
-
                       <ApiPostgresSchemaBuilder
                         endpointUrl={newSchedule.endpointUrl}
                         httpMethod={newSchedule.httpMethod}
@@ -5319,6 +5236,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         <button
                           type="button"
                           onClick={handleCreateApiScheduleFromDrawer}
+                          disabled={isCreatingApiSchedule}
                           style={{
                             padding: '10px 22px',
                             borderRadius: '10px',
@@ -5329,7 +5247,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             color: '#ffffff',
                             fontSize: '13px',
                             fontWeight: 700,
-                            cursor: 'pointer',
+                            cursor: isCreatingApiSchedule ? 'wait' : 'pointer',
+                            opacity: isCreatingApiSchedule ? 0.78 : 1,
                             display: 'flex',
                             alignItems: 'center',
                             gap: '8px',
@@ -5338,10 +5257,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               : '0 4px 14px rgba(2, 132, 199, 0.3)'
                           }}
                         >
-                          {editingScheduleId ? <Check size={16} /> : <Sparkles size={16} />}
-                          {editingScheduleId
-                            ? 'บันทึกการแก้ไขรอบเวลา & ตาราง PostgreSQL'
-                            : '⚡ สร้างตาราง PostgreSQL & บันทึกรอบเวลา API'}
+                          {editingScheduleId ? <Check size={16} /> : <Sparkles size={16} className={isCreatingApiSchedule ? 'spin' : ''} />}
+                          {isCreatingApiSchedule
+                            ? editingScheduleId
+                              ? 'กำลังบันทึกการแก้ไข...'
+                              : 'กำลังสร้างตาราง PostgreSQL & เชื่อมต่อ API...'
+                            : editingScheduleId
+                              ? 'บันทึกการแก้ไขรอบเวลา & ตาราง PostgreSQL'
+                              : '⚡ สร้างตาราง PostgreSQL & บันทึกรอบเวลา API'}
                         </button>
                       </div>
 
@@ -5598,12 +5521,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       <button
                                         type="button"
                                         onClick={async () => {
-                                          if (confirm('คุณต้องการลบรอบเวลานี้ใช่หรือไม่?')) {
+                                          if (
+                                            confirm(
+                                              `คุณต้องการลบรอบเวลาดึงข้อมูลอัตโนมัติของ "${sched.datasetName}" ใช่หรือไม่?\n\n(ระบบจะหยุดการดึง API อัตโนมัติเท่านั้น แต่ Dataset ที่นำเข้าไว้แล้วในคลังข้อมูลและหัวข้อ Synergy จะยังคงอยู่)`
+                                            )
+                                          ) {
                                             if (editingScheduleId === sched.id) {
                                               handleCancelEditApiSchedule();
                                             }
                                             await deleteApiScheduleFromApi(sched.id);
                                             await loadPoolData();
+                                            showToast(`🛑 หยุดและลบรอบเวลา API "${sched.datasetName}" แล้ว (Dataset ในคลังข้อมูลยังคงอยู่)`);
                                           }
                                         }}
                                         style={{
@@ -6734,7 +6662,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
                     )}
 
-                    {/* SEARCH BAR + SYNERGY MENU DROPDOWN (SINGLE HORIZONTAL ROW) */}
+                    {/* SEARCH BAR */}
                     <div
                       style={{
                         display: 'flex',
@@ -6748,8 +6676,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         border: '1px solid #e2e8f0'
                       }}
                     >
-                      {/* Left: Search Box */}
-                      <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
+                      {/* Search Box */}
+                      <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '520px' }}>
                         <Search
                           size={14}
                           color="#94a3b8"
@@ -6795,49 +6723,6 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </button>
                         )}
                       </div>
-
-                      {/* Right after Search Box: Synergy Menu Filter Drop Down List (Unified List of All MDC Topics) */}
-                      {(() => {
-                        const activeTopicMeta =
-                          externalTopicFilter === 'all' ? null : getSynergyTopicBadgeMeta(externalTopicFilter);
-                        return (
-                          <select
-                            id="external-synergy-menu-filter"
-                            aria-label="กรองตามเมนู Synergy"
-                            value={externalTopicFilter}
-                            onChange={(e) => setExternalTopicFilter(e.target.value)}
-                            style={{
-                              height: '36px',
-                              minWidth: '250px',
-                              padding: '0 12px',
-                              borderRadius: '9px',
-                              border:
-                                !activeTopicMeta
-                                  ? '1px solid #cbd5e1'
-                                  : `1.5px solid ${activeTopicMeta.color}`,
-                              background: '#ffffff',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              color: !activeTopicMeta ? '#0f172a' : activeTopicMeta.color,
-                              cursor: 'pointer',
-                              outline: 'none',
-                              boxSizing: 'border-box'
-                            }}
-                          >
-                            <option value="all">
-                              📌 เมนู Synergy: ทั้งหมด ({externalPoolDatasets.length} ตาราง)
-                            </option>
-                            {allMdcTopics.map((topic) => {
-                              const meta = getSynergyTopicBadgeMeta(topic.domainId);
-                              return (
-                                <option key={topic.domainId} value={topic.domainId}>
-                                  {meta.icon ? `${meta.icon} ` : ''}{meta.label} ({externalDomainCounts[topic.domainId] || 0} ตาราง)
-                                </option>
-                              );
-                            })}
-                          </select>
-                        );
-                      })()}
                     </div>
 
                     {/* ADD AGENCY ACTION BAR (BELOW SEARCH BAR, DIRECTLY ABOVE AGENCY LIST) */}
@@ -6909,98 +6794,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                     {/* Agency Groups Collapsible Accordion List */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {agencyGroupedDatasets.length === 0 ? (
-                        externalTopicFilter !== 'all' ? (() => {
-                          const selectedTopicMeta = getSynergyTopicBadgeMeta(externalTopicFilter);
-                          return (
-                            <div
-                              style={{
-                                textAlign: 'center',
-                                padding: '32px 24px',
-                                borderRadius: '14px',
-                                border: `1.5px dashed ${selectedTopicMeta.color}66`,
-                                background: selectedTopicMeta.bg,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                gap: '10px'
-                              }}
-                            >
-                              <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                                {selectedTopicMeta.icon} ยังไม่มีชุดข้อมูลภายนอกที่ผูกกับเมนู Synergy &ldquo;{selectedTopicMeta.label}&rdquo;
-                                {externalAgencySearch.trim() ? ` (ตามคำค้นหา "${externalAgencySearch.trim()}")` : ''}
-                              </div>
-                              <div style={{ fontSize: '12px', color: '#475569', maxWidth: '640px', lineHeight: 1.55 }}>
-                                คุณสามารถนำเข้าไฟล์ Excel/CSV หรือเชื่อมต่อ API เข้าสู่เมนู Synergy นี้ได้ทันที
-                                หรือกด <strong>&ldquo;แสดงทั้งหมด&rdquo;</strong> แล้วกดปุ่ม <strong>&ldquo;+ เมนู Synergy&rdquo;</strong> บนการ์ดชุดข้อมูลภายนอกที่มีอยู่เพื่อเชื่อมโยงเข้าหัวข้อนี้
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setExternalTopicFilter('all');
-                                    setExternalAgencySearch('');
-                                  }}
-                                  style={{
-                                    padding: '8px 16px',
-                                    borderRadius: '9px',
-                                    border: '1px solid #cbd5e1',
-                                    background: '#ffffff',
-                                    color: '#334155',
-                                    fontSize: '12px',
-                                    fontWeight: 700,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  แสดงทั้งหมด ({externalPoolDatasets.length} ตาราง)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenExternalImportForSynergyTopic(externalTopicFilter, 'file')}
-                                  style={{
-                                    padding: '8px 16px',
-                                    borderRadius: '9px',
-                                    border: 'none',
-                                    background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                                    color: '#ffffff',
-                                    fontSize: '12px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '6px'
-                                  }}
-                                >
-                                  <FileSpreadsheet size={14} />
-                                  <span>📂 นำเข้าไฟล์ภายนอกเข้าเมนู Synergy นี้</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenExternalImportForSynergyTopic(externalTopicFilter, 'api')}
-                                  style={{
-                                    padding: '8px 16px',
-                                    borderRadius: '9px',
-                                    border: '1.5px solid #0284c7',
-                                    background: '#f0f9ff',
-                                    color: '#0369a1',
-                                    fontSize: '12px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '6px'
-                                  }}
-                                >
-                                  <Clock size={14} />
-                                  <span>🔌 เชื่อมต่อ API เข้าเมนู Synergy นี้</span>
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })() : (
-                          <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
-                            ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างตัวกรอง หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
-                          </div>
-                        )
+                        <div style={{ textAlign: 'center', padding: '40px', color: '#94a3b8', fontSize: '14px' }}>
+                          ไม่พบชุดข้อมูลในหมวดนี้ สามารถล้างคำค้นหา หรือนำเข้าไฟล์ Excel/CSV / เชื่อมต่อ API ผ่านแถบด้านบน
+                        </div>
                       ) : (
                         agencyGroupedDatasets.map((group) => {
                           const isSearchingExt = externalAgencySearch.trim().length > 0;
@@ -7317,9 +7113,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                   (synergySubtopics.length > 0 ? synergySubtopics.length : linkedTopics.length) +
                                   customAssignedDomains.length;
                                 const isSynergyOpen = Boolean(expandedExternalSynergyIds[ds.id]);
-                                const isEditingSynergyDomains = editingSynergyDomainsDatasetId === ds.id;
-                                const isSavingSynergyDomains = savingSynergyDomainsDatasetId === ds.id;
                                 const isReady = Boolean(ds.isReadyForSynergy);
+                                const linkedApiSchedule = apiScheduleByDatasetId[ds.id] || null;
                                 const isSelectedExtTable =
                                   previewModal.isOpen && previewModal.isCustom && previewModal.tableName === ds.id;
 
@@ -7336,7 +7131,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       borderRadius: isSelectedExtTable ? '14px' : '10px',
                                       border: isSelectedExtTable
                                         ? '2px solid #059669'
-                                        : isSynergyOpen || isEditingSynergyDomains
+                                        : isSynergyOpen
                                           ? '1.5px solid #93c5fd'
                                           : isReady
                                             ? '1px solid #bbf7d0'
@@ -7344,10 +7139,10 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       background: isSelectedExtTable ? '#f0fdf4' : '#ffffff',
                                       display: 'flex',
                                       flexDirection: 'column',
-                                      gap: isSelectedExtTable || isSynergyOpen || isEditingSynergyDomains ? '10px' : '0px',
+                                      gap: isSelectedExtTable || isSynergyOpen || linkedApiSchedule ? '10px' : '0px',
                                       boxShadow: isSelectedExtTable
                                         ? '0 6px 20px rgba(5, 150, 105, 0.14)'
-                                        : isSynergyOpen || isEditingSynergyDomains
+                                        : isSynergyOpen
                                           ? '0 3px 12px rgba(2, 132, 199, 0.08)'
                                           : 'none',
                                       transition: 'all 0.15s ease'
@@ -7495,48 +7290,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           </div>
                                         </div>
 
-                                        {/* Right: Action Buttons (Synergy Menu Tagging + Synergy Sub-topics Toggle + 4 Prep Buttons + Cleanse/Delete) */}
+                                        {/* Right: Action Buttons (Synergy Sub-topics Toggle + Prep/Distribution Buttons + Cleanse) */}
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, flexWrap: 'wrap' }}>
-                                          <button
-                                            type="button"
-                                            aria-expanded={isEditingSynergyDomains}
-                                            onClick={() =>
-                                              setEditingSynergyDomainsDatasetId((prev) => (prev === ds.id ? null : ds.id))
-                                            }
-                                            title="กำหนดเมนู Synergy สำหรับชุดข้อมูลนี้"
-                                          style={{
-                                            background: isEditingSynergyDomains ? '#0f766e' : '#f0fdfa',
-                                            color: isEditingSynergyDomains ? '#ffffff' : '#0f766e',
-                                            border: isEditingSynergyDomains ? '1.5px solid #0f766e' : '1px solid #99f6e4',
-                                            padding: '4px 9px',
-                                            borderRadius: '7px',
-                                            fontSize: '11px',
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: '4px',
-                                            transition: 'all 0.14s ease'
-                                          }}
-                                        >
-                                          <Tag size={11} />
-                                          <span>+ เมนู Synergy</span>
-                                          {assignedSynergyDomains.length > 0 && (
-                                            <span
-                                              style={{
-                                                fontSize: '10px',
-                                                fontWeight: 800,
-                                                padding: '0 5px',
-                                                borderRadius: '999px',
-                                                background: isEditingSynergyDomains ? 'rgba(255,255,255,0.22)' : '#ccfbf1',
-                                                color: isEditingSynergyDomains ? '#ffffff' : '#115e59'
-                                              }}
-                                            >
-                                              {assignedSynergyDomains.length}
-                                            </span>
-                                          )}
-                                        </button>
-
                                         {totalSynergyCount > 0 && (
                                           <button
                                             type="button"
@@ -7704,101 +7459,85 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                       </div>
                                     </div>
 
-                                    {/* INLINE SYNERGY MENU TAGGING EDITOR (Click "+ เมนู Synergy" to link to 4 System Topics or Custom MDC Topics) */}
-                                    {isEditingSynergyDomains && (
+                                    {/* LIVE API SCHEDULE COUNTDOWN STRIP (Shown only after API Service is created & active) */}
+                                    {linkedApiSchedule && (
                                       <div
                                         style={{
-                                          padding: '11px 14px',
-                                          borderRadius: '10px',
-                                          background: '#f0fdfa',
-                                          border: '1px solid #99f6e4',
-                                          borderLeft: '4px solid #0d9488',
                                           display: 'flex',
                                           flexDirection: 'column',
-                                          gap: '8px'
+                                          gap: '6px'
                                         }}
                                       >
+                                        <ApiScheduleCountdownBadge
+                                          compact
+                                          scheduleType={linkedApiSchedule.scheduleType}
+                                          scheduleTime={linkedApiSchedule.scheduleTime}
+                                          scheduleDays={linkedApiSchedule.scheduleDays}
+                                          customDates={linkedApiSchedule.customDates}
+                                        />
                                         <div
                                           style={{
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'space-between',
                                             gap: '8px',
-                                            flexWrap: 'wrap'
+                                            flexWrap: 'wrap',
+                                            fontSize: '11px',
+                                            color: '#475569'
                                           }}
                                         >
-                                          <div
-                                            style={{
-                                              display: 'inline-flex',
-                                              alignItems: 'center',
-                                              gap: '6px',
-                                              fontSize: '12px',
-                                              fontWeight: 800,
-                                              color: '#0f766e'
-                                            }}
-                                          >
-                                            <Tag size={13} />
-                                            <span>
-                                              เลือกเมนู Synergy ที่เชื่อมโยงกับชุดข้อมูลนี้ ({assignedSynergyDomains.length} หัวข้อ)
+                                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                            <span
+                                              style={{
+                                                padding: '1px 7px',
+                                                borderRadius: '999px',
+                                                fontSize: '10px',
+                                                fontWeight: 700,
+                                                background:
+                                                  linkedApiSchedule.lastStatus === 'success'
+                                                    ? '#dcfce7'
+                                                    : linkedApiSchedule.lastStatus === 'failed'
+                                                      ? '#fee2e2'
+                                                      : '#fef3c7',
+                                                color:
+                                                  linkedApiSchedule.lastStatus === 'success'
+                                                    ? '#15803d'
+                                                    : linkedApiSchedule.lastStatus === 'failed'
+                                                      ? '#dc2626'
+                                                      : '#b45309'
+                                              }}
+                                            >
+                                              {linkedApiSchedule.lastStatus === 'success'
+                                                ? 'API Sync ล่าสุดสำเร็จ'
+                                                : linkedApiSchedule.lastStatus === 'failed'
+                                                  ? 'API Sync ล่าสุดล้มเหลว'
+                                                  : 'ตั้งเวลา API สำเร็จ • รอรอบดึงข้อมูล'}
                                             </span>
-                                            {isSavingSynergyDomains && (
-                                              <span style={{ fontSize: '11px', fontWeight: 600, color: '#0369a1' }}>
-                                                • กำลังบันทึก...
+                                            {linkedApiSchedule.targetTableName && (
+                                              <span style={{ fontFamily: 'monospace', color: '#1d4ed8', fontWeight: 600 }}>
+                                                PG: {linkedApiSchedule.targetTableName}
                                               </span>
                                             )}
-                                          </div>
+                                          </span>
                                           <button
                                             type="button"
-                                            onClick={() => setEditingSynergyDomainsDatasetId(null)}
+                                            onClick={() => {
+                                              setImportDrawer('api');
+                                              handleStartEditApiSchedule(linkedApiSchedule);
+                                            }}
                                             style={{
                                               background: '#ffffff',
-                                              border: '1px solid #cbd5e1',
-                                              borderRadius: '6px',
+                                              border: '1px solid #bae6fd',
+                                              color: '#0369a1',
+                                              borderRadius: '7px',
                                               padding: '2px 8px',
-                                              fontSize: '11px',
+                                              fontSize: '10.5px',
                                               fontWeight: 700,
-                                              color: '#475569',
-                                              cursor: 'pointer',
-                                              display: 'inline-flex',
-                                              alignItems: 'center',
-                                              gap: '3px'
+                                              cursor: 'pointer'
                                             }}
                                           >
-                                            <X size={11} />
-                                            <span>ปิด</span>
+                                            ⚙️ จัดการรอบเวลา API
                                           </button>
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                          {allMdcTopics.map((topic) => {
-                                            const bMeta = getSynergyTopicBadgeMeta(topic.domainId);
-                                            const isLinked = assignedSynergyDomains.includes(topic.domainId);
-                                            return (
-                                              <button
-                                                key={topic.domainId}
-                                                type="button"
-                                                disabled={isSavingSynergyDomains}
-                                                onClick={() => handleToggleDatasetSynergyDomain(ds, topic.domainId)}
-                                                style={{
-                                                  padding: '5px 11px',
-                                                  borderRadius: '999px',
-                                                  border: isLinked ? `1.5px solid ${bMeta.color}` : '1px solid #cbd5e1',
-                                                  background: isLinked ? bMeta.bg : '#ffffff',
-                                                  color: isLinked ? bMeta.color : '#475569',
-                                                  fontSize: '12px',
-                                                  fontWeight: isLinked ? 800 : 600,
-                                                  cursor: isSavingSynergyDomains ? 'wait' : 'pointer',
-                                                  display: 'inline-flex',
-                                                  alignItems: 'center',
-                                                  gap: '5px',
-                                                  opacity: isSavingSynergyDomains ? 0.7 : 1
-                                                }}
-                                              >
-                                                {isLinked ? <Check size={12} /> : renderDomainIcon(topic.iconName, 12, bMeta.color)}
-                                                <span>{bMeta.label}</span>
-                                              </button>
-                                            );
-                                          })}
                                         </div>
                                       </div>
                                     )}
@@ -8613,12 +8352,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   type="button"
                   onClick={() => {
                     setExpandedDomains((prev) => ({ ...prev, [currentDomain.domainId]: true }));
-                    setExpandedDimensions((prev) => ({ ...prev, [currentDimension.id]: true }));
+                    setExpandedDimensions((prev) => ({
+                      ...prev,
+                      [currentDimension.id]: true,
+                      [`${currentDomain.domainId}:${currentDimension.id}`]: true
+                    }));
                     setAddingSubTopicTarget({
                       domainId: currentDomain.domainId,
                       dimensionId: currentDimension.id
                     });
-                    setNewSubTopicTitle(`${currentDomain.domainTitle} × `);
+                    setNewSubTopicTitle(`${currentDimension.title} × `);
                   }}
                   style={{
                     background: 'linear-gradient(135deg, #0284c7, #0369a1)',
@@ -8636,10 +8379,32 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   }}
                 >
                   <Plus size={16} />
-                  + เพิ่มหัวข้อ Synergy
+                  เพิ่มหัวข้อ Synergy ในมิตินี้
                 </button>
               </div>
 
+              {currentDimension.initiatives.length === 0 ? (
+                <div
+                  style={{
+                    padding: '32px 20px',
+                    borderRadius: '14px',
+                    background: '#f8fafc',
+                    border: '1.5px dashed #cbd5e1',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '10px'
+                  }}
+                >
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                    ยังไม่มีหัวข้อย่อยชี้ข้อมูลในมิติ &ldquo;{currentDimension.title}&rdquo;
+                  </div>
+                  <div style={{ fontSize: '13px', color: '#64748b', maxWidth: '520px', lineHeight: 1.6 }}>
+                    กดปุ่ม <strong>&ldquo;+ เพิ่มหัวข้อ Synergy ในมิตินี้&rdquo;</strong> ด้านบนหรือที่แถบซ้าย เพื่อสร้างหัวข้อย่อยสำหรับเลือกชุดข้อมูลศูนย์คุณธรรม × ข้อมูลภายนอก และสร้างแดชบอร์ด Synergy
+                  </div>
+                </div>
+              ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
                 {currentDimension.initiatives.map((init) => (
                   <div
@@ -8690,6 +8455,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   </div>
                 ))}
               </div>
+              )}
             </div>
           )}
 
@@ -9310,10 +9076,13 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           )}
                           {datasetsForSelectedExternalAgency.map((d) => {
                             const isPicked = selectedExternalIdSet.has(d.id);
+                            const isApiSource = String(d.sourceType || '').toUpperCase().includes('API');
+                            const rowCnt = Number(d.rowCount || 0);
                             return (
                               <option key={d.id} value={d.id} disabled={isPicked}>
                                 {isPicked ? '✓ เลือกแล้ว — ' : ''}
-                                {d.name} ({Number(d.rowCount || 0).toLocaleString()} แถว)
+                                {isApiSource ? '[API] ' : ''}
+                                {d.name} ({rowCnt.toLocaleString()} แถว{isApiSource && rowCnt === 0 ? ' • รอ Sync รอบแรก' : ''})
                               </option>
                             );
                           })}

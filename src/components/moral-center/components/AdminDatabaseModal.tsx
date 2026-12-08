@@ -26,15 +26,22 @@ import {
   Eye,
   Sparkles,
   Server,
-  HardDrive
+  HardDrive,
+  FileText,
+  KeyRound,
+  AlertTriangle
 } from 'lucide-react';
 import {
   MASTER_PAGES_REGISTRY,
   fetchUnifiedTableData,
+  fetchLiveDatabaseInventory,
   getTableDatabaseEngine,
+  DATABASE_TABLE_DESCRIPTIONS,
   type PageMetaItem,
   type UnifiedTableDataResult,
-  type DatabaseEngineType
+  type DatabaseEngineType,
+  type LiveDatabaseInventory,
+  type LiveDatabaseTableInfo
 } from '../data/centralDatasetPoolService';
 
 interface AdminDatabaseModalProps {
@@ -52,7 +59,15 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
   initialTable,
   initialPageId
 }) => {
-  const [activeDomainTab, setActiveDomainTab] = useState<'all' | 'synergy' | 'activity'>('synergy');
+  const [activeDomainTab, setActiveDomainTab] = useState<'live_db' | 'platform' | 'synergy' | 'activity' | 'all'>(
+    initialPageId || initialTable ? 'platform' : 'live_db'
+  );
+  const [liveInventory, setLiveInventory] = useState<LiveDatabaseInventory | null>(null);
+  const [isLoadingInventory, setIsLoadingInventory] = useState<boolean>(false);
+  const [liveDbEngineFilter, setLiveDbEngineFilter] = useState<
+    'all' | 'postgres_core' | 'postgres_api_dynamic' | 'sqlite_pms' | 'duckdb' | 'master_dataset'
+  >('all');
+  const [liveDbSearch, setLiveDbSearch] = useState<string>('');
   const [selectedPageId, setSelectedPageId] = useState<string>(
     initialPageId || MASTER_PAGES_REGISTRY[0].pageId
   );
@@ -68,11 +83,66 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
   const [sortAsc, setSortAsc] = useState<boolean>(true);
   const [selectedProvinceFilter, setSelectedProvinceFilter] = useState<string>('all');
 
+  const loadLiveInventory = async () => {
+    setIsLoadingInventory(true);
+    try {
+      const inv = await fetchLiveDatabaseInventory();
+      setLiveInventory(inv);
+    } catch (err) {
+      console.error('Error loading live database inventory:', err);
+    } finally {
+      setIsLoadingInventory(false);
+    }
+  };
+
+  // Fetch live database table list whenever the modal opens
+  useEffect(() => {
+    if (isOpen) {
+      loadLiveInventory();
+    }
+  }, [isOpen]);
+
+  // Quick lookup from live inventory by table name
+  const liveTableMap = useMemo(() => {
+    const map = new Map<string, LiveDatabaseTableInfo>();
+    for (const t of liveInventory?.tables || []) {
+      map.set(t.name, t);
+    }
+    return map;
+  }, [liveInventory]);
+
+  // Dynamically enrich 'datasets' page card with any live dynamic api_* (or unmapped PG) tables discovered from DB
+  const enrichedPagesRegistry: PageMetaItem[] = useMemo(() => {
+    const dynamicApiNames = (liveInventory?.tables || [])
+      .filter((t) => t.subCategory === 'postgres_api_dynamic')
+      .map((t) => t.name);
+    if (dynamicApiNames.length === 0) return MASTER_PAGES_REGISTRY;
+    return MASTER_PAGES_REGISTRY.map((p) => {
+      if (p.pageId !== 'datasets') return p;
+      const merged = Array.from(new Set([...p.relatedTableNames, ...dynamicApiNames]));
+      return { ...p, relatedTableNames: merged };
+    });
+  }, [liveInventory]);
+
+  // Filtered live DB tables for the Live Inventory tab
+  const filteredLiveTables = useMemo(() => {
+    const list = liveInventory?.tables || [];
+    const q = liveDbSearch.trim().toLowerCase();
+    return list.filter((t) => {
+      if (liveDbEngineFilter !== 'all' && t.subCategory !== liveDbEngineFilter) return false;
+      if (q) {
+        const hay = `${t.name} ${t.displayName} ${t.description} ${t.dbName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [liveInventory, liveDbEngineFilter, liveDbSearch]);
+
   // Sync initial selection
   useEffect(() => {
     if (initialPageId) {
       setSelectedPageId(initialPageId);
-      const foundPage = MASTER_PAGES_REGISTRY.find((p) => p.pageId === initialPageId);
+      const foundPage = enrichedPagesRegistry.find((p) => p.pageId === initialPageId);
       if (foundPage) {
         if (foundPage.sectionGroup) {
           setActiveDomainTab(foundPage.sectionGroup);
@@ -83,15 +153,17 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
       }
     } else if (initialTable) {
       setSelectedTableName(initialTable);
-      const foundPage = MASTER_PAGES_REGISTRY.find((p) => p.relatedTableNames.includes(initialTable));
+      const foundPage = enrichedPagesRegistry.find((p) => p.relatedTableNames.includes(initialTable));
       if (foundPage) {
         setSelectedPageId(foundPage.pageId);
         if (foundPage.sectionGroup) {
           setActiveDomainTab(foundPage.sectionGroup);
         }
+      } else {
+        setActiveDomainTab('live_db');
       }
     }
-  }, [initialPageId, initialTable]);
+  }, [initialPageId, initialTable, enrichedPagesRegistry]);
 
   // Load table data when selectedTableName changes
   useEffect(() => {
@@ -207,6 +279,9 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
   const renderPageIcon = (iconName: string) => {
     const props = { size: 18, color: '#38bdf8' };
     switch (iconName) {
+      case 'Database': return <Database {...props} />;
+      case 'FileText': return <FileText {...props} />;
+      case 'KeyRound': return <KeyRound {...props} />;
       case 'Network': return <Network {...props} />;
       case 'BarChart3': return <BarChart3 {...props} />;
       case 'HeartHandshake': return <HeartHandshake {...props} />;
@@ -220,16 +295,18 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
     }
   };
 
-  const activePageMeta = MASTER_PAGES_REGISTRY.find((p) => p.pageId === selectedPageId);
+  const activePageMeta = enrichedPagesRegistry.find((p) => p.pageId === selectedPageId);
+  const activeLiveTableMeta = liveTableMap.get(selectedTableName) || null;
 
   const currentTableEngine: DatabaseEngineType = useMemo(() => {
-    return tableDataResult?.engine || getTableDatabaseEngine(selectedTableName);
-  }, [tableDataResult, selectedTableName]);
+    return tableDataResult?.engine || activeLiveTableMeta?.engine || getTableDatabaseEngine(selectedTableName);
+  }, [tableDataResult, activeLiveTableMeta, selectedTableName]);
 
   const filteredPages = useMemo(() => {
-    if (activeDomainTab === 'all') return MASTER_PAGES_REGISTRY;
-    return MASTER_PAGES_REGISTRY.filter((p) => p.sectionGroup === activeDomainTab);
-  }, [activeDomainTab]);
+    if (activeDomainTab === 'all') return enrichedPagesRegistry;
+    if (activeDomainTab === 'live_db') return [];
+    return enrichedPagesRegistry.filter((p) => p.sectionGroup === activeDomainTab);
+  }, [activeDomainTab, enrichedPagesRegistry]);
 
   const renderEngineBadge = (engine: DatabaseEngineType | string, compact = false) => {
     const isPostgres = engine === 'PostgreSQL' || engine.includes('PostgreSQL');
@@ -392,7 +469,31 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={loadLiveInventory}
+              disabled={isLoadingInventory}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                color: '#34d399',
+                border: '1px solid rgba(16, 185, 129, 0.4)',
+                borderRadius: '10px',
+                padding: '8px 13px',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: isLoadingInventory ? 'wait' : 'pointer',
+                transition: 'all 0.2s'
+              }}
+              title="ดึงรายชื่อตารางและจำนวนแถวสดจากฐานข้อมูลทั้งหมด"
+            >
+              <RefreshCw size={14} className={isLoadingInventory ? 'animate-spin' : ''} />
+              <span>{isLoadingInventory ? 'กำลังสแกนฐานข้อมูล...' : 'รีเฟรชฐานข้อมูลสด'}</span>
+            </button>
+
             {activePageMeta && onNavigatePage && (
               <button
                 type="button"
@@ -457,12 +558,111 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
             gap: '20px'
           }}
         >
-          {/* DOMAIN NAVIGATION TABS: Moral Synergy vs Activities */}
+          {/* LIVE DATABASE ENGINE SUMMARY STRIP */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+              gap: '10px'
+            }}
+          >
+            {[
+              {
+                key: 'all' as const,
+                icon: '🗄️',
+                label: 'ตารางทั้งหมดในระบบ (Live)',
+                count: liveInventory?.counts.total ?? 0,
+                sub: 'สแกนสดทุกฐานข้อมูล',
+                accent: '#38bdf8',
+                bg: 'rgba(56, 189, 248, 0.1)',
+                border: 'rgba(56, 189, 248, 0.35)'
+              },
+              {
+                key: 'postgres_core' as const,
+                icon: '🐘',
+                label: 'PostgreSQL 16 (DB-MDC)',
+                count: liveInventory?.counts.postgresCore ?? 0,
+                sub:
+                  (liveInventory?.counts.postgresDynamicApi ?? 0) > 0
+                    ? `+ ${liveInventory?.counts.postgresDynamicApi} ตาราง API Dynamic`
+                    : 'Core + Synergy + Workshop',
+                accent: '#a5b4fc',
+                bg: 'rgba(99, 102, 241, 0.12)',
+                border: 'rgba(129, 140, 248, 0.35)'
+              },
+              {
+                key: 'sqlite_pms' as const,
+                icon: '📋',
+                label: 'SQLite (PMS Exclusive)',
+                count: liveInventory?.counts.sqlitePms ?? 0,
+                sub: 'แผนยุทธศาสตร์ / โครงการ / KPI',
+                accent: '#34d399',
+                bg: 'rgba(16, 185, 129, 0.12)',
+                border: 'rgba(52, 211, 153, 0.35)'
+              },
+              {
+                key: 'duckdb' as const,
+                icon: '🦆',
+                label: 'DuckDB Analytical',
+                count: liveInventory?.counts.duckdb ?? 0,
+                sub: 'ดัชนีคุณธรรม + ทุนชีวิต + ภายนอก',
+                accent: '#fbbf24',
+                bg: 'rgba(245, 158, 11, 0.12)',
+                border: 'rgba(251, 191, 36, 0.35)'
+              },
+              {
+                key: 'master_dataset' as const,
+                icon: '📚',
+                label: 'Master Datasets (MDC)',
+                count: liveInventory?.counts.masterDataset ?? 0,
+                sub: 'Moral Credit + วิทยากรคุณธรรม',
+                accent: '#f472b6',
+                bg: 'rgba(244, 114, 182, 0.12)',
+                border: 'rgba(244, 114, 182, 0.35)'
+              }
+            ].map((card) => {
+              const isCardSelected = activeDomainTab === 'live_db' && liveDbEngineFilter === card.key;
+              return (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => {
+                    setActiveDomainTab('live_db');
+                    setLiveDbEngineFilter(card.key);
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '11px 14px',
+                    borderRadius: '14px',
+                    backgroundColor: isCardSelected ? card.bg : 'rgba(30, 41, 59, 0.7)',
+                    border: isCardSelected ? `1.5px solid ${card.accent}` : `1px solid ${card.border}`,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '3px',
+                    transition: 'all 0.16s ease'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 700, color: card.accent }}>
+                      {card.icon} {card.label}
+                    </span>
+                    <span style={{ fontSize: '18px', fontWeight: 800, color: '#f8fafc' }}>
+                      {isLoadingInventory && !liveInventory ? '...' : card.count}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: '10.5px', color: '#94a3b8' }}>{card.sub}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* DOMAIN NAVIGATION TABS */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '10px',
+              gap: '8px',
               padding: '6px',
               backgroundColor: 'rgba(15, 23, 42, 0.85)',
               borderRadius: '16px',
@@ -473,9 +673,68 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
           >
             <button
               type="button"
+              onClick={() => setActiveDomainTab('live_db')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                padding: '9px 16px',
+                borderRadius: '12px',
+                border: 'none',
+                backgroundColor: activeDomainTab === 'live_db' ? '#059669' : 'transparent',
+                color: activeDomainTab === 'live_db' ? '#ffffff' : '#94a3b8',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'all 0.18s ease',
+                boxShadow: activeDomainTab === 'live_db' ? '0 4px 14px rgba(5, 150, 105, 0.4)' : 'none'
+              }}
+            >
+              <Server size={14} />
+              <span>ตารางจริงทั้งหมดในฐานข้อมูล</span>
+              <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', backgroundColor: activeDomainTab === 'live_db' ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.08)' }}>
+                {liveInventory?.counts.total ?? 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDomainTab('platform');
+                const firstPlat = enrichedPagesRegistry.find((p) => p.sectionGroup === 'platform');
+                if (firstPlat && (!activePageMeta || activePageMeta.sectionGroup !== 'platform')) {
+                  setSelectedPageId(firstPlat.pageId);
+                  setSelectedTableName(firstPlat.relatedTableNames[0]);
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                padding: '9px 16px',
+                borderRadius: '12px',
+                border: 'none',
+                backgroundColor: activeDomainTab === 'platform' ? '#4f46e5' : 'transparent',
+                color: activeDomainTab === 'platform' ? '#ffffff' : '#94a3b8',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'all 0.18s ease',
+                boxShadow: activeDomainTab === 'platform' ? '0 4px 14px rgba(79, 70, 229, 0.4)' : 'none'
+              }}
+            >
+              <span>⚙️</span>
+              <span>คลังข้อมูล, รายงาน & Open API</span>
+              <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', backgroundColor: activeDomainTab === 'platform' ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.08)' }}>
+                🐘 Postgres
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setActiveDomainTab('synergy');
-                const firstSynergy = MASTER_PAGES_REGISTRY.find((p) => p.sectionGroup === 'synergy');
+                const firstSynergy = enrichedPagesRegistry.find((p) => p.sectionGroup === 'synergy');
                 if (firstSynergy && (!activePageMeta || activePageMeta.sectionGroup !== 'synergy')) {
                   setSelectedPageId(firstSynergy.pageId);
                   setSelectedTableName(firstSynergy.relatedTableNames[0]);
@@ -484,13 +743,13 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '8px',
-                padding: '9px 18px',
+                gap: '7px',
+                padding: '9px 16px',
                 borderRadius: '12px',
                 border: 'none',
                 backgroundColor: activeDomainTab === 'synergy' ? '#0284c7' : 'transparent',
                 color: activeDomainTab === 'synergy' ? '#ffffff' : '#94a3b8',
-                fontSize: '13.5px',
+                fontSize: '13px',
                 fontWeight: 700,
                 cursor: 'pointer',
                 transition: 'all 0.18s ease',
@@ -498,7 +757,7 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               }}
             >
               <span>🌐</span>
-              <span>Moral Synergy (วิเคราะห์ยุทธศาสตร์ & ดัชนีคุณธรรม)</span>
+              <span>Moral Synergy & ดัชนีคุณธรรม</span>
               <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', backgroundColor: activeDomainTab === 'synergy' ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.08)' }}>
                 🦆 DuckDB
               </span>
@@ -508,7 +767,7 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               type="button"
               onClick={() => {
                 setActiveDomainTab('activity');
-                const firstAct = MASTER_PAGES_REGISTRY.find((p) => p.sectionGroup === 'activity');
+                const firstAct = enrichedPagesRegistry.find((p) => p.sectionGroup === 'activity');
                 if (firstAct && (!activePageMeta || activePageMeta.sectionGroup !== 'activity')) {
                   setSelectedPageId(firstAct.pageId);
                   setSelectedTableName(firstAct.relatedTableNames[0]);
@@ -517,13 +776,13 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '8px',
-                padding: '9px 18px',
+                gap: '7px',
+                padding: '9px 16px',
                 borderRadius: '12px',
                 border: 'none',
                 backgroundColor: activeDomainTab === 'activity' ? '#7c3aed' : 'transparent',
                 color: activeDomainTab === 'activity' ? '#ffffff' : '#94a3b8',
-                fontSize: '13.5px',
+                fontSize: '13px',
                 fontWeight: 700,
                 cursor: 'pointer',
                 transition: 'all 0.18s ease',
@@ -531,9 +790,9 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               }}
             >
               <span>🏆</span>
-              <span>กิจกรรมเชิงพื้นที่ & Hackathon (เวิร์กช็อป 4 ภูมิภาค)</span>
+              <span>กิจกรรม 4 ภูมิภาค & PMS</span>
               <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', backgroundColor: activeDomainTab === 'activity' ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.08)' }}>
-                🐘 PostgreSQL 16
+                🐘 + 🗄️
               </span>
             </button>
 
@@ -544,21 +803,225 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '9px 16px',
+                padding: '9px 14px',
                 borderRadius: '12px',
                 border: 'none',
                 backgroundColor: activeDomainTab === 'all' ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
                 color: activeDomainTab === 'all' ? '#ffffff' : '#64748b',
-                fontSize: '13px',
+                fontSize: '12.5px',
                 fontWeight: 600,
                 cursor: 'pointer'
               }}
             >
-              <span>📑 ทุกหน้าระบบ ({MASTER_PAGES_REGISTRY.length})</span>
+              <span>📑 ทุกหน้าระบบ ({enrichedPagesRegistry.length})</span>
             </button>
           </div>
 
-          {/* SECTION 1: PAGE CARDS GRID */}
+          {/* SECTION 1A: LIVE DATABASE INVENTORY TABLE LIST */}
+          {activeDomainTab === 'live_db' ? (
+            <div
+              style={{
+                backgroundColor: '#1e293b',
+                borderRadius: '18px',
+                border: '1px solid rgba(56, 189, 248, 0.25)',
+                padding: '16px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <HardDrive size={17} color="#34d399" />
+                  <span style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc' }}>
+                    รายชื่อตารางทั้งหมดในฐานข้อมูลปัจจุบัน ({filteredLiveTables.length} / {liveInventory?.counts.total ?? 0} ตาราง)
+                  </span>
+                  {liveInventory?.fetchedAt && (
+                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      • อัปเดตล่าสุด {new Date(liveInventory.fetchedAt).toLocaleTimeString('th-TH')}
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {(liveInventory?.counts.postgresDynamicApi ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLiveDbEngineFilter(
+                          liveDbEngineFilter === 'postgres_api_dynamic' ? 'all' : 'postgres_api_dynamic'
+                        )
+                      }
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        border:
+                          liveDbEngineFilter === 'postgres_api_dynamic'
+                            ? '1.5px solid #38bdf8'
+                            : '1px solid rgba(56, 189, 248, 0.35)',
+                        backgroundColor:
+                          liveDbEngineFilter === 'postgres_api_dynamic'
+                            ? 'rgba(2, 132, 199, 0.35)'
+                            : 'rgba(15, 23, 42, 0.6)',
+                        color: '#38bdf8',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      🔌 ตาราง API Dynamic ({liveInventory?.counts.postgresDynamicApi})
+                    </button>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                      border: '1px solid rgba(148, 163, 184, 0.25)',
+                      borderRadius: '10px',
+                      padding: '5px 10px'
+                    }}
+                  >
+                    <Search size={13} color="#94a3b8" />
+                    <input
+                      type="text"
+                      value={liveDbSearch}
+                      onChange={(e) => setLiveDbSearch(e.target.value)}
+                      placeholder="ค้นหาชื่อตาราง หรือคำอธิบาย..."
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        outline: 'none',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                        width: '210px',
+                        fontFamily: 'inherit'
+                      }}
+                    />
+                    {liveDbSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setLiveDbSearch('')}
+                        style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {isLoadingInventory && !liveInventory ? (
+                <div style={{ padding: '28px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+                  <Loader2 size={22} className="animate-spin" style={{ marginBottom: '6px' }} />
+                  <div>กำลังตรวจสอบรายชื่อตารางทั้งหมดจาก PostgreSQL, SQLite และ DuckDB...</div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    maxHeight: '320px',
+                    overflowY: 'auto',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
+                    gap: '9px',
+                    paddingRight: '4px'
+                  }}
+                >
+                  {filteredLiveTables.map((tbl) => {
+                    const isSelected = tbl.name === selectedTableName;
+                    const primaryPageId = tbl.linkedPageIds[0] || 'datasets';
+                    return (
+                      <button
+                        key={tbl.name}
+                        type="button"
+                        onClick={() => handleSelectTable(primaryPageId, tbl.name)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          backgroundColor: isSelected ? 'rgba(2, 132, 199, 0.25)' : 'rgba(15, 23, 42, 0.65)',
+                          border: isSelected ? '1.5px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.16)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '5px',
+                          transition: 'all 0.14s ease'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                          <span
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 800,
+                              fontFamily: 'monospace',
+                              color: isSelected ? '#38bdf8' : '#f8fafc',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap'
+                            }}
+                            title={tbl.name}
+                          >
+                            {tbl.name}
+                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                            {tbl.subCategory === 'postgres_api_dynamic' && (
+                              <span
+                                style={{
+                                  fontSize: '9.5px',
+                                  fontWeight: 800,
+                                  padding: '1px 5px',
+                                  borderRadius: '5px',
+                                  backgroundColor: 'rgba(14, 165, 233, 0.22)',
+                                  color: '#38bdf8',
+                                  border: '1px solid rgba(56, 189, 248, 0.45)'
+                                }}
+                              >
+                                API Dynamic
+                              </span>
+                            )}
+                            {renderEngineBadge(tbl.engine, true)}
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#cbd5e1', lineHeight: 1.3 }}>
+                          {tbl.displayName}
+                        </div>
+                        <div style={{ fontSize: '10.5px', color: '#94a3b8', lineHeight: 1.35 }}>
+                          {tbl.description}
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            marginTop: '2px',
+                            paddingTop: '5px',
+                            borderTop: '1px solid rgba(148, 163, 184, 0.1)',
+                            fontSize: '10.5px',
+                            color: '#94a3b8'
+                          }}
+                        >
+                          <span>
+                            <strong style={{ color: '#f8fafc' }}>{tbl.rowCount.toLocaleString()}</strong> แถว •{' '}
+                            <strong style={{ color: '#f8fafc' }}>{tbl.columnCount}</strong> คอลัมน์
+                          </span>
+                          <span style={{ color: '#38bdf8', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                            <Eye size={11} />
+                            <span>ดูข้อมูล</span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+          /* SECTION 1B: PAGE CARDS GRID */
           <div>
             <div
               style={{
@@ -573,11 +1036,13 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Layers size={17} color="#38bdf8" />
                 <span style={{ fontSize: '15px', fontWeight: 700, color: '#f1f5f9' }}>
-                  {activeDomainTab === 'synergy'
-                    ? 'หมวดหมู่ Moral Synergy (แผนยุทธศาสตร์ 20 ปี, 4 ดัชนีหลัก, ทุนชีวิต & DuckDB)'
+                  {activeDomainTab === 'platform'
+                    ? 'หมวดหมู่ คลังข้อมูล, Synergy Hub, รายงาน & Agency Open API (PostgreSQL 16 DB-MDC)'
+                    : activeDomainTab === 'synergy'
+                    ? 'หมวดหมู่ Moral Synergy (ยุทธศาสตร์ 20 ปี, ดัชนีคุณธรรม, ทุนชีวิต & Master Datasets)'
                     : activeDomainTab === 'activity'
-                    ? 'หมวดหมู่ กิจกรรมเชิงพื้นที่ (เวิร์กช็อป 4 จังหวัด, ข้อเสนอโครงการ & PostgreSQL)'
-                    : `หน้าระบบทั้งหมด (${MASTER_PAGES_REGISTRY.length} Pages)`} ({filteredPages.length} Pages แสดงผล)
+                    ? 'หมวดหมู่ กิจกรรมเชิงพื้นที่ 4 ภูมิภาค & PMS (PostgreSQL 16 + SQLite PMS)'
+                    : `หน้าระบบทั้งหมด (${enrichedPagesRegistry.length} Pages)`} ({filteredPages.length} Pages แสดงผล)
                 </span>
               </div>
               <span style={{ fontSize: '12px', color: '#64748b' }}>
@@ -635,14 +1100,28 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                             <span
                               style={{
                                 fontSize: '11px',
-                                color: page.sectionGroup === 'synergy' ? '#38bdf8' : '#c084fc',
-                                backgroundColor: page.sectionGroup === 'synergy' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(168, 85, 247, 0.15)',
+                                color:
+                                  page.sectionGroup === 'platform'
+                                    ? '#a5b4fc'
+                                    : page.sectionGroup === 'synergy'
+                                      ? '#38bdf8'
+                                      : '#c084fc',
+                                backgroundColor:
+                                  page.sectionGroup === 'platform'
+                                    ? 'rgba(99, 102, 241, 0.18)'
+                                    : page.sectionGroup === 'synergy'
+                                      ? 'rgba(56, 189, 248, 0.15)'
+                                      : 'rgba(168, 85, 247, 0.15)',
                                 padding: '1px 6px',
                                 borderRadius: '6px',
                                 fontWeight: 600
                               }}
                             >
-                              {page.sectionGroup === 'synergy' ? 'Synergy' : 'กิจกรรม'}
+                              {page.sectionGroup === 'platform'
+                                ? 'ระบบกลาง'
+                                : page.sectionGroup === 'synergy'
+                                  ? 'Synergy'
+                                  : 'กิจกรรม/PMS'}
                             </span>
                             <span
                               style={{
@@ -692,7 +1171,8 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                         {page.relatedTableNames.map((tbl) => {
                           const isTableActive = tbl === selectedTableName;
-                          const tblEngine = getTableDatabaseEngine(tbl);
+                          const liveInfo = liveTableMap.get(tbl);
+                          const tblEngine = liveInfo?.engine || getTableDatabaseEngine(tbl);
                           return (
                             <button
                               key={tbl}
@@ -714,10 +1194,15 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                                 cursor: 'pointer',
                                 transition: 'all 0.15s'
                               }}
-                              title={`คลิกเพื่อดูชุดข้อมูลของตาราง ${tbl} (${tblEngine})`}
+                              title={`คลิกเพื่อดูชุดข้อมูลของตาราง ${tbl} (${tblEngine})${liveInfo ? ` • ${liveInfo.rowCount.toLocaleString()} แถว` : ''}`}
                             >
                               <TableIcon size={11} />
                               <span>{tbl}</span>
+                              {liveInfo !== undefined && (
+                                <span style={{ fontSize: '10px', opacity: 0.85, fontFamily: "'Kanit', sans-serif" }}>
+                                  ({liveInfo.rowCount.toLocaleString()})
+                                </span>
+                              )}
                               {renderEngineBadge(tblEngine, true)}
                             </button>
                           );
@@ -729,6 +1214,7 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
               })}
             </div>
           </div>
+          )}
 
           {/* ===================================================================
               SECTION 2: SUMMARY DASHBOARD CARD & DATA RECORDS VIEWER
@@ -775,9 +1261,12 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                       width: '42px',
                       height: '42px',
                       borderRadius: '12px',
-                      background: activePageMeta?.sectionGroup === 'synergy'
-                        ? 'linear-gradient(135deg, #0284c7, #38bdf8)'
-                        : 'linear-gradient(135deg, #7c3aed, #a855f7)',
+                      background:
+                        activePageMeta?.sectionGroup === 'platform'
+                          ? 'linear-gradient(135deg, #4f46e5, #6366f1)'
+                          : activePageMeta?.sectionGroup === 'synergy'
+                            ? 'linear-gradient(135deg, #0284c7, #38bdf8)'
+                            : 'linear-gradient(135deg, #7c3aed, #a855f7)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -795,16 +1284,36 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                           fontWeight: 700,
                           padding: '2px 8px',
                           borderRadius: '6px',
-                          backgroundColor: activePageMeta?.sectionGroup === 'synergy'
-                            ? 'rgba(56, 189, 248, 0.2)'
-                            : 'rgba(168, 85, 247, 0.2)',
-                          color: activePageMeta?.sectionGroup === 'synergy' ? '#38bdf8' : '#c084fc',
-                          border: `1px solid ${activePageMeta?.sectionGroup === 'synergy' ? 'rgba(56, 189, 248, 0.4)' : 'rgba(168, 85, 247, 0.4)'}`
+                          backgroundColor:
+                            activePageMeta?.sectionGroup === 'platform'
+                              ? 'rgba(99, 102, 241, 0.22)'
+                              : activePageMeta?.sectionGroup === 'synergy'
+                                ? 'rgba(56, 189, 248, 0.2)'
+                                : 'rgba(168, 85, 247, 0.2)',
+                          color:
+                            activePageMeta?.sectionGroup === 'platform'
+                              ? '#a5b4fc'
+                              : activePageMeta?.sectionGroup === 'synergy'
+                                ? '#38bdf8'
+                                : '#c084fc',
+                          border: `1px solid ${
+                            activePageMeta?.sectionGroup === 'platform'
+                              ? 'rgba(129, 140, 248, 0.45)'
+                              : activePageMeta?.sectionGroup === 'synergy'
+                                ? 'rgba(56, 189, 248, 0.4)'
+                                : 'rgba(168, 85, 247, 0.4)'
+                          }`
                         }}
                       >
-                        {activePageMeta?.sectionGroup === 'synergy' ? '🌐 Moral Synergy' : '🏆 กิจกรรมเชิงพื้นที่'}
+                        {activePageMeta?.sectionGroup === 'platform'
+                          ? '⚙️ ระบบกลาง & Synergy Hub'
+                          : activePageMeta?.sectionGroup === 'synergy'
+                            ? '🌐 Moral Synergy'
+                            : '🏆 กิจกรรม & PMS'}
                       </span>
-                      <span style={{ fontSize: '13px', color: '#94a3b8' }}>• {activePageMeta?.pageTitle}</span>
+                      <span style={{ fontSize: '13px', color: '#94a3b8' }}>
+                        • {activeLiveTableMeta?.displayName || DATABASE_TABLE_DESCRIPTIONS[selectedTableName]?.displayName || activePageMeta?.pageTitle}
+                      </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px', flexWrap: 'wrap' }}>
                       <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#f8fafc', fontFamily: 'monospace' }}>
@@ -915,12 +1424,22 @@ export const AdminDatabaseModal: React.FC<AdminDatabaseModalProps> = ({
                 {/* Metric 4: Connection & Sync Status */}
                 <div style={{ backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '12px', padding: '12px 14px', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
                   <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600 }}>⚡ สถานะการเชื่อมต่อ (Sync Status)</div>
-                  <div style={{ fontSize: '15px', fontWeight: 700, color: '#22c55e', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e' }} />
-                    <span>เชื่อมต่อสมบูรณ์ (Online)</span>
-                  </div>
-                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
-                    {activePageMeta?.description.slice(0, 38)}...
+                  {tableDataResult?.error ? (
+                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#f87171', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <AlertTriangle size={14} color="#f87171" />
+                      <span>ไม่พบตาราง / เชื่อมต่อไม่ได้</span>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#22c55e', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e' }} />
+                      <span>เชื่อมต่อสมบูรณ์ (Online)</span>
+                    </div>
+                  )}
+                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {tableDataResult?.error ||
+                      activeLiveTableMeta?.description ||
+                      DATABASE_TABLE_DESCRIPTIONS[selectedTableName]?.description ||
+                      activePageMeta?.description}
                   </div>
                 </div>
               </div>

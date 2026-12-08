@@ -494,12 +494,18 @@ export async function deleteApiScheduleFromApi(id: string): Promise<boolean> {
   }
 }
 
-export async function triggerImmediateApiSyncFromApi(id: string): Promise<any> {
+export async function triggerImmediateApiSyncFromApi(
+  id: string,
+  options?: { preservePendingOnFail?: boolean }
+): Promise<any> {
   try {
     const res = await fetch('/api/pilot-sqlite/api-schedules/trigger-sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id })
+      body: JSON.stringify({
+        id,
+        ...(options?.preservePendingOnFail ? { preservePendingOnFail: true } : {})
+      })
     });
     const data = await res.json();
     return data;
@@ -664,6 +670,53 @@ export async function saveSynergyInitiativeToApi(initiative: any): Promise<boole
 export async function deleteSynergyInitiativeFromApi(id: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/pilot-sqlite/synergy-initiatives?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    return res.ok;
+  } catch (err) {
+    return false;
+  }
+}
+
+export interface SynergyDimensionRecord {
+  id: string;
+  domainId: string;
+  title: string;
+  description?: string;
+  iconName?: string;
+  color?: string;
+  isCustom?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export async function fetchSynergyDimensionsFromApi(): Promise<SynergyDimensionRecord[]> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/synergy-dimensions', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      return Array.isArray(data.dimensions) ? data.dimensions : [];
+    }
+  } catch (err) {}
+  return [];
+}
+
+export async function saveSynergyDimensionToApi(dim: SynergyDimensionRecord): Promise<boolean> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/synergy-dimensions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dim)
+    });
+    return res.ok;
+  } catch (err) {
+    return false;
+  }
+}
+
+export async function deleteSynergyDimensionFromApi(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/pilot-sqlite/synergy-dimensions?id=${encodeURIComponent(id)}`, {
       method: 'DELETE'
     });
     return res.ok;

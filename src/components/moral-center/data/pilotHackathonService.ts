@@ -2066,7 +2066,93 @@ const TABLE_META_DICTIONARY: Record<string, { displayName: string; category: DbT
     displayName: 'กลุ่มกาแฟสร้างสรรค์คุณธรรม (Coffee Groups Pool)',
     category: 'activity_vote',
     systemName: 'กิจกรรม & โหวตโครงการ Hackathon',
-    description: 'รายชื่อและข้อมูลกลุ่มกาแฟสำหรับกิจกรรม Hackathon รองรับการเพิ่มกลุ่มใหม่โดยผู้ดูแลระบบและจัดเก็บลงฐานข้อมูล SQLite'
+    description: 'รายชื่อและข้อมูลกลุ่มกาแฟสำหรับกิจกรรม Hackathon จัดเก็บลงฐานข้อมูล PostgreSQL (DB-MDC)'
+  },
+  pilot_criteria_selected_virtues: {
+    displayName: 'คุณธรรม 5 มิติที่เลือกใช้ในเกณฑ์ประเมิน',
+    category: 'activity_vote',
+    systemName: 'กิจกรรม & โหวตโครงการ Hackathon',
+    description: 'รายการคุณธรรมเป้าหมายที่เปิดใช้ในการประเมินโครงการ Hackathon'
+  },
+  pilot_ai_config: {
+    displayName: 'การตั้งค่า AI Evaluator & OpenRouter Key Pool',
+    category: 'activity_vote',
+    systemName: 'กิจกรรม & โหวตโครงการ Hackathon',
+    description: 'ค่าคอนฟิกโมเดล AI และพารามิเตอร์การประเมินโครงการอัตโนมัติ'
+  },
+
+  // ระบบกลาง คลังชุดข้อมูล, Synergy, รายงาน & Agency Open API (PostgreSQL DB-MDC)
+  central_dataset_pool: {
+    displayName: 'คลังชุดข้อมูลกลาง (Central Dataset Pool)',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'ตารางเก็บชุดข้อมูลศูนย์คุณธรรมและชุดข้อมูลภายนอกทั้งหมด พร้อม Raw/Cleansed Data และ Quality Profile'
+  },
+  api_sync_schedules: {
+    displayName: 'รอบเวลาดึงข้อมูลผ่าน API Service อัตโนมัติ',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'การตั้งเวลาดึงข้อมูลจาก API ภายนอก (Daily/Weekly/Calendar), Schema PostgreSQL และ Cursor Incremental'
+  },
+  dataset_transformation_logs: {
+    displayName: 'ประวัติการเตรียมข้อมูลและทำความสะอาด (Transformation Logs)',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'บันทึก Log การ Clean 6 ขั้นตอนและการ Sync API ของแต่ละชุดข้อมูล'
+  },
+  synergy_dimensions: {
+    displayName: 'หัวข้อหลัก Synergy ที่ผู้ดูแลสร้างเพิ่ม (Custom Dimensions)',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'หัวข้อหลักมิติ Synergy ระดับที่ 1 สำหรับจัดกลุ่มหัวข้อย่อยการจับคู่ข้อมูล'
+  },
+  synergy_initiatives_registry: {
+    displayName: 'ทะเบียนหัวข้อย่อยการจับคู่ข้อมูล Synergy',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'หัวข้อการจับคู่ข้อมูลศูนย์คุณธรรม x ข้อมูลภายนอก พร้อมรายการตารางที่เลือกเชื่อมโยง'
+  },
+  mdc_core_topics: {
+    displayName: 'หัวข้อข้อมูลศูนย์คุณธรรม (MDC Core Topics)',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'หมวดหัวข้อข้อมูลภายในศูนย์คุณธรรมที่ผู้ดูแลเพิ่มใหม่พร้อมไอคอนและสีประจำหมวด'
+  },
+  external_partner_agencies: {
+    displayName: 'ทำเนียบหน่วยงานพันธมิตรเจ้าของข้อมูลภายนอก',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'รายชื่อหน่วยงานภายนอก ชื่อย่อ เว็บไซต์ และคำอธิบายสำหรับจัดหมวดหมู่ชุดข้อมูลภายนอก'
+  },
+  generated_topic_dashboards: {
+    displayName: 'แดชบอร์ดภาพรวมรายหัวข้อที่สร้างโดย AI',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'ข้อมูลกราฟ สรุปวิเคราะห์ และโครงสร้างแดชบอร์ดที่ AI สังเคราะห์ประจำแต่ละหัวข้อข้อมูล'
+  },
+  generated_synergy_dashboards: {
+    displayName: 'แดชบอร์ดวิเคราะห์ Synergy ที่สร้างและบันทึกไว้',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'ผลลัพธ์การวิเคราะห์สหสัมพันธ์ (Correlation) และแดชบอร์ด Synergy ที่ผู้ดูแลสร้างและเผยแพร่'
+  },
+  saved_reports: {
+    displayName: 'รายงานผู้บริหารที่บันทึกไว้ (Report Studio)',
+    category: 'synergy',
+    systemName: 'ระบบสร้างรายงานผู้บริหาร (Report Studio)',
+    description: 'เอกสาร Policy Brief / Presentation Slide ที่สร้างและบันทึกจากหน้า Report Studio'
+  },
+  agency_api_keys: {
+    displayName: 'คีย์และสิทธิ์ Open REST API สำหรับหน่วยงานภายนอก',
+    category: 'synergy',
+    systemName: 'ระบบหน่วยงาน & Open REST API Portal',
+    description: 'API Key (X-API-Key), สถานะสิทธิ์ และสถิติการเรียกใช้ Open API ของหน่วยงานพันธมิตร เช่น วัฒนธรรมจังหวัดเชียงราย'
+  },
+  admin_notification_settings: {
+    displayName: 'การตั้งค่าการแจ้งเตือนผู้ดูแลระบบ (Admin Alerts)',
+    category: 'synergy',
+    systemName: 'ระบบจัดการ Dataset & แดชบอร์ด Synergy',
+    description: 'ช่องทางแจ้งเตือน Email / LINE Notify เมื่อระบบ API Sync ทำงานสำเร็จหรือพบข้อผิดพลาด'
   },
 
   // ดัชนีคุณธรรม
@@ -2554,8 +2640,12 @@ export async function fetchSqliteTableData(tableName: string): Promise<SqliteTab
     };
   }
 
-  // C. DuckDB Tables (mdc_moral_*, mdc_lifecapital_*, ext_*)
-  if (tableName.startsWith('mdc_') || tableName.startsWith('ext_')) {
+  // C. DuckDB Tables (mdc_moral_*, mdc_lifecapital_*, ext_* — note: mdc_core_topics is PostgreSQL DB-MDC!)
+  const isDuckDbAnalyticalTable =
+    tableName.startsWith('mdc_moral_') ||
+    tableName.startsWith('mdc_lifecapital_') ||
+    tableName.startsWith('ext_');
+  if (isDuckDbAnalyticalTable) {
     try {
       const res = await fetch(`/api/duckdb/table?name=${encodeURIComponent(tableName)}`);
       if (res.ok) {

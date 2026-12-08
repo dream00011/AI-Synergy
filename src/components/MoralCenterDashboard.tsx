@@ -223,7 +223,10 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
     };
     window.addEventListener('mdc_navigate_page', handleNavigatePageEvent);
     const unsubOpenReport = onOpenReportStudio(() => {
-      setSelectedSubItem('reports');
+      const p = getCurrentUserProfile();
+      if (p.isAdmin && p.role === 'admin' && isAdminAuthenticated()) {
+        setSelectedSubItem('reports');
+      }
     });
     return () => {
       window.removeEventListener('mdc_navigate_page', handleNavigatePageEvent);
@@ -331,18 +334,20 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="mdc-nav-text">วิเคราะห์</span>
                     </button>
 
-                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
-                    <button
-                      type="button"
-                      className={`mdc-nav-item ${selectedSubItem === 'reports' ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem('reports')}
-                      title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
-                    >
-                      <div className="mdc-nav-icon-box">
-                        <FileBarChart2 size={21} />
-                      </div>
-                      <span className="mdc-nav-text">รายงาน</span>
-                    </button>
+                    {/* 1. รายงาน (สงวนสิทธิ์มองเห็นเฉพาะ Account Admin เท่านั้น — อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className={`mdc-nav-item ${selectedSubItem === 'reports' ? 'active' : ''}`}
+                        onClick={() => setSelectedSubItem('reports')}
+                        title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
+                      >
+                        <div className="mdc-nav-icon-box">
+                          <FileBarChart2 size={21} />
+                        </div>
+                        <span className="mdc-nav-text">รายงาน</span>
+                      </button>
+                    )}
 
                     {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
                     <button
@@ -436,18 +441,20 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="moral-slim-btn-label">วิเคราะห์</span>
                     </button>
 
-                    {/* 1. รายงาน (อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
-                    <button
-                      type="button"
-                      className={`moral-slim-icon-btn ${selectedSubItem === 'reports' ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem('reports')}
-                      title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
-                    >
-                      <div className="moral-nav-item-icon">
-                        <FileBarChart2 size={19} />
-                      </div>
-                      <span className="moral-slim-btn-label">รายงาน</span>
-                    </button>
+                    {/* 1. รายงาน (สงวนสิทธิ์มองเห็นเฉพาะ Account Admin เท่านั้น — อยู่ใต้เมนู วิเคราะห์ และเหนือเมนู หน่วยงาน) */}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className={`moral-slim-icon-btn ${selectedSubItem === 'reports' ? 'active' : ''}`}
+                        onClick={() => setSelectedSubItem('reports')}
+                        title="รายงาน (สตูดิโอจัดทำรายงาน กราฟเคลื่อนไหว AI ปรับแต่ง และส่งออก Word/PDF/PowerPoint)"
+                      >
+                        <div className="moral-nav-item-icon">
+                          <FileBarChart2 size={19} />
+                        </div>
+                        <span className="moral-slim-btn-label">รายงาน</span>
+                      </button>
+                    )}
 
                     {/* 2. หน่วยงาน (อยู่ใต้เมนู รายงาน และเหนือเมนู กิจกรรม — ศูนย์บริการ API วัฒนธรรมจังหวัดเชียงราย) */}
                     <button
@@ -664,8 +671,41 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               />
             )}
 
-            {/* 10. รายงาน (Interactive Report & Presentation Studio) */}
-            {selectedSubItem === 'reports' && <ReportStudioView />}
+            {/* 10. รายงาน (Interactive Report & Presentation Studio — สงวนสิทธิ์เฉพาะ Account Admin เท่านั้น) */}
+            {selectedSubItem === 'reports' && (
+              isAdmin ? (
+                <ReportStudioView />
+              ) : (
+                <div style={{ padding: '48px 24px', maxWidth: '580px', margin: '48px auto', textAlign: 'center', backgroundColor: '#ffffff', borderRadius: '16px', boxShadow: '0 4px 20px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0', fontFamily: "'Kanit', sans-serif" }}>
+                  <div style={{ width: 60, height: 60, borderRadius: '50%', backgroundColor: '#fef2f2', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                    <Lock size={30} />
+                  </div>
+                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
+                    สงวนสิทธิ์เฉพาะบัญชีผู้ดูแลระบบ (Account Admin Only)
+                  </h3>
+                  <p style={{ fontSize: '14px', color: '#64748b', marginBottom: '24px', lineHeight: 1.6 }}>
+                    เมนูและการเข้าถึงหน้าจัดทำรายงาน (Report Studio) เปิดให้ใช้งานเฉพาะเมื่อเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบ (Admin) เท่านั้น
+                  </p>
+                  <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={handleOpenAdminModal}
+                      style={{ padding: '10px 22px', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '14px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <Lock size={16} />
+                      <span>เข้าสู่ระบบ Admin</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubItem('moral-analysis')}
+                      style={{ padding: '10px 20px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '8px', fontWeight: 600, fontSize: '14px', cursor: 'pointer' }}
+                    >
+                      กลับหน้าหลัก
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
 
             {/* 11. หน่วยงาน (Agency Open API Portal: วัฒนธรรมจังหวัดเชียงราย) */}
             {selectedSubItem === 'agencies' && <AgencyApiPortalView />}

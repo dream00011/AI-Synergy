@@ -1,5 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { FileBarChart2, Sparkles, ArrowRight } from 'lucide-react';
+import {
+  getCurrentUserProfile,
+  isAdminAuthenticated,
+  onAdminAuthChange,
+  onUserProfileChange
+} from '../utils/adminAuthService';
 
 export interface ReportActionBarProps {
   onCreateReport: () => void;
@@ -8,9 +14,14 @@ export interface ReportActionBarProps {
   compact?: boolean;
 }
 
+function checkIsAdminAccount(): boolean {
+  const profile = getCurrentUserProfile();
+  return Boolean(profile.isAdmin && profile.role === 'admin' && isAdminAuthenticated());
+}
+
 /**
- * แถบปุ่ม "สร้างรายงาน (Report)" วางอยู่ด้านล่างของโซน Account A1/A2/A3 และในทุกหน้าของหมวดวิเคราะห์
- * เมื่อกดจะส่งข้อมูลทั้งหมดของหน้านั้นไปยังเมนู "รายงาน" ในรูปแบบรายงานสะอาด (ไม่มีรูปภาพพื้นหลัง)
+ * แถบปุ่ม "สร้างรายงาน (Report)" วางอยู่ด้านล่างของโซน Account A1/A2/A3 และในทุกหน้าของหมวดวิเคราะห์/Synergy
+ * สงวนสิทธิ์มองเห็นและใช้งานเฉพาะบัญชีผู้ดูแลระบบ (Account Admin Only) เท่านั้น
  */
 export const ReportActionBar: React.FC<ReportActionBarProps> = ({
   onCreateReport,
@@ -18,6 +29,20 @@ export const ReportActionBar: React.FC<ReportActionBarProps> = ({
   tierLabel,
   compact = false
 }) => {
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => checkIsAdminAccount());
+
+  useEffect(() => {
+    const syncAdmin = () => setIsAdmin(checkIsAdminAccount());
+    const unsubAuth = onAdminAuthChange(syncAdmin);
+    const unsubProfile = onUserProfileChange(syncAdmin);
+    return () => {
+      unsubAuth();
+      unsubProfile();
+    };
+  }, []);
+
+  if (!isAdmin) return null;
+
   return (
     <div
       data-export-ignore="true"

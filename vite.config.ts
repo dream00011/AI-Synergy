@@ -433,6 +433,17 @@ function createPilotSqlitePlugin(): Plugin {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS synergy_dimensions (
+      id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      icon_name TEXT DEFAULT 'Sparkles',
+      color TEXT DEFAULT '#0284c7',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const ensureDefaultAgencyKeysSqlite = () => {
@@ -480,7 +491,9 @@ function createPilotSqlitePlugin(): Plugin {
     "ALTER TABLE api_sync_schedules ADD COLUMN sql_query_template TEXT DEFAULT '';",
     "ALTER TABLE api_sync_schedules ADD COLUMN source_table_name TEXT DEFAULT '';",
     "ALTER TABLE api_sync_schedules ADD COLUMN sql_delivery_mode TEXT DEFAULT 'post_body';",
-    "ALTER TABLE api_sync_schedules ADD COLUMN total_synced_rows INTEGER DEFAULT 0;"
+    "ALTER TABLE api_sync_schedules ADD COLUMN total_synced_rows INTEGER DEFAULT 0;",
+    "ALTER TABLE api_sync_schedules ADD COLUMN source_agency TEXT DEFAULT '';",
+    "ALTER TABLE api_sync_schedules ADD COLUMN source_website TEXT DEFAULT '';"
   ]) {
     try {
       db.prepare(alterSql).run();
@@ -1980,10 +1993,25 @@ function createPilotSqlitePlugin(): Plugin {
             }
           }
 
-          // 5.6 GET /api/pilot-sqlite/tables (List all tables in SQLite)
-          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/tables') {
+          const PMS_SQLITE_ONLY_TABLES = new Set([
+            'pms_strategic_plans',
+            'pms_projects',
+            'pms_kpi_registry',
+            'pms_decision_actions',
+            'pms_meeting_reports'
+          ]);
+
+          // 5.6 GET /api/pilot-sqlite/tables | /api/pilot-postgres/tables | /api/activity/tables (List all tables)
+          if (
+            req.method === 'GET' &&
+            (pathname === '/api/pilot-sqlite/tables' ||
+              pathname === '/api/pilot-postgres/tables' ||
+              pathname === '/api/activity/tables')
+          ) {
             try {
               const tableRows = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC").all() as Array<{ name: string }>;
+              let postgresCount = 0;
+              let sqliteCount = 0;
               const tables = tableRows.map(t => {
                 let rowCount = 0;
                 let columns: string[] = [];
@@ -1995,33 +2023,46 @@ function createPilotSqlitePlugin(): Plugin {
                   const colInfo = db.prepare(`PRAGMA table_info("${t.name}")`).all() as Array<{ name: string }>;
                   columns = colInfo.map(ci => ci.name);
                 } catch {}
+                const isSqlitePms = PMS_SQLITE_ONLY_TABLES.has(t.name);
+                if (isSqlitePms) sqliteCount += 1;
+                else postgresCount += 1;
                 return {
                   name: t.name,
                   rowCount,
                   columnCount: columns.length,
-                  columns
+                  columns,
+                  engine: isSqlitePms ? 'SQLite' : 'PostgreSQL',
+                  dbType: isSqlitePms ? 'sqlite' : 'postgres',
+                  dbName: isSqlitePms ? 'PMS SQLite' : 'DB-MDC'
                 };
               });
 
               res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({
                 ok: true,
+                dbType: 'postgres+sqlite',
+                dbName: 'DB-MDC + PMS SQLite (Local Dev)',
                 totalTables: tables.length,
+                postgresCount,
+                sqliteCount,
                 tables,
                 dbPath: 'data/pilot_activities_4regions.sqlite'
               }));
             } catch (err: any) {
               res.statusCode = 500;
-              res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to list SQLite tables' }));
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to list tables' }));
             }
             return;
           }
 
-          // 5.7 GET /api/pilot-sqlite/table-data?table=... (Retrieve rows and schema for a specific table)
-          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/table-data') {
+          // 5.7 GET /api/pilot-sqlite/table-data | /api/pilot-postgres/table-data?table=...
+          if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/table-data' || pathname === '/api/pilot-postgres/table-data')) {
             const tableName = urlObj.searchParams.get('table') || '';
             if (!tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) {
               res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: false, error: 'Invalid or missing table parameter' }));
               return;
             }
@@ -2030,26 +2071,36 @@ function createPilotSqlitePlugin(): Plugin {
               const check = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?").get(tableName);
               if (!check) {
                 res.statusCode = 404;
-                res.end(JSON.stringify({ ok: false, error: `Table '${tableName}' not found in SQLite` }));
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: `Table '${tableName}' not found` }));
                 return;
               }
 
               const columns = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ cid: number; name: string; type: string; notnull: number; dflt_value: any; pk: number }>;
               const hasCreatedAt = columns.some(c => c.name === 'created_at');
-              const orderClause = hasCreatedAt ? ' ORDER BY created_at DESC' : '';
+              const hasSyncedAt = columns.some(c => c.name === '_synced_at');
+              const orderClause = hasCreatedAt ? ' ORDER BY created_at DESC' : hasSyncedAt ? ' ORDER BY "_synced_at" DESC' : '';
               const rows = db.prepare(`SELECT * FROM "${tableName}"${orderClause} LIMIT 1000`).all();
+              const cntRow = db.prepare(`SELECT COUNT(*) as count FROM "${tableName}"`).get() as { count: number };
+              const isSqlitePms = PMS_SQLITE_ONLY_TABLES.has(tableName);
 
               res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({
                 ok: true,
                 tableName,
-                rowCount: rows.length,
+                rowCount: Number(cntRow?.count ?? rows.length),
+                returnedCount: rows.length,
                 columns,
                 rows,
+                engine: isSqlitePms ? 'SQLite' : 'PostgreSQL 16',
+                dbType: isSqlitePms ? 'sqlite' : 'postgres',
+                dbName: isSqlitePms ? 'PMS SQLite' : 'DB-MDC',
                 dbPath: 'data/pilot_activities_4regions.sqlite'
               }));
             } catch (err: any) {
               res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: false, error: err?.message || `Failed to read table ${tableName}` }));
             }
             return;
@@ -2281,6 +2332,8 @@ function createPilotSqlitePlugin(): Plugin {
                 sourceTableName: r.source_table_name || '',
                 sqlDeliveryMode: r.sql_delivery_mode || 'post_body',
                 totalSyncedRows: Number(r.total_synced_rows || 0),
+                sourceAgency: r.source_agency || '',
+                sourceWebsite: r.source_website || '',
                 isActive: Boolean(r.is_active),
                 lastRunAt: r.last_run_at,
                 lastStatus: r.last_status,
@@ -2373,6 +2426,8 @@ function createPilotSqlitePlugin(): Plugin {
               const sourceTableName = b.sourceTableName || '';
               const sqlDeliveryMode = b.sqlDeliveryMode === 'query_string' ? 'query_string' : 'post_body';
               const totalSyncedRows = Number(b.totalSyncedRows || 0);
+              const sourceAgency = String(b.sourceAgency || b.source_agency || '').trim();
+              const sourceWebsite = String(b.sourceWebsite || b.source_website || '').trim();
               const isActive = b.isActive !== undefined ? (b.isActive ? 1 : 0) : 1;
               const lastStatus = b.lastStatus || 'pending';
               const lastMessage = b.lastMessage || 'รอรอบการทำงาน';
@@ -2383,9 +2438,9 @@ function createPilotSqlitePlugin(): Plugin {
 
               db.prepare(`
                 INSERT OR REPLACE INTO api_sync_schedules 
-                (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT last_cursor_value FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, COALESCE((SELECT total_synced_rows FROM api_sync_schedules WHERE id = ?), ?), ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
-              `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, id, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, id, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
+                (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, source_agency, source_website, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT last_cursor_value FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, COALESCE((SELECT total_synced_rows FROM api_sync_schedules WHERE id = ?), ?), COALESCE(NULLIF(?, ''), (SELECT source_agency FROM api_sync_schedules WHERE id = ?), ''), COALESCE(NULLIF(?, ''), (SELECT source_website FROM api_sync_schedules WHERE id = ?), ''), ?, ?, ?, ?, COALESCE((SELECT created_at FROM api_sync_schedules WHERE id = ?), ?), ?)
+              `).run(id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, id, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, id, totalSyncedRows, sourceAgency, id, sourceWebsite, id, isActive, b.lastRunAt || null, lastStatus, lastMessage, id, now, now);
 
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2502,9 +2557,13 @@ function createPilotSqlitePlugin(): Plugin {
 
           // 10. POST /api/pilot-sqlite/api-schedules/trigger-sync
           if (req.method === 'POST' && pathname === '/api/pilot-sqlite/api-schedules/trigger-sync') {
+            let preservePendingOnFail = false;
+            let scheduleIdForErr = '';
             try {
               const b = await readJsonBody(req);
               const scheduleId = b.scheduleId || b.id || urlObj.searchParams.get('id');
+              scheduleIdForErr = String(scheduleId || '');
+              preservePendingOnFail = Boolean(b.preservePendingOnFail);
               const sched = db.prepare('SELECT * FROM api_sync_schedules WHERE id = ?').get(scheduleId) as any;
               if (!sched) {
                 res.statusCode = 404;
@@ -2630,6 +2689,31 @@ function createPilotSqlitePlugin(): Plugin {
                   ? `Incremental: เพิ่มใหม่ +${insertedCount} แถว (รวม ${totalRowsInTable} แถว) • Last Key: ${nextCursorValue || '-'}`
                   : `Replacement: ลบของเดิมและนำเข้าใหม่ทั้งหมด ${insertedCount} แถว`;
 
+              let previewRows: any[] = rowsToInsert.slice(0, 300);
+              try {
+                if (colNames.length > 0) {
+                  previewRows = db.prepare(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`).all() as any[];
+                }
+              } catch {}
+              const cleanPreview = previewRows.map((row) => {
+                const out: Record<string, any> = {};
+                for (const [k, v] of Object.entries(row || {})) {
+                  if (k === '_synced_at') continue;
+                  out[k] = typeof v === 'string' ? v.trim() : (v ?? '');
+                }
+                return out;
+              });
+              const existingDs = db.prepare('SELECT source_agency, source_website, created_at FROM central_dataset_pool WHERE id = ?').get(sched.dataset_id) as any;
+              const effAgency = (existingDs?.source_agency || sched.source_agency || '').trim() || 'API External Ingestion';
+              const effWebsite = (existingDs?.source_website || sched.source_website || sched.endpoint_url || '').trim();
+              const colsJson = JSON.stringify(cleanFields.map((f: any) => ({ name: f.name, type: f.pgType })));
+              const rawJson = JSON.stringify(cleanPreview);
+              db.prepare(`
+                INSERT OR REPLACE INTO central_dataset_pool
+                (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+                VALUES (?, ?, 'external_agency', 'unassigned', 'API Service (PostgreSQL)', ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+              `).run(sched.dataset_id, sched.dataset_name, effAgency, effWebsite, totalRowsInTable, colNames.length, colsJson, rawJson, rawJson, existingDs?.created_at || now, now);
+
               db.prepare(
                 `UPDATE api_sync_schedules SET target_table_name = ?, schema_fields_json = ?, last_cursor_value = ?, total_synced_rows = ?, last_run_at = ?, last_status = 'success', last_message = ?, updated_at = ? WHERE id = ?`
               ).run(safeTable, JSON.stringify(cleanFields), nextCursorValue, totalRowsInTable, now, statusMsg, now, scheduleId);
@@ -2638,6 +2722,17 @@ function createPilotSqlitePlugin(): Plugin {
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, syncResult: { success: true, targetTableName: safeTable, syncMode, insertedCount, totalRows: totalRowsInTable, lastCursorValue: nextCursorValue } }));
             } catch (err: any) {
+              if (preservePendingOnFail && scheduleIdForErr) {
+                const nowErr = new Date().toISOString();
+                const pendingMsg = `สร้างตาราง PostgreSQL และ Dataset แล้ว • รอ Sync รอบถัดไป (เชื่อมต่อรอบแรกไม่สำเร็จ: ${err.message})`;
+                try {
+                  db.prepare(`UPDATE api_sync_schedules SET last_status = 'pending', last_message = ?, updated_at = ? WHERE id = ?`).run(pendingMsg, nowErr, scheduleIdForErr);
+                } catch {}
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, pending: true, error: err.message }));
+                return;
+              }
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -3466,6 +3561,63 @@ function createPilotSqlitePlugin(): Plugin {
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: false, error: err.message }));
             }
+            return;
+          }
+
+          // 20b. Custom Main Synergy Dimensions (Dev SQLite Fallback)
+          if (req.method === 'GET' && pathname === '/api/pilot-sqlite/synergy-dimensions') {
+            const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+            const rows: any[] = domainIdFilter
+              ? db.prepare('SELECT * FROM synergy_dimensions WHERE domain_id = ? ORDER BY created_at DESC').all(domainIdFilter)
+              : db.prepare('SELECT * FROM synergy_dimensions ORDER BY created_at DESC').all();
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              ok: true,
+              dimensions: rows.map((r) => ({
+                id: r.id,
+                domainId: r.domain_id,
+                title: r.title,
+                description: r.description || '',
+                iconName: r.icon_name || 'Sparkles',
+                color: r.color || '#0284c7',
+                isCustom: true,
+                createdAt: r.created_at,
+                updatedAt: r.updated_at
+              }))
+            }));
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/synergy-dimensions') {
+            const b = await readJsonBody(req);
+            const now = new Date().toISOString();
+            const id = String(b.id || `dim_${Date.now().toString().slice(-7)}`).trim();
+            const domainId = String(b.domainId || 'moral-index').trim();
+            const title = String(b.title || '').trim();
+            const description = String(b.description || `หัวข้อหลักสำหรับเชื่อมโยงและชี้ข้อมูล Synergy: ${title}`).trim();
+            const iconName = String(b.iconName || 'Sparkles').trim();
+            const color = String(b.color || '#0284c7').trim();
+            db.prepare(`
+              INSERT OR REPLACE INTO synergy_dimensions (id, domain_id, title, description, icon_name, color, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(id, domainId, title, description, iconName, color, now, now);
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              ok: true,
+              dimension: { id, domainId, title, description, iconName, color, isCustom: true, createdAt: now, updatedAt: now }
+            }));
+            return;
+          }
+
+          if (req.method === 'DELETE' && pathname === '/api/pilot-sqlite/synergy-dimensions') {
+            const id = String(urlObj.searchParams.get('id') || '').trim();
+            if (id) {
+              db.prepare('DELETE FROM synergy_dimensions WHERE id = ?').run(id);
+              db.prepare('DELETE FROM synergy_initiatives_registry WHERE dimension_id = ?').run(id);
+              db.prepare('DELETE FROM generated_synergy_dashboards WHERE dimension_id = ?').run(id);
+            }
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, id }));
             return;
           }
 

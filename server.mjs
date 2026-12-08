@@ -443,6 +443,18 @@ async function initMdcTables(pool) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_api_keys_token ON agency_api_keys (api_key);
 
+    CREATE TABLE IF NOT EXISTS synergy_dimensions (
+      id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      icon_name TEXT DEFAULT 'Sparkles',
+      color TEXT DEFAULT '#0284c7',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_synergy_dimensions_domain ON synergy_dimensions (domain_id, created_at DESC);
+
     CREATE TABLE IF NOT EXISTS task_project (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -493,6 +505,8 @@ async function initMdcTables(pool) {
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS source_table_name TEXT DEFAULT ''");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS sql_delivery_mode TEXT DEFAULT 'post_body'");
     await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS total_synced_rows INTEGER DEFAULT 0");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS source_agency TEXT DEFAULT ''");
+    await pool.query("ALTER TABLE api_sync_schedules ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
   } catch {}
   try {
     const seedCandidates = [
@@ -1185,7 +1199,50 @@ function extractRowsFromApiJson(json) {
 // --------------------------------------------------------------------------
 // API SCHEDULER SYNC JOB EXECUTOR (POSTGRESQL DB-MDC ONLY)
 // --------------------------------------------------------------------------
-async function executeApiSyncJob(sched) {
+function stripInternalSyncMetaFromRow(row) {
+  if (!row || typeof row !== 'object') return {};
+  const cleaned = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (k === '_synced_at') continue;
+    cleaned[k] = v;
+  }
+  return cleaned;
+}
+
+function buildCleansedApiSnapshotRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((raw) => {
+    const src = stripInternalSyncMetaFromRow(raw);
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+      const lowerK = k.toLowerCase();
+      if (v === null || v === undefined) {
+        out[k] = '';
+        continue;
+      }
+      if (typeof v === 'string') {
+        let s = v.trim();
+        if (lowerK.includes('prov') || k.includes('จังหวัด')) {
+          s = s.replace(/^(จังหวัด|จ\.)\s*/g, '').trim();
+          if (s === 'กทม' || s === 'กทม.' || s === 'กรุงเทพฯ') s = 'กรุงเทพมหานคร';
+        } else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
+          const parsed = Number(s.replace(/,/g, ''));
+          if (Number.isFinite(parsed)) {
+            out[k] = parsed;
+            continue;
+          }
+        }
+        out[k] = s;
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  });
+}
+
+async function executeApiSyncJob(sched, options = {}) {
+  const preservePendingOnFail = Boolean(options?.preservePendingOnFail);
   const now = new Date().toISOString();
   if (!pgMdcPool) {
     throw new Error('PostgreSQL (DB-MDC) is not connected — API sync requires PostgreSQL');
@@ -1362,9 +1419,11 @@ async function executeApiSyncJob(sched) {
       }
     }
 
-    // Mirror latest snapshot into central_dataset_pool so it is visible in Central Pool & Synergy
+    // Mirror latest snapshot into central_dataset_pool so it is immediately ready in Central Pool & Synergy
     const datasetId = sched.dataset_id;
     const datasetName = sched.dataset_name;
+    const effectiveAgency = (sched.source_agency || '').trim() || 'API External Ingestion';
+    const effectiveWebsite = (sched.source_website || '').trim() || sched.endpoint_url || '';
     const columnsJson = JSON.stringify(cleanFields.map((f) => ({ name: f.name, type: f.pgType })));
     let previewRows = rowsToInsert.slice(0, 300);
     try {
@@ -1372,7 +1431,10 @@ async function executeApiSyncJob(sched) {
         previewRows = (await pgMdcPool.query(`SELECT * FROM "${safeTable}" ORDER BY "_synced_at" DESC LIMIT 300`)).rows;
       }
     } catch {}
-    const rawDataJson = JSON.stringify(previewRows);
+    const rawPreviewRows = previewRows.map(stripInternalSyncMetaFromRow);
+    const cleansedPreviewRows = buildCleansedApiSnapshotRows(rawPreviewRows);
+    const rawDataJson = JSON.stringify(rawPreviewRows);
+    const cleansedDataJson = JSON.stringify(cleansedPreviewRows);
     const statusMsg =
       syncMode === 'incremental'
         ? `Incremental: เพิ่มใหม่ +${insertedCount} แถว (รวม ${totalRowsInTable} แถว) • Last Key: ${nextCursorValue || '-'}`
@@ -1380,16 +1442,21 @@ async function executeApiSyncJob(sched) {
 
     await pgMdcPool.query(`
       INSERT INTO central_dataset_pool 
-      (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-      VALUES ($1, $2, 'external_agency', 'moral-index', 'API Service (PostgreSQL)', 'API External Ingestion', $3, $4, $5, $6, $7, 0, 0, $8, $9)
+      (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+      VALUES ($1, $2, 'external_agency', 'unassigned', 'API Service (PostgreSQL)', $3, $4, $5, $6, $7, $8, $9, 1, 1, $10, $11)
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
+        source_agency = COALESCE(NULLIF(central_dataset_pool.source_agency, ''), EXCLUDED.source_agency),
+        source_website = COALESCE(NULLIF(central_dataset_pool.source_website, ''), EXCLUDED.source_website),
         row_count = EXCLUDED.row_count,
         column_count = EXCLUDED.column_count,
         columns_json = EXCLUDED.columns_json,
         raw_data_json = EXCLUDED.raw_data_json,
+        cleansed_data_json = EXCLUDED.cleansed_data_json,
+        is_cleansed = 1,
+        is_ready_for_synergy = 1,
         updated_at = EXCLUDED.updated_at
-    `, [datasetId, datasetName, sched.endpoint_url, totalRowsInTable, colNames.length, columnsJson, rawDataJson, now, now]);
+    `, [datasetId, datasetName, effectiveAgency, effectiveWebsite, totalRowsInTable, colNames.length, columnsJson, rawDataJson, cleansedDataJson, now, now]);
 
     await pgMdcPool.query(`
       UPDATE api_sync_schedules 
@@ -1428,6 +1495,23 @@ async function executeApiSyncJob(sched) {
     };
   } catch (err) {
     console.error(`[API Scheduler Error] ${sched.dataset_name}:`, err.message);
+    if (preservePendingOnFail) {
+      const pendingMsg = `สร้างตาราง PostgreSQL และ Dataset แล้ว • รอ Sync รอบถัดไป (เชื่อมต่อรอบแรกไม่สำเร็จ: ${err.message})`;
+      if (pgMdcPool) {
+        await pgMdcPool.query(`
+          UPDATE api_sync_schedules 
+          SET last_status = 'pending', last_message = $1, updated_at = $2
+          WHERE id = $3
+        `, [pendingMsg, now, sched.id]);
+      }
+      return {
+        success: false,
+        pending: true,
+        error: err.message,
+        timestamp: now
+      };
+    }
+
     const failMsg = `เกิดข้อผิดพลาด: ${err.message}`;
     if (pgMdcPool) {
       await pgMdcPool.query(`
@@ -3393,8 +3477,21 @@ async function handleApiRequest(req, res, urlObj) {
     }
   }
 
-  // 5.6 GET /api/activity/tables (PostgreSQL DB-MDC only)
-  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/tables' || pathname === '/api/pilot-postgres/tables')) {
+  const PMS_SQLITE_ONLY_TABLES = new Set([
+    'pms_strategic_plans',
+    'pms_projects',
+    'pms_kpi_registry',
+    'pms_decision_actions',
+    'pms_meeting_reports'
+  ]);
+
+  // 5.6 GET /api/activity/tables | /api/pilot-sqlite/tables | /api/pilot-postgres/tables (Live PostgreSQL DB-MDC + SQLite PMS)
+  if (
+    req.method === 'GET' &&
+    (pathname === '/api/pilot-sqlite/tables' ||
+      pathname === '/api/pilot-postgres/tables' ||
+      pathname === '/api/activity/tables')
+  ) {
     if (!requirePostgres(res)) return;
     try {
       const tblRes = await pgMdcPool.query(`
@@ -3404,6 +3501,9 @@ async function handleApiRequest(req, res, urlObj) {
         ORDER BY table_name ASC
       `);
       const tables = [];
+      let postgresCount = 0;
+      let sqliteCount = 0;
+
       for (const t of tblRes.rows) {
         const tName = t.table_name;
         let rowCount = 0;
@@ -3419,41 +3519,124 @@ async function handleApiRequest(req, res, urlObj) {
           );
           columns = colRes.rows.map(r => r.column_name);
         } catch {}
+        postgresCount += 1;
         tables.push({
           name: tName,
           rowCount,
           columnCount: columns.length,
-          columns
+          columns,
+          engine: 'PostgreSQL',
+          dbType: 'postgres',
+          dbName: 'DB-MDC'
         });
       }
 
+      // Include the 5 exclusive PMS tables stored in local SQLite
+      const seenNames = new Set(tables.map((t) => t.name));
+      try {
+        const sqliteTblRows = db
+          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC")
+          .all();
+        for (const st of sqliteTblRows) {
+          const tName = st.name;
+          if (!PMS_SQLITE_ONLY_TABLES.has(tName) || seenNames.has(tName)) continue;
+          let rowCount = 0;
+          let columns = [];
+          try {
+            const c = db.prepare(`SELECT COUNT(*) as cnt FROM "${tName}"`).get();
+            rowCount = Number(c?.cnt || 0);
+          } catch {}
+          try {
+            const colInfo = db.prepare(`PRAGMA table_info("${tName}")`).all();
+            columns = colInfo.map((ci) => ci.name);
+          } catch {}
+          sqliteCount += 1;
+          tables.push({
+            name: tName,
+            rowCount,
+            columnCount: columns.length,
+            columns,
+            engine: 'SQLite',
+            dbType: 'sqlite',
+            dbName: 'PMS SQLite'
+          });
+        }
+      } catch (sqErr) {
+        console.warn('[SQLite PMS] Could not inspect PMS SQLite tables:', sqErr?.message);
+      }
+
       res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({
         ok: true,
-        dbType: 'postgres',
-        dbName: 'DB-MDC',
+        dbType: 'postgres+sqlite',
+        dbName: 'DB-MDC (PostgreSQL 16) + PMS (SQLite)',
         totalTables: tables.length,
+        postgresCount,
+        sqliteCount,
         tables,
-        dbPath: 'PostgreSQL 16 (DB-MDC)'
+        dbPath: 'PostgreSQL 16 (DB-MDC) + SQLite (PMS)'
       }));
       return;
     } catch (err) {
       res.statusCode = 500;
-      res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to list PostgreSQL tables' }));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err?.message || 'Failed to list database tables' }));
       return;
     }
   }
 
-  // 5.7 GET /api/activity/table-data (PostgreSQL DB-MDC only)
+  // 5.7 GET /api/pilot-sqlite/table-data | /api/pilot-postgres/table-data (PostgreSQL DB-MDC + SQLite PMS)
   if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/table-data' || pathname === '/api/pilot-postgres/table-data')) {
-    if (!requirePostgres(res)) return;
     const tableName = urlObj.searchParams.get('table') || '';
     if (!tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) {
       res.statusCode = 400;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: false, error: 'Invalid or missing table parameter' }));
       return;
     }
 
+    // Route the 5 exclusive PMS tables directly to local SQLite
+    if (PMS_SQLITE_ONLY_TABLES.has(tableName)) {
+      try {
+        const exists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?").get(tableName);
+        if (!exists) {
+          res.statusCode = 404;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify({ ok: false, error: `Table '${tableName}' not found in PMS SQLite` }));
+          return;
+        }
+        const columns = db.prepare(`PRAGMA table_info("${tableName}")`).all();
+        const hasCreatedAt = columns.some((c) => c.name === 'created_at');
+        const orderClause = hasCreatedAt ? ' ORDER BY created_at DESC' : '';
+        const rows = db.prepare(`SELECT * FROM "${tableName}"${orderClause} LIMIT 1000`).all();
+        const cntRow = db.prepare(`SELECT COUNT(*) as count FROM "${tableName}"`).get();
+        const totalCount = Number(cntRow?.count || 0);
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({
+          ok: true,
+          tableName,
+          rowCount: totalCount,
+          returnedCount: rows.length,
+          columns,
+          rows,
+          engine: 'SQLite',
+          dbType: 'sqlite',
+          dbName: 'PMS SQLite',
+          dbPath: 'data/pilot_activities_4regions.sqlite (PMS)'
+        }));
+        return;
+      } catch (err) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: err?.message || `Failed to read SQLite table ${tableName}` }));
+        return;
+      }
+    }
+
+    if (!requirePostgres(res)) return;
     try {
       const checkRes = await pgMdcPool.query(
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1`,
@@ -3461,6 +3644,7 @@ async function handleApiRequest(req, res, urlObj) {
       );
       if (checkRes.rows.length === 0) {
         res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(JSON.stringify({ ok: false, error: `Table '${tableName}' not found in PostgreSQL DB-MDC` }));
         return;
       }
@@ -3482,12 +3666,14 @@ async function handleApiRequest(req, res, urlObj) {
       }));
 
       const hasCreatedAt = colRes.rows.some(c => c.column_name === 'created_at');
-      const orderClause = hasCreatedAt ? ' ORDER BY created_at DESC' : '';
+      const hasSyncedAt = colRes.rows.some(c => c.column_name === '_synced_at');
+      const orderClause = hasCreatedAt ? ' ORDER BY created_at DESC' : hasSyncedAt ? ' ORDER BY "_synced_at" DESC' : '';
       const rowsRes = await pgMdcPool.query(`SELECT * FROM "${tableName}"${orderClause} LIMIT 1000`);
       const countRes = await pgMdcPool.query(`SELECT COUNT(*) as count FROM "${tableName}"`);
       const totalCount = Number(countRes.rows[0]?.count || 0);
 
       res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({
         ok: true,
         tableName,
@@ -3495,6 +3681,7 @@ async function handleApiRequest(req, res, urlObj) {
         returnedCount: rowsRes.rows.length,
         columns,
         rows: rowsRes.rows,
+        engine: 'PostgreSQL 16',
         dbType: 'postgres',
         dbName: 'DB-MDC',
         dbPath: 'PostgreSQL 16 (DB-MDC)'
@@ -3502,6 +3689,7 @@ async function handleApiRequest(req, res, urlObj) {
       return;
     } catch (err) {
       res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: false, error: err?.message || `Failed to read table ${tableName}` }));
       return;
     }
@@ -3789,6 +3977,8 @@ async function handleApiRequest(req, res, urlObj) {
         sourceTableName: r.source_table_name || '',
         sqlDeliveryMode: r.sql_delivery_mode || 'post_body',
         totalSyncedRows: Number(r.total_synced_rows || 0),
+        sourceAgency: r.source_agency || '',
+        sourceWebsite: r.source_website || '',
         isActive: Boolean(r.is_active),
         lastRunAt: r.last_run_at,
         lastStatus: r.last_status,
@@ -3840,6 +4030,8 @@ async function handleApiRequest(req, res, urlObj) {
       const sourceTableName = b.sourceTableName || '';
       const sqlDeliveryMode = b.sqlDeliveryMode === 'query_string' ? 'query_string' : 'post_body';
       const totalSyncedRows = Number(b.totalSyncedRows || 0);
+      const sourceAgency = String(b.sourceAgency || b.source_agency || '').trim();
+      const sourceWebsite = String(b.sourceWebsite || b.source_website || '').trim();
       const isActive = b.isActive !== undefined ? (b.isActive ? 1 : 0) : 1;
       const lastStatus = b.lastStatus || 'pending';
       const lastMessage = b.lastMessage || 'รอรอบการทำงาน';
@@ -3851,8 +4043,8 @@ async function handleApiRequest(req, res, urlObj) {
 
       await pgMdcPool.query(`
         INSERT INTO api_sync_schedules 
-        (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, is_active, last_run_at, last_status, last_message, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+        (id, dataset_id, dataset_name, endpoint_url, http_method, headers_json, schedule_type, schedule_time, schedule_days_json, custom_dates_json, target_table_name, schema_fields_json, sync_mode, sequence_key_field, last_cursor_value, sql_query_template, source_table_name, sql_delivery_mode, total_synced_rows, source_agency, source_website, is_active, last_run_at, last_status, last_message, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
         ON CONFLICT (id) DO UPDATE SET
           dataset_name = EXCLUDED.dataset_name,
           endpoint_url = EXCLUDED.endpoint_url,
@@ -3869,9 +4061,11 @@ async function handleApiRequest(req, res, urlObj) {
           sql_query_template = EXCLUDED.sql_query_template,
           source_table_name = EXCLUDED.source_table_name,
           sql_delivery_mode = EXCLUDED.sql_delivery_mode,
+          source_agency = COALESCE(NULLIF(EXCLUDED.source_agency, ''), api_sync_schedules.source_agency),
+          source_website = COALESCE(NULLIF(EXCLUDED.source_website, ''), api_sync_schedules.source_website),
           is_active = EXCLUDED.is_active,
           updated_at = EXCLUDED.updated_at
-      `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, totalSyncedRows, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
+      `, [id, datasetId, datasetName, endpointUrl, httpMethod, headersJson, scheduleType, scheduleTime, scheduleDaysJson, customDatesJson, targetTableName, schemaFieldsJson, syncMode, sequenceKeyField, lastCursorValue, sqlQueryTemplate, sourceTableName, sqlDeliveryMode, totalSyncedRows, sourceAgency, sourceWebsite, isActive, b.lastRunAt || null, lastStatus, lastMessage, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4062,11 +4256,19 @@ async function handleApiRequest(req, res, urlObj) {
         return;
       }
 
-      const syncResult = await executeApiSyncJob(sched);
+      const preservePendingOnFail = Boolean(b.preservePendingOnFail);
+      const syncResult = await executeApiSyncJob(sched, { preservePendingOnFail });
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, syncResult, dbType: 'postgres', dbName: 'DB-MDC' }));
+      res.end(JSON.stringify({
+        ok: Boolean(syncResult?.success),
+        pending: Boolean(syncResult?.pending),
+        error: syncResult?.error,
+        syncResult,
+        dbType: 'postgres',
+        dbName: 'DB-MDC'
+      }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -4332,6 +4534,103 @@ async function handleApiRequest(req, res, urlObj) {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'ลบ Synergy Initiative สำเร็จ' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 19b. GET & POST & DELETE /api/pilot-sqlite/synergy-dimensions (Custom Main Synergy Dimensions in PostgreSQL DB-MDC)
+  if (req.method === 'GET' && (pathname === '/api/pilot-sqlite/synergy-dimensions' || pathname === '/api/pilot-postgres/synergy-dimensions')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const domainIdFilter = String(urlObj.searchParams.get('domainId') || '').trim();
+      const queryRes = domainIdFilter
+        ? await pgMdcPool.query('SELECT * FROM synergy_dimensions WHERE domain_id = $1 ORDER BY created_at DESC', [domainIdFilter])
+        : await pgMdcPool.query('SELECT * FROM synergy_dimensions ORDER BY created_at DESC');
+      const dimensions = queryRes.rows.map((r) => ({
+        id: r.id,
+        domainId: r.domain_id,
+        title: r.title,
+        description: r.description || '',
+        iconName: r.icon_name || 'Sparkles',
+        color: r.color || '#0284c7',
+        isCustom: true,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at
+      }));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, dimensions, dbType: 'postgres', dbName: 'DB-MDC' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/synergy-dimensions' || pathname === '/api/pilot-postgres/synergy-dimensions')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const now = new Date().toISOString();
+      const id = String(b.id || `dim_${Date.now().toString().slice(-7)}`).trim();
+      const domainId = String(b.domainId || b.domain_id || 'moral-index').trim();
+      const title = String(b.title || '').trim();
+      if (!title) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'กรุณาระบุชื่อหัวข้อหลัก Synergy' }));
+        return;
+      }
+      const description = String(b.description || `หัวข้อหลักสำหรับเชื่อมโยงและชี้ข้อมูล Synergy: ${title}`).trim();
+      const iconName = String(b.iconName || b.icon_name || 'Sparkles').trim();
+      const color = String(b.color || '#0284c7').trim();
+
+      await pgMdcPool.query(
+        `INSERT INTO synergy_dimensions (id, domain_id, title, description, icon_name, color, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           domain_id = EXCLUDED.domain_id,
+           title = EXCLUDED.title,
+           description = EXCLUDED.description,
+           icon_name = EXCLUDED.icon_name,
+           color = EXCLUDED.color,
+           updated_at = EXCLUDED.updated_at`,
+        [id, domainId, title, description, iconName, color, now]
+      );
+
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({
+        ok: true,
+        dimension: { id, domainId, title, description, iconName, color, isCustom: true, createdAt: now, updatedAt: now },
+        dbType: 'postgres',
+        dbName: 'DB-MDC'
+      }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'DELETE' && (pathname === '/api/pilot-sqlite/synergy-dimensions' || pathname === '/api/pilot-postgres/synergy-dimensions')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const id = String(urlObj.searchParams.get('id') || '').trim();
+      if (id) {
+        await pgMdcPool.query('DELETE FROM synergy_dimensions WHERE id = $1', [id]);
+        await pgMdcPool.query('DELETE FROM synergy_initiatives_registry WHERE dimension_id = $1', [id]);
+        await pgMdcPool.query('DELETE FROM generated_synergy_dashboards WHERE dimension_id = $1', [id]);
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC' }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -5364,8 +5663,15 @@ async function loadMergedSynergyCatalogFromPg() {
     ])
   );
   const dashboardMap = new Map();
+  const customDimensionTitleMap = new Map();
 
   if (pgMdcPool) {
+    try {
+      const dimRows = (await pgMdcPool.query('SELECT id, title FROM synergy_dimensions')).rows;
+      for (const dr of dimRows) {
+        if (dr.id && dr.title) customDimensionTitleMap.set(dr.id, dr.title);
+      }
+    } catch {}
     try {
       const coreTopics = (await pgMdcPool.query('SELECT id, title, color, description FROM mdc_core_topics')).rows;
       for (const ct of coreTopics) {
@@ -5397,7 +5703,7 @@ async function loadMergedSynergyCatalogFromPg() {
           domainId: r.domain_id || existing?.domainId || 'moral-index',
           domainTitle: domMeta?.domainTitle || existing?.domainTitle || r.domain_id,
           dimensionId: r.dimension_id || existing?.dimensionId || 'synergy_topics',
-          dimensionTitle: existing?.dimensionTitle || r.dimension_id || 'หัวข้อ Synergy',
+          dimensionTitle: customDimensionTitleMap.get(r.dimension_id) || existing?.dimensionTitle || r.dimension_id || 'หัวข้อ Synergy',
           description: r.description || existing?.description || '',
           internalTableIds: Array.isArray(internalIds) && internalIds.length ? internalIds : (existing?.internalTableIds || []),
           externalTableIds: Array.isArray(externalIds) && externalIds.length ? externalIds : (existing?.externalTableIds || []),
@@ -5440,7 +5746,7 @@ async function loadMergedSynergyCatalogFromPg() {
           domainId: r.domain_id || existing?.domainId || 'moral-index',
           domainTitle: domMeta?.domainTitle || r.domain_title || existing?.domainTitle || r.domain_id,
           dimensionId: r.dimension_id || existing?.dimensionId || 'synergy_topics',
-          dimensionTitle: r.dimension_title || existing?.dimensionTitle || 'หัวข้อ Synergy',
+          dimensionTitle: customDimensionTitleMap.get(r.dimension_id) || r.dimension_title || existing?.dimensionTitle || 'หัวข้อ Synergy',
           description: existing?.description || synergySummary?.executiveSummary || '',
           internalTableIds: Array.isArray(internalIds) && internalIds.length ? internalIds : (existing?.internalTableIds || []),
           externalTableIds: Array.isArray(externalIds) && externalIds.length ? externalIds : (existing?.externalTableIds || []),
