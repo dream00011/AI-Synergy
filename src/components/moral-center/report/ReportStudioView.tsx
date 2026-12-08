@@ -101,6 +101,20 @@ export const ReportStudioView: React.FC = () => {
   const [reportAiPrompt, setReportAiPrompt] = useState<string>('');
   const [isRunningReportAi, setIsRunningReportAi] = useState<boolean>(false);
 
+  // Collapsible Top Studio Zones (Doc Bar, AI Prompt Zone, Layout & Export Bar)
+  const [collapsedZones, setCollapsedZones] = useState<{
+    docBar: boolean;
+    aiPrompt: boolean;
+    layoutBar: boolean;
+  }>({
+    docBar: false,
+    aiPrompt: false,
+    layoutBar: false
+  });
+  const toggleTopZone = (zone: 'docBar' | 'aiPrompt' | 'layoutBar') => {
+    setCollapsedZones((prev) => ({ ...prev, [zone]: !prev[zone] }));
+  };
+
   // Export & Save feedback
   const [exportingType, setExportingType] = useState<string | null>(null);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
@@ -710,7 +724,306 @@ export const ReportStudioView: React.FC = () => {
         .mdc-dark-header, .mdc-dark-header * { color: #ffffff !important; }
         .mdc-dark-header p, .mdc-dark-header small { color: rgba(255,255,255,0.88) !important; }
       `}</style>
-      {/* TOP STUDIO TOOLBAR */}
+      {/* =====================================================================
+          TOP STUDIO ZONES (Scrollable Zone 1 & Zone 2 + Sticky Zone 3 below AI Prompt)
+          Each Zone has a top-right chevron toggle to collapse compactly so the canvas stays unobstructed
+      ===================================================================== */}
+      <div
+        data-report-ui-chrome="true"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: '#ffffff',
+          borderBottom: '1px solid #e2e8f0',
+          padding: '10px 20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px'
+        }}
+      >
+        {/* ZONE 1: Document Library, Report Title, Undo/Redo, Save (Collapsible) */}
+        <div
+          style={{
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '12px',
+            padding: collapsedZones.docBar ? '6px 12px' : '10px 14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            transition: 'padding 0.15s ease'
+          }}
+        >
+          {collapsedZones.docBar ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>
+                <FolderOpen size={14} color="#0284c7" style={{ flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  เอกสาร: <strong style={{ color: '#0f172a' }}>{doc.title}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleTopZone('docBar')}
+                title="ขยายแถบชื่อเอกสารและการบันทึก"
+                style={{
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#475569',
+                  borderRadius: '7px',
+                  padding: '3px 7px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  fontFamily: 'inherit',
+                  flexShrink: 0
+                }}
+              >
+                <span>แสดง</span>
+                <ChevronDown size={14} />
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1, minWidth: '280px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowLibraryDrawer((v) => !v)}
+                  style={{
+                    padding: '8px 13px',
+                    borderRadius: '10px',
+                    border: '1.5px solid #cbd5e1',
+                    background: showLibraryDrawer ? '#eff6ff' : '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontFamily: 'inherit',
+                    flexShrink: 0
+                  }}
+                >
+                  <FolderOpen size={16} color="#0284c7" />
+                  <span>คลังรายงาน ({savedReports.length})</span>
+                </button>
+
+                <input
+                  type="text"
+                  aria-label="ชื่อรายงาน"
+                  value={doc.title}
+                  onChange={(e) => setDoc((prev) => ({ ...prev, title: e.target.value }))}
+                  style={{
+                    flex: 1,
+                    minWidth: '240px',
+                    padding: '8px 13px',
+                    borderRadius: '10px',
+                    border: '1.5px solid #cbd5e1',
+                    background: '#ffffff',
+                    fontSize: '15px',
+                    fontWeight: 800,
+                    color: '#0f172a',
+                    fontFamily: 'inherit'
+                  }}
+                />
+              </div>
+
+              {/* Right Cluster: Undo / Redo / Save + Zone Collapse Chevron */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  title="ย้อนกลับ (Ctrl+Z)"
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '9px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: undoStack.length ? '#0f172a' : '#cbd5e1',
+                    cursor: undoStack.length ? 'pointer' : 'not-allowed'
+                  }}
+                >
+                  <Undo2 size={16} />
+                </button>
+                <button
+                  type="button"
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  title="ทำซ้ำ (Ctrl+Y)"
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '9px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: redoStack.length ? '#0f172a' : '#cbd5e1',
+                    cursor: redoStack.length ? 'pointer' : 'not-allowed'
+                  }}
+                >
+                  <Redo2 size={16} />
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => handleSaveReport(false)}
+                  title="บันทึกรายงานลงฐานข้อมูล PostgreSQL"
+                  style={{
+                    padding: '8px 13px',
+                    borderRadius: '9px',
+                    border: '1px solid #10b981',
+                    background: '#ecfdf5',
+                    color: '#047857',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    cursor: isSaving ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    fontFamily: 'inherit'
+                  }}
+                >
+                  <Save size={15} />
+                  <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึก'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleTopZone('docBar')}
+                  title="ซ่อนแถบชื่อเอกสารให้เล็กลง"
+                  style={{
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#64748b',
+                    borderRadius: '8px',
+                    padding: '7px',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <ChevronUp size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ZONE 2: Report-Level AI Copilot Prompt Bar (2-Line Textarea + Top-Right Collapse Toggle) */}
+        <div
+          style={{
+            width: '100%',
+            background: '#f8fafc',
+            border: '1.5px solid #93c5fd',
+            borderRadius: '12px',
+            padding: collapsedZones.aiPrompt ? '6px 12px' : '10px 14px',
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            transition: 'padding 0.15s ease'
+          }}
+        >
+          {/* Compact Zone 2 Header with Top-Right Collapse Chevron */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 800, color: '#1d4ed8' }}>
+              <Sparkles size={15} color="#2563eb" />
+              <span>AI Copilot ปรับแต่งรายงาน</span>
+              {!collapsedZones.aiPrompt && (
+                <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748b' }}>
+                  (กด Enter เพื่อสั่ง AI • Shift+Enter ขึ้นบรรทัดใหม่)
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleTopZone('aiPrompt')}
+              title={collapsedZones.aiPrompt ? 'ขยายโซน AI Prompt' : 'ซ่อนโซน AI Prompt ให้เล็กลง'}
+              style={{
+                border: '1px solid #bfdbfe',
+                background: '#ffffff',
+                color: '#1d4ed8',
+                borderRadius: '7px',
+                padding: collapsedZones.aiPrompt ? '3px 7px' : '3px 6px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                fontFamily: 'inherit',
+                flexShrink: 0
+              }}
+            >
+              {collapsedZones.aiPrompt && <span>แสดง AI Prompt</span>}
+              {collapsedZones.aiPrompt ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            </button>
+          </div>
+
+          {!collapsedZones.aiPrompt && (
+            <div style={{ display: 'flex', alignItems: 'stretch', gap: '10px', width: '100%' }}>
+              <textarea
+                rows={2}
+                value={reportAiPrompt}
+                onChange={(e) => setReportAiPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !isRunningReportAi) {
+                    e.preventDefault();
+                    handleRunReportAi();
+                  }
+                }}
+                placeholder="สั่ง AI ปรับแต่งทั้งรายงานหรือกราฟ เช่น เปลี่ยนเป็น Template Executive Boardroom 16:9 โทนสีกรมท่า หรือเพิ่มบทวิเคราะห์สรุปผู้บริหารและตั้งแอนิเมชันกราฟแบบไล่จังหวะ..."
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: '56px',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '9px',
+                  background: '#ffffff',
+                  padding: '8px 12px',
+                  fontSize: '14px',
+                  lineHeight: 1.5,
+                  color: '#0f172a',
+                  outline: 'none',
+                  fontFamily: 'inherit',
+                  resize: 'vertical',
+                  boxSizing: 'border-box'
+                }}
+              />
+              <button
+                type="button"
+                disabled={isRunningReportAi || !reportAiPrompt.trim()}
+                onClick={handleRunReportAi}
+                style={{
+                  padding: '10px 20px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: isRunningReportAi ? '#64748b' : 'linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)',
+                  color: '#ffffff',
+                  fontSize: '14px',
+                  fontWeight: 800,
+                  cursor: isRunningReportAi ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  fontFamily: 'inherit',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  boxShadow: '0 4px 12px rgba(37, 99, 235, 0.22)'
+                }}
+              >
+                {isRunningReportAi ? <RefreshCw size={15} className="spin" /> : <Sparkles size={15} />}
+                <span>{isRunningReportAi ? 'AI กำลังปรับ...' : 'ให้ AI ปรับรายงาน'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ZONE 3 (STICKY BELOW AI PROMPT): Report Size Dropdown, Template, Present, Export Dropdown + Top-Right Collapse Toggle */}
       <div
         data-report-ui-chrome="true"
         onClick={(e) => e.stopPropagation()}
@@ -720,406 +1033,291 @@ export const ReportStudioView: React.FC = () => {
           zIndex: 80,
           background: '#ffffff',
           borderBottom: '1.5px solid #cbd5e1',
-          padding: '12px 20px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '10px',
-          boxShadow: '0 4px 16px rgba(15, 23, 42, 0.06)'
+          padding: collapsedZones.layoutBar ? '6px 20px' : '10px 20px',
+          boxShadow: '0 4px 14px rgba(15, 23, 42, 0.06)',
+          transition: 'padding 0.15s ease'
         }}
       >
-        {/* Row 1: Title, Library, Aspect Ratio, Templates, Undo/Redo, Save, Present, Exports */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1, minWidth: '280px' }}>
+        {collapsedZones.layoutBar ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12.5px', fontWeight: 700, color: '#334155' }}>
+              <span style={{ color: '#0369a1' }}>📐 {spec.shortLabel}</span>
+              <span>•</span>
+              <span style={{ color: '#6d28d9' }}>Template: {templateMeta.shortName}</span>
+            </div>
             <button
               type="button"
-              onClick={() => setShowLibraryDrawer((v) => !v)}
+              onClick={() => toggleTopZone('layoutBar')}
+              title="ขยายแถบขนาดรายงาน Template นำเสนอ และ Export"
               style={{
-                padding: '8px 13px',
-                borderRadius: '10px',
-                border: '1.5px solid #cbd5e1',
-                background: showLibraryDrawer ? '#eff6ff' : '#f8fafc',
-                color: '#0f172a',
-                fontSize: '13.5px',
-                fontWeight: 800,
+                border: '1px solid #cbd5e1',
+                background: '#f8fafc',
+                color: '#334155',
+                borderRadius: '7px',
+                padding: '3px 8px',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                gap: '4px',
+                fontSize: '11.5px',
+                fontWeight: 700,
                 fontFamily: 'inherit'
               }}
             >
-              <FolderOpen size={16} color="#0284c7" />
-              <span>คลังรายงาน ({savedReports.length})</span>
+              <span>แสดงแถบเครื่องมือ</span>
+              <ChevronDown size={14} />
             </button>
-
-            <input
-              type="text"
-              aria-label="ชื่อรายงาน"
-              value={doc.title}
-              onChange={(e) => setDoc((prev) => ({ ...prev, title: e.target.value }))}
-              style={{
-                flex: 1,
-                minWidth: '210px',
-                maxWidth: '420px',
-                padding: '8px 12px',
-                borderRadius: '10px',
-                border: '1.5px solid #e2e8f0',
-                fontSize: '15px',
-                fontWeight: 800,
-                color: '#0f172a',
-                fontFamily: 'inherit'
-              }}
-            />
-
-            {/* Aspect Ratio Selector (8 Standard Sizes) */}
-            <select
-              aria-label="เลือกสัดส่วนหน้ารายงาน"
-              value={doc.aspectRatio}
-              onChange={(e) =>
-                commitDocChange({ ...doc, aspectRatio: e.target.value as ReportAspectRatio })
-              }
-              style={{
-                padding: '8px 11px',
-                borderRadius: '10px',
-                border: '1.5px solid #0284c7',
-                background: '#f0f9ff',
-                color: '#0369a1',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                fontFamily: 'inherit'
-              }}
-            >
-              {REPORT_ASPECT_RATIOS.map((r) => (
-                <option key={r.id} value={r.id}>
-                  📐 {r.label}
-                </option>
-              ))}
-            </select>
-
-            {/* 6 Standard Synergy Templates Button */}
-            <button
-              type="button"
-              onClick={() => setShowTemplateModal(true)}
-              style={{
-                padding: '8px 13px',
-                borderRadius: '10px',
-                border: '1.5px solid #8b5cf6',
-                background: '#f5f3ff',
-                color: '#6d28d9',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit'
-              }}
-            >
-              <LayoutTemplate size={16} />
-              <span>Template: {templateMeta.shortName}</span>
-            </button>
-
-            {/* Undo / Redo / Save */}
-            <div style={{ display: 'inline-flex', gap: '5px' }}>
-              <button
-                type="button"
-                disabled={undoStack.length === 0}
-                onClick={handleUndo}
-                title="ย้อนกลับ (Ctrl+Z)"
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+            {/* Left: Report Size Dropdown + Template Button */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <select
+                aria-label="เลือกสัดส่วนหน้ารายงาน"
+                value={doc.aspectRatio}
+                onChange={(e) =>
+                  commitDocChange({ ...doc, aspectRatio: e.target.value as ReportAspectRatio })
+                }
                 style={{
-                  padding: '8px 10px',
-                  borderRadius: '9px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: undoStack.length ? '#0f172a' : '#cbd5e1',
-                  cursor: undoStack.length ? 'pointer' : 'not-allowed'
-                }}
-              >
-                <Undo2 size={16} />
-              </button>
-              <button
-                type="button"
-                disabled={redoStack.length === 0}
-                onClick={handleRedo}
-                title="ทำซ้ำ (Ctrl+Y)"
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: '9px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: redoStack.length ? '#0f172a' : '#cbd5e1',
-                  cursor: redoStack.length ? 'pointer' : 'not-allowed'
-                }}
-              >
-                <Redo2 size={16} />
-              </button>
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => handleSaveReport(false)}
-                title="บันทึกรายงานลงฐานข้อมูล PostgreSQL"
-                style={{
-                  padding: '8px 13px',
-                  borderRadius: '9px',
-                  border: '1px solid #10b981',
-                  background: '#ecfdf5',
-                  color: '#047857',
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: '1.5px solid #0284c7',
+                  background: '#f0f9ff',
+                  color: '#0369a1',
                   fontSize: '13.5px',
                   fontWeight: 800,
-                  cursor: isSaving ? 'wait' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
+                  cursor: 'pointer',
                   fontFamily: 'inherit'
                 }}
               >
-                <Save size={15} />
-                <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึก'}</span>
-              </button>
-            </div>
-          </div>
+                {REPORT_ASPECT_RATIOS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    📐 {r.label}
+                  </option>
+                ))}
+              </select>
 
-          {/* Present & Export Dropdown Cluster */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setShowPresentMode(true)}
-              style={{
-                padding: '8px 14px',
-                borderRadius: '10px',
-                border: 'none',
-                background: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)',
-                color: '#ffffff',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit'
-              }}
-              title="นำเสนอเต็มจอพร้อมแอนิเมชันกราฟเคลื่อนไหว"
-            >
-              <Play size={15} />
-              <span>นำเสนอ</span>
-            </button>
-
-            <div ref={exportMenuRef} style={{ position: 'relative' }}>
               <button
                 type="button"
-                disabled={exportingType !== null}
-                onClick={() => setIsExportMenuOpen((v) => !v)}
+                onClick={() => setShowTemplateModal(true)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  border: '1.5px solid #8b5cf6',
+                  background: '#f5f3ff',
+                  color: '#6d28d9',
+                  fontSize: '13.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontFamily: 'inherit'
+                }}
+              >
+                <LayoutTemplate size={16} />
+                <span>Template: {templateMeta.shortName}</span>
+              </button>
+            </div>
+
+            {/* Right: Present + Export Dropdown + Zone Collapse Chevron */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setShowPresentMode(true)}
                 style={{
                   padding: '8px 15px',
                   borderRadius: '10px',
                   border: 'none',
-                  background: exportingType
-                    ? '#64748b'
-                    : 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
+                  background: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)',
                   color: '#ffffff',
                   fontSize: '13.5px',
                   fontWeight: 800,
-                  cursor: exportingType ? 'wait' : 'pointer',
+                  cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '7px',
-                  fontFamily: 'inherit',
-                  boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)'
+                  gap: '6px',
+                  fontFamily: 'inherit'
                 }}
+                title="นำเสนอเต็มจอพร้อมแอนิเมชันกราฟเคลื่อนไหว"
               >
-                {exportingType ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
-                <span>
-                  {exportingType === 'word'
-                    ? 'กำลังสร้าง Word...'
-                    : exportingType === 'pdf'
-                      ? 'กำลังสร้าง PDF...'
-                      : exportingType === 'pptx'
-                        ? 'กำลังสร้าง PowerPoint...'
-                        : exportingType === 'html'
-                          ? 'กำลังสร้างสไลด์...'
-                          : 'Export รายงาน'}
-                </span>
-                <ChevronDown
-                  size={15}
-                  style={{
-                    transition: 'transform 0.16s ease',
-                    transform: isExportMenuOpen ? 'rotate(180deg)' : 'none'
-                  }}
-                />
+                <Play size={15} />
+                <span>นำเสนอ</span>
               </button>
 
-              {isExportMenuOpen && (
-                <div
+              <div ref={exportMenuRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  disabled={exportingType !== null}
+                  onClick={() => setIsExportMenuOpen((v) => !v)}
                   style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 6px)',
-                    right: 0,
-                    width: '260px',
-                    background: '#ffffff',
-                    borderRadius: '13px',
-                    border: '1.5px solid #cbd5e1',
-                    boxShadow: '0 14px 34px rgba(15, 23, 42, 0.18)',
-                    padding: '6px',
-                    zIndex: 140,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px'
+                    padding: '8px 15px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: exportingType
+                      ? '#64748b'
+                      : 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
+                    color: '#ffffff',
+                    fontSize: '13.5px',
+                    fontWeight: 800,
+                    cursor: exportingType ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    fontFamily: 'inherit',
+                    boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)'
                   }}
                 >
-                  {[
-                    {
-                      kind: 'word' as const,
-                      label: 'Export Word (.docx)',
-                      sub: 'เอกสารแก้ไขข้อความและตารางได้',
-                      icon: FileText,
-                      color: '#2563eb',
-                      bg: '#eff6ff'
-                    },
-                    {
-                      kind: 'pdf' as const,
-                      label: 'Export PDF (.pdf)',
-                      sub: 'ไฟล์รายงานคมชัดตรงสัดส่วนหน้า',
-                      icon: FileSpreadsheet,
-                      color: '#dc2626',
-                      bg: '#fef2f2'
-                    },
-                    {
-                      kind: 'pptx' as const,
-                      label: 'Export PowerPoint (.pptx)',
-                      sub: 'สไลด์และกราฟ Native แก้ไขต่อได้',
-                      icon: Presentation,
-                      color: '#ea580c',
-                      bg: '#fff7ed'
-                    },
-                    {
-                      kind: 'html' as const,
-                      label: 'Export สไลด์เคลื่อนไหว (.html)',
-                      sub: 'เปิดนำเสนอกราฟ Animation ได้ทุกเครื่อง',
-                      icon: Code2,
-                      color: '#059669',
-                      bg: '#ecfdf5'
-                    }
-                  ].map((opt) => {
-                    const Icon = opt.icon;
-                    return (
-                      <button
-                        key={opt.kind}
-                        type="button"
-                        onClick={() => {
-                          setIsExportMenuOpen(false);
-                          handleExport(opt.kind);
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: '9px 11px',
-                          borderRadius: '9px',
-                          border: 'none',
-                          background: 'transparent',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          textAlign: 'left',
-                          fontFamily: 'inherit',
-                          transition: 'background 0.12s ease'
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.background = opt.bg;
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.background = 'transparent';
-                        }}
-                      >
-                        <div
+                  {exportingType ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
+                  <span>
+                    {exportingType === 'word'
+                      ? 'กำลังสร้าง Word...'
+                      : exportingType === 'pdf'
+                        ? 'กำลังสร้าง PDF...'
+                        : exportingType === 'pptx'
+                          ? 'กำลังสร้าง PowerPoint...'
+                          : exportingType === 'html'
+                            ? 'กำลังสร้างสไลด์...'
+                            : 'Export รายงาน'}
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    style={{
+                      transition: 'transform 0.16s ease',
+                      transform: isExportMenuOpen ? 'rotate(180deg)' : 'none'
+                    }}
+                  />
+                </button>
+
+                {isExportMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      width: '260px',
+                      background: '#ffffff',
+                      borderRadius: '13px',
+                      border: '1.5px solid #cbd5e1',
+                      boxShadow: '0 14px 34px rgba(15, 23, 42, 0.18)',
+                      padding: '6px',
+                      zIndex: 140,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px'
+                    }}
+                  >
+                    {[
+                      {
+                        kind: 'word' as const,
+                        label: 'Export Word (.docx)',
+                        sub: 'เอกสารแก้ไขข้อความและตารางได้',
+                        icon: FileText,
+                        color: '#2563eb',
+                        bg: '#eff6ff'
+                      },
+                      {
+                        kind: 'pdf' as const,
+                        label: 'Export PDF (.pdf)',
+                        sub: 'ไฟล์รายงานคมชัดตรงสัดส่วนหน้า',
+                        icon: FileSpreadsheet,
+                        color: '#dc2626',
+                        bg: '#fef2f2'
+                      },
+                      {
+                        kind: 'pptx' as const,
+                        label: 'Export PowerPoint (.pptx)',
+                        sub: 'สไลด์และกราฟ Native แก้ไขต่อได้',
+                        icon: Presentation,
+                        color: '#ea580c',
+                        bg: '#fff7ed'
+                      },
+                      {
+                        kind: 'html' as const,
+                        label: 'Export สไลด์เคลื่อนไหว (.html)',
+                        sub: 'เปิดนำเสนอกราฟ Animation ได้ทุกเครื่อง',
+                        icon: Code2,
+                        color: '#059669',
+                        bg: '#ecfdf5'
+                      }
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      return (
+                        <button
+                          key={opt.kind}
+                          type="button"
+                          onClick={() => {
+                            setIsExportMenuOpen(false);
+                            handleExport(opt.kind);
+                          }}
                           style={{
-                            width: '32px',
-                            height: '32px',
-                            borderRadius: '8px',
-                            background: opt.bg,
-                            color: opt.color,
+                            width: '100%',
+                            padding: '9px 11px',
+                            borderRadius: '9px',
+                            border: 'none',
+                            background: 'transparent',
+                            cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0
+                            gap: '10px',
+                            textAlign: 'left',
+                            fontFamily: 'inherit',
+                            transition: 'background 0.12s ease'
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.background = opt.bg;
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.background = 'transparent';
                           }}
                         >
-                          <Icon size={16} />
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>{opt.label}</div>
-                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>{opt.sub}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                          <div
+                            style={{
+                              width: '32px',
+                              height: '32px',
+                              borderRadius: '8px',
+                              background: opt.bg,
+                              color: opt.color,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0
+                            }}
+                          >
+                            <Icon size={16} />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>{opt.label}</div>
+                            <div style={{ fontSize: '11.5px', color: '#64748b' }}>{opt.sub}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => toggleTopZone('layoutBar')}
+                title="ซ่อนแถบขนาดรายงานและ Export ให้เล็กลง"
+                style={{
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
+                  color: '#64748b',
+                  borderRadius: '8px',
+                  padding: '7px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <ChevronUp size={15} />
+              </button>
             </div>
           </div>
-        </div>
-
-        {/* Row 2: Report-Level AI Copilot Prompt Bar (Full Width) */}
-        <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
-          <div
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              background: '#f8fafc',
-              border: '1.5px solid #93c5fd',
-              borderRadius: '11px',
-              padding: '6px 8px 6px 14px',
-              boxSizing: 'border-box'
-            }}
-          >
-            <Sparkles size={18} color="#2563eb" style={{ flexShrink: 0 }} />
-            <input
-              type="text"
-              value={reportAiPrompt}
-              onChange={(e) => setReportAiPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !isRunningReportAi) handleRunReportAi();
-              }}
-              placeholder="สั่ง AI ปรับแต่งทั้งรายงานหรือกราฟ เช่น เปลี่ยนเป็น Template Executive Boardroom 16:9 โทนสีกรมท่า หรือตั้งแอนิเมชันแบบไล่จังหวะ..."
-              style={{
-                flex: 1,
-                minWidth: 0,
-                border: 'none',
-                background: 'transparent',
-                fontSize: '14.5px',
-                color: '#0f172a',
-                outline: 'none',
-                fontFamily: 'inherit'
-              }}
-            />
-            <button
-              type="button"
-              disabled={isRunningReportAi || !reportAiPrompt.trim()}
-              onClick={handleRunReportAi}
-              style={{
-                padding: '8px 18px',
-                borderRadius: '8px',
-                border: 'none',
-                background: isRunningReportAi ? '#64748b' : 'linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)',
-                color: '#ffffff',
-                fontSize: '14px',
-                fontWeight: 800,
-                cursor: isRunningReportAi ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit',
-                whiteSpace: 'nowrap',
-                flexShrink: 0
-              }}
-            >
-              {isRunningReportAi ? <RefreshCw size={15} className="spin" /> : <Sparkles size={15} />}
-              <span>{isRunningReportAi ? 'AI กำลังปรับ...' : 'ให้ AI ปรับรายงาน'}</span>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Toast Notification */}

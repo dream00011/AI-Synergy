@@ -93,21 +93,7 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
         iconName: 'Layers',
         color: '#0284c7',
         description: 'ชุดข้อมูลภาพรวมคุณธรรม 5 มิติระดับประเทศ และการเชื่อมโยงภาพรวม',
-        initiatives: [
-          {
-            id: 'syn_moral_overview_national',
-            title: 'Synergy ภาพรวมคุณธรรม 5 มิติ x ตัวชี้วัดคุณภาพชีวิตประชากร',
-            domainId: 'moral-index',
-            dimensionId: 'overview',
-            targetPageId: 'policy-1-1',
-            description: 'วิเคราะห์ความเชื่อมโยงระหว่างระดับคุณธรรมภาพรวมกับสถิติเศรษฐกิจและสังคม',
-            internalTableIds: ['mdc_moral_regional_breakdown', 'mdc_moral_national_overview', 'mdc_moral_demographics'],
-            externalTableIds: ['ext_traffic_accidents_provincial', 'ext_bot_financial_literacy', 'ext_volunteer_stats'],
-            compatibilityScore: 92,
-            summaryHeadline: 'ความสัมพันธ์เชิงบวกระหว่างคุณธรรมภาพรวมกับความมั่นคงทางสังคมและเศรษฐกิจครัวเรือน',
-            lastSynergizedAt: '2026-11-05 14:30'
-          }
-        ]
+        initiatives: []
       },
       {
         id: 'discipline',
@@ -395,21 +381,7 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
         iconName: 'Layers',
         color: '#ec4899',
         description: 'ภาพรวมทุนชีวิต 5 พลังระดับชาติและรายภูมิภาค',
-        initiatives: [
-          {
-            id: 'syn_lifecapital_overview',
-            title: 'Synergy ทุนชีวิต 5 พลัง x ดัชนีสุขภาวะเยาวชนระดับประเทศ',
-            domainId: 'life-capital',
-            dimensionId: 'overview',
-            targetPageId: 'policy-1-2',
-            description: 'บูรณาการข้อมูลทุนชีวิต 5 ด้านกับตัวชี้วัดความพร้อมในการดำเนินชีวิตของเด็กไทย',
-            internalTableIds: ['mdc_lifecapital_regional_breakdown', 'mdc_lifecapital_national_overview'],
-            externalTableIds: ['ext_vulnerable_households', 'ext_elderly_health_depression'],
-            compatibilityScore: 91,
-            summaryHeadline: 'ทุนชีวิตทั้ง 5 พลังช่วยสร้างภูมิคุ้มกันทางใจและลดความเสี่ยงต่อการหลุดออกจากระบบ',
-            lastSynergizedAt: '2026-11-06 14:10'
-          }
-        ]
+        initiatives: []
       },
       {
         id: 'self',
@@ -607,21 +579,7 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
         iconName: 'Layers',
         color: '#f59e0b',
         description: 'ภาพรวมระบบ Moral Credit บัญชีสมาชิก 275 ราย และ 726 รายการบันทึกความดี',
-        initiatives: [
-          {
-            id: 'syn_credit_overview',
-            title: 'Synergy ภาพรวม Moral Credit x เครือข่ายจิตอาสาและการมีส่วนร่วม',
-            domainId: 'moral-credit',
-            dimensionId: 'overview',
-            targetPageId: 'policy-moral-credit',
-            description: 'ประเมินภาพรวมการเติบโตของสมาชิกเครดิตคุณธรรมและการขับเคลื่อนกิจกรรมในพื้นที่',
-            internalTableIds: ['moral_credit_members', 'moral_credit_raw_deeds'],
-            externalTableIds: ['ext_volunteer_stats', 'ext_bot_financial_literacy'],
-            compatibilityScore: 87,
-            summaryHeadline: 'ระบบเครดิตความดีกระตุ้นให้ประชาชนทำกิจกรรมสาธารณประโยชน์เพิ่มขึ้นเฉลี่ย 3.2 เท่า',
-            lastSynergizedAt: '2026-11-06 09:40'
-          }
-        ]
+        initiatives: []
       },
       {
         id: 'responsibility',
@@ -754,21 +712,7 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
         iconName: 'Layers',
         color: '#10b981',
         description: 'ทำเนียบวิทยากรทุกสาขา และการกระจายตัวรายจังหวัดใน 77 จังหวัด',
-        initiatives: [
-          {
-            id: 'syn_lecturers_overview',
-            title: 'Synergy ทำเนียบวิทยากร x ความต้องการวิทยากรรายภูมิภาค',
-            domainId: 'moral-lecturers',
-            dimensionId: 'overview',
-            targetPageId: 'policy-moral-lecturers',
-            description: 'วิเคราะห์การกระจายตัวของวิทยากรคุณธรรมเปรียบเทียบกับปัญหาเฉพาะพื้นที่ใน 77 จังหวัด',
-            internalTableIds: ['moral_lecturers_directory', 'moral_lecturers_provinces'],
-            externalTableIds: ['ext_traffic_accidents_provincial', 'ext_corruption_cpi'],
-            compatibilityScore: 88,
-            summaryHeadline: 'การจัดสรรวิทยากรตรงตามบริบทปัญหาในพื้นที่ช่วยเพิ่มประสิทธิผลของโครงการพัฒนาคุณธรรม 48%',
-            lastSynergizedAt: '2026-11-05 17:15'
-          }
-        ]
+        initiatives: []
       },
       {
         id: 'integrity',
@@ -887,21 +831,33 @@ export const DEFAULT_HIERARCHICAL_DOMAINS: HierarchicalDomainConfig[] = [
 // ----------------------------------------------------------------------------
 // 2. Storage & Persistence Logic
 // ----------------------------------------------------------------------------
+// Legacy seeded overview initiatives removed from "หัวข้อ Synergy" (preserves all user-created topics & sub-dimensions)
+const REMOVED_LEGACY_OVERVIEW_INITIATIVE_IDS = new Set([
+  'syn_moral_overview_national',
+  'syn_lifecapital_overview',
+  'syn_credit_overview',
+  'syn_lecturers_overview'
+]);
+
 function normalizeDomainOverviewSeparation(dom: HierarchicalDomainConfig): HierarchicalDomainConfig {
   const existingDims = Array.isArray(dom.dimensions) ? dom.dimensions : [];
   const overviewDim = existingDims.find((d) => d.id === 'overview');
   const synergyTopicsDim = existingDims.find((d) => d.id === 'synergy_topics');
   const otherDims = existingDims.filter((d) => d.id !== 'overview' && d.id !== 'synergy_topics');
 
-  // Migrate any legacy Synergy initiatives that were previously placed inside 'overview' into 'synergy_topics'
-  const migratedFromOverview = (overviewDim?.initiatives || []).map((init) => ({
-    ...init,
-    dimensionId: 'synergy_topics'
-  }));
-  const existingSynergyInits = (synergyTopicsDim?.initiatives || []).map((init) => ({
-    ...init,
-    dimensionId: 'synergy_topics'
-  }));
+  // Preserve any user-created Synergy initiatives while filtering out the 4 legacy seeded overview items
+  const migratedFromOverview = (overviewDim?.initiatives || [])
+    .filter((init) => init && init.id && !REMOVED_LEGACY_OVERVIEW_INITIATIVE_IDS.has(init.id))
+    .map((init) => ({
+      ...init,
+      dimensionId: 'synergy_topics'
+    }));
+  const existingSynergyInits = (synergyTopicsDim?.initiatives || [])
+    .filter((init) => init && init.id && !REMOVED_LEGACY_OVERVIEW_INITIATIVE_IDS.has(init.id))
+    .map((init) => ({
+      ...init,
+      dimensionId: 'synergy_topics'
+    }));
   const seenIds = new Set<string>();
   const combinedSynergyInits: SynergyInitiative[] = [];
   for (const init of [...existingSynergyInits, ...migratedFromOverview]) {

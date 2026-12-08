@@ -3440,6 +3440,198 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           );
                         }
 
+                        // กลุ่ม "synergy_topics": แสดงเฉพาะหัวข้อที่ผู้ใช้สร้างเอง + ปุ่ม "+ เพิ่มหัวข้อ Synergy" โดยตรงใต้ปุ่มภาพรวม (ไม่มีหัวข้อตัวอย่างภาพรวมค้าง)
+                        if (dim.id === 'synergy_topics') {
+                          const isAddingHere =
+                            addingSubTopicTarget?.domainId === dom.domainId &&
+                            addingSubTopicTarget?.dimensionId === dim.id;
+                          return (
+                            <div
+                              key={dim.id}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '5px'
+                              }}
+                            >
+                              {dim.initiatives && dim.initiatives.length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                  {dim.initiatives.map((init) => {
+                                    const isInitActive = activeInitiativeId === init.id && navMode === 'synergy_initiative';
+                                    return (
+                                      <div
+                                        key={init.id}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleSelectInitiative(init);
+                                        }}
+                                        style={{
+                                          padding: '8px 10px',
+                                          borderRadius: '8px',
+                                          background: isInitActive ? '#0284c7' : '#ffffff',
+                                          color: isInitActive ? '#ffffff' : '#1e293b',
+                                          fontSize: '12.5px',
+                                          fontWeight: isInitActive ? 700 : 500,
+                                          cursor: 'pointer',
+                                          border: isInitActive ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'space-between',
+                                          gap: '6px',
+                                          boxShadow: isInitActive ? '0 2px 8px rgba(2, 132, 199, 0.25)' : 'none',
+                                          transition: 'all 0.15s ease'
+                                        }}
+                                      >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+                                          <Sparkles size={12} color={isInitActive ? '#fef08a' : '#f59e0b'} style={{ flexShrink: 0 }} />
+                                          <span
+                                            style={{
+                                              whiteSpace: 'nowrap',
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis'
+                                            }}
+                                            title={init.title}
+                                          >
+                                            {init.title.replace('Synergy ', '')}
+                                          </span>
+                                        </div>
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDeleteInitiative(init.id, init.title);
+                                          }}
+                                          title="ลบหัวข้อ Synergy นี้"
+                                          style={{
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: isInitActive ? '#ffffff' : '#94a3b8',
+                                            cursor: 'pointer',
+                                            padding: '2px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            opacity: 0.75
+                                          }}
+                                          onMouseEnter={(e) => (e.currentTarget.style.opacity = '1')}
+                                          onMouseLeave={(e) => (e.currentTarget.style.opacity = '0.75')}
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {isAddingHere ? (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{
+                                    padding: '8px',
+                                    borderRadius: '8px',
+                                    background: '#f0f9ff',
+                                    border: '1.5px solid #38bdf8',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '6px'
+                                  }}
+                                >
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    value={newSubTopicTitle}
+                                    onChange={(e) => setNewSubTopicTitle(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle);
+                                      } else if (e.key === 'Escape') {
+                                        setAddingSubTopicTarget(null);
+                                        setNewSubTopicTitle('');
+                                      }
+                                    }}
+                                    placeholder={`ชื่อหัวข้อ Synergy ใต้ ${dom.domainTitle}...`}
+                                    style={{
+                                      width: '100%',
+                                      padding: '7px 9px',
+                                      borderRadius: '6px',
+                                      border: '1px solid #93c5fd',
+                                      fontSize: '12.5px',
+                                      fontWeight: 600,
+                                      color: '#0f172a',
+                                      boxSizing: 'border-box'
+                                    }}
+                                  />
+                                  <div style={{ display: 'flex', gap: '6px' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleCreateSynergySubTopic(dom.domainId, dim.id, newSubTopicTitle)
+                                      }
+                                      style={{
+                                        flex: 1,
+                                        padding: '6px 8px',
+                                        borderRadius: '6px',
+                                        border: 'none',
+                                        background: '#0284c7',
+                                        color: '#ffffff',
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      สร้างหัวข้อ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAddingSubTopicTarget(null);
+                                        setNewSubTopicTitle('');
+                                      }}
+                                      style={{
+                                        padding: '6px 8px',
+                                        borderRadius: '6px',
+                                        border: '1px solid #cbd5e1',
+                                        background: '#ffffff',
+                                        color: '#475569',
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      ยกเลิก
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAddingSubTopicTarget({ domainId: dom.domainId, dimensionId: dim.id });
+                                    setNewSubTopicTitle(`${dom.domainTitle} × `);
+                                  }}
+                                  style={{
+                                    padding: '7px 10px',
+                                    borderRadius: '8px',
+                                    border: '1.5px dashed #0284c7',
+                                    background: '#f0f9ff',
+                                    color: '#0284c7',
+                                    fontSize: '12.5px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '5px'
+                                  }}
+                                >
+                                  <Plus size={14} />
+                                  <span>เพิ่มหัวข้อ Synergy</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        }
+
                         return (
                           <div
                             key={dim.id}

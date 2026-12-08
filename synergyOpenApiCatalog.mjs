@@ -61,18 +61,6 @@ export const CANONICAL_SYNERGY_DOMAINS = [
     description: 'ผลสำรวจคุณธรรม 5 มิติ พอเพียง วินัยรับผิดชอบ สุจริต จิตอาสา กตัญญู ระดับประเทศและรายภาค',
     topics: [
       {
-        id: 'syn_moral_overview_national',
-        dimensionId: 'overview',
-        dimensionTitle: 'ภาพรวม',
-        title: 'Synergy ภาพรวมคุณธรรม 5 มิติ x ตัวชี้วัดคุณภาพชีวิตประชากร',
-        description: 'วิเคราะห์ความเชื่อมโยงระหว่างระดับคุณธรรมภาพรวมกับสถิติเศรษฐกิจและสังคม',
-        internalTableIds: ['mdc_moral_regional_breakdown', 'mdc_moral_national_overview', 'mdc_moral_demographics'],
-        externalTableIds: ['ext_traffic_accidents_provincial', 'ext_bot_financial_literacy', 'ext_volunteer_stats'],
-        compatibilityScore: 92,
-        summaryHeadline: 'ความสัมพันธ์เชิงบวกระหว่างคุณธรรมภาพรวมกับความมั่นคงทางสังคมและเศรษฐกิจครัวเรือน',
-        lastSynergizedAt: '2026-11-05 14:30'
-      },
-      {
         id: 'syn_discipline_traffic',
         dimensionId: 'discipline',
         dimensionTitle: 'วินัยรับผิดชอบ',
@@ -286,18 +274,6 @@ export const CANONICAL_SYNERGY_DOMAINS = [
     description: 'ทุนชีวิต 5 พลังของเด็ก เยาวชน และครอบครัวเพื่อสร้างภูมิคุ้มกันและสุขภาวะทางจิตใจ',
     topics: [
       {
-        id: 'syn_lifecapital_overview',
-        dimensionId: 'overview',
-        dimensionTitle: 'ภาพรวม',
-        title: 'Synergy ทุนชีวิต 5 พลัง x ดัชนีสุขภาวะเยาวชนระดับประเทศ',
-        description: 'บูรณาการข้อมูลทุนชีวิต 5 ด้านกับตัวชี้วัดความพร้อมในการดำเนินชีวิตของเด็กไทย',
-        internalTableIds: ['mdc_lifecapital_regional_breakdown', 'mdc_lifecapital_national_overview'],
-        externalTableIds: ['ext_vulnerable_households', 'ext_elderly_health_depression'],
-        compatibilityScore: 91,
-        summaryHeadline: 'ทุนชีวิตทั้ง 5 พลังช่วยสร้างภูมิคุ้มกันทางใจและลดความเสี่ยงต่อการหลุดออกจากระบบ',
-        lastSynergizedAt: '2026-11-06 14:10'
-      },
-      {
         id: 'syn_self_esteem',
         dimensionId: 'self',
         dimensionTitle: 'พลังตัวตน',
@@ -427,18 +403,6 @@ export const CANONICAL_SYNERGY_DOMAINS = [
     description: 'การสะสมคะแนนความดี บัญชีเครดิตคุณธรรมชุมชน และการแปลงค่าความดีสู่สิทธิประโยชน์ตาม 5 มิติคุณธรรม',
     topics: [
       {
-        id: 'syn_credit_overview',
-        dimensionId: 'overview',
-        dimensionTitle: 'ภาพรวม',
-        title: 'Synergy ภาพรวม Moral Credit x เครือข่ายจิตอาสาและการมีส่วนร่วม',
-        description: 'ประเมินภาพรวมการเติบโตของสมาชิกเครดิตคุณธรรมและการขับเคลื่อนกิจกรรมในพื้นที่',
-        internalTableIds: ['moral_credit_members', 'moral_credit_raw_deeds'],
-        externalTableIds: ['ext_volunteer_stats', 'ext_bot_financial_literacy'],
-        compatibilityScore: 87,
-        summaryHeadline: 'ระบบเครดิตความดีกระตุ้นให้ประชาชนทำกิจกรรมสาธารณประโยชน์เพิ่มขึ้นเฉลี่ย 3.2 เท่า',
-        lastSynergizedAt: '2026-11-06 09:40'
-      },
-      {
         id: 'syn_credit_traffic',
         dimensionId: 'responsibility',
         dimensionTitle: 'วินัยรับผิดชอบ',
@@ -507,18 +471,6 @@ export const CANONICAL_SYNERGY_DOMAINS = [
     color: '#10b981',
     description: 'ทำเนียบวิทยากร โค้ช และผู้เชี่ยวชาญด้านการขับเคลื่อนคุณธรรมเชิงบูรณาการ 5,142 คนทั่วประเทศ',
     topics: [
-      {
-        id: 'syn_lecturers_overview',
-        dimensionId: 'overview',
-        dimensionTitle: 'ภาพรวม',
-        title: 'Synergy ทำเนียบวิทยากร x ความต้องการวิทยากรรายภูมิภาค',
-        description: 'วิเคราะห์การกระจายตัวของวิทยากรคุณธรรมเปรียบเทียบกับปัญหาเฉพาะพื้นที่ใน 77 จังหวัด',
-        internalTableIds: ['moral_lecturers_directory', 'moral_lecturers_provinces'],
-        externalTableIds: ['ext_traffic_accidents_provincial', 'ext_corruption_cpi'],
-        compatibilityScore: 88,
-        summaryHeadline: 'การจัดสรรวิทยากรตรงตามบริบทปัญหาในพื้นที่ช่วยเพิ่มประสิทธิผลของโครงการพัฒนาคุณธรรม 48%',
-        lastSynergizedAt: '2026-11-05 17:15'
-      },
       {
         id: 'syn_lecturers_integrity',
         dimensionId: 'integrity',

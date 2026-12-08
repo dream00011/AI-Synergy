@@ -230,7 +230,7 @@ export const AgencyApiPortalView: React.FC = () => {
   const allTopicsEndpointPath = `/api/v1/synergy/topics?province=${encodeURIComponent(provinceFilter)}`;
   const sampleGuideEndpoint = topics[0]
     ? buildTopicPath(topics[0].id)
-    : `/api/v1/synergy/topics/syn_moral_overview_national?province=${encodeURIComponent(provinceFilter)}`;
+    : `/api/v1/synergy/topics/syn_discipline_traffic?province=${encodeURIComponent(provinceFilter)}`;
   const sampleGuideSnippets = buildApiCodeSnippets({
     endpointPath: sampleGuideEndpoint,
     apiKey: activeAgency.apiKey,
@@ -1236,7 +1236,7 @@ export const AgencyApiPortalView: React.FC = () => {
                 <ol style={{ margin: 0, paddingLeft: '20px', fontSize: '13px', color: '#334155', lineHeight: 1.7 }}>
                   <li>เปิด <strong>Power BI Desktop</strong> หรือ <strong>Microsoft Excel</strong> → ไปที่เมนู <strong>Data (ข้อมูล)</strong> → เลือก <strong>Get Data → From Web (จากเว็บ)</strong></li>
                   <li>เลือกโหมด <strong>Advanced (ขั้นสูง)</strong></li>
-                  <li>ช่อง <strong>URL parts</strong>: วางลิงก์ Endpoint เช่น <code>{baseOrigin}/api/v1/synergy/topics/syn_moral_overview_national?province=เชียงราย</code></li>
+                  <li>ช่อง <strong>URL parts</strong>: วางลิงก์ Endpoint เช่น <code>{baseOrigin}/api/v1/synergy/topics/syn_discipline_traffic?province=เชียงราย</code></li>
                   <li>ช่อง <strong>HTTP request header parameters</strong>:
                     <br />• ช่องซ้ายพิมพ์ <code>X-API-Key</code>
                     <br />• ช่องขวาวาง API Key ของสำนักงานวัฒนธรรมจังหวัดเชียงราย
