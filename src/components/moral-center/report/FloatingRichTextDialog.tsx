@@ -88,7 +88,9 @@ export const FloatingRichTextDialog: React.FC<FloatingRichTextDialogProps> = ({
   return (
     <div
       data-report-ui-chrome="true"
+      onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
+        e.stopPropagation();
         // Keep selection alive unless interacting with inputs/select
         const tag = (e.target as HTMLElement).tagName;
         if (tag !== 'INPUT' && tag !== 'SELECT') {

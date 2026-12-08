@@ -24,7 +24,8 @@ import {
   RefreshCw,
   Code2,
   Check,
-  X
+  X,
+  Pencil
 } from 'lucide-react';
 import {
   REPORT_ASPECT_RATIOS,
@@ -36,7 +37,21 @@ import {
   type ReportTextStyle,
   type SavedReportSummary
 } from './reportTypes';
-import { SYNERGY_REPORT_TEMPLATES, applyReportTemplate } from './reportTemplates';
+import {
+  SYNERGY_REPORT_TEMPLATES,
+  applyReportTemplate,
+  computeFullCanvasGridRows,
+  getTemplateMeta,
+  getTemplateThemeSpec
+} from './reportTemplates';
+import {
+  ReportPageFooter,
+  TemplateMiniWireframe,
+  ThemedKpiRow,
+  ThemedReportTable,
+  getThemedBadgeStyle,
+  getThemedTextBoxStyle
+} from './reportThemeRenderer';
 import {
   consumePendingStudioReport,
   deleteSavedReportFromApi,
@@ -70,10 +85,13 @@ export const ReportStudioView: React.FC = () => {
   const [showTemplateModal, setShowTemplateModal] = useState<boolean>(false);
   const [showPresentMode, setShowPresentMode] = useState<boolean>(false);
 
-  // Selection states: Rich Text block vs Chart block
+  // Selection states: Universal object selection + Rich Text / Chart inspectors + Inline Text Editing mode
+  const [selectedBlockRef, setSelectedBlockRef] = useState<{ pageId: string; blockId: string } | null>(null);
   const [selectedTextBlockRef, setSelectedTextBlockRef] = useState<{ pageId: string; blockId: string } | null>(null);
+  const [editingTextBlockId, setEditingTextBlockId] = useState<string | null>(null);
   const [hasTextSelection, setHasTextSelection] = useState<boolean>(false);
   const [selectedChartBlockRef, setSelectedChartBlockRef] = useState<{ pageId: string; blockId: string } | null>(null);
+  const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
 
   // Drag-and-drop state
   const [dragInfo, setDragInfo] = useState<{ sourcePageId: string; blockId: string } | null>(null);
@@ -136,8 +154,10 @@ export const ReportStudioView: React.FC = () => {
       setDoc(incomingDoc);
       setUndoStack([]);
       setRedoStack([]);
+      setSelectedBlockRef(null);
       setSelectedChartBlockRef(null);
       setSelectedTextBlockRef(null);
+      setEditingTextBlockId(null);
       showToast(`นำเข้าข้อมูล "${incomingDoc.title}" เข้าสู่หน้ารายงานเรียบร้อยแล้ว`);
       fetchSavedReportsFromApi().then((list) => {
         if (mounted) setSavedReports(list);
@@ -171,23 +191,37 @@ export const ReportStudioView: React.FC = () => {
     return () => document.removeEventListener('selectionchange', onSelectionChange);
   }, [selectedTextBlockRef]);
 
-  const handleUndo = () => {
+  const clearAllSelections = useCallback(() => {
+    setSelectedBlockRef(null);
+    setSelectedTextBlockRef(null);
+    setSelectedChartBlockRef(null);
+    setEditingTextBlockId(null);
+    setHasTextSelection(false);
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active.isContentEditable) {
+      active.blur();
+    }
+  }, []);
+
+  const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
     const prevDoc = undoStack[undoStack.length - 1];
     setRedoStack((r) => [...r, cloneDoc(doc)]);
     setUndoStack((u) => u.slice(0, -1));
     setDoc(prevDoc);
-    showToast('ย้อนกลับการแก้ไขล่าสุดแล้ว (Undo)');
-  };
+    setEditingTextBlockId(null);
+    showToast('ย้อนกลับการแก้ไขล่าสุดแล้ว (Ctrl+Z)');
+  }, [undoStack, doc, showToast]);
 
-  const handleRedo = () => {
+  const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
     const nextDoc = redoStack[redoStack.length - 1];
     setUndoStack((u) => [...u, cloneDoc(doc)]);
     setRedoStack((r) => r.slice(0, -1));
     setDoc(nextDoc);
-    showToast('ทำซ้ำการแก้ไขแล้ว (Redo)');
-  };
+    setEditingTextBlockId(null);
+    showToast('ทำซ้ำการแก้ไขแล้ว (Ctrl+Y)');
+  }, [redoStack, doc, showToast]);
 
   const handleSaveReport = async (asNewCopy = false) => {
     setIsSaving(true);
@@ -236,17 +270,92 @@ export const ReportStudioView: React.FC = () => {
     [doc, commitDocChange]
   );
 
-  const deleteBlock = (pageId: string, blockId: string) => {
-    const next: ReportDocument = {
-      ...doc,
-      pages: doc.pages.map((p) =>
-        p.id !== pageId ? p : { ...p, blocks: p.blocks.filter((b) => b.id !== blockId) }
-      )
+  const deleteBlock = useCallback(
+    (pageId: string, blockId: string, notify = false) => {
+      const next: ReportDocument = {
+        ...doc,
+        pages: doc.pages.map((p) =>
+          p.id !== pageId ? p : { ...p, blocks: p.blocks.filter((b) => b.id !== blockId) }
+        )
+      };
+      if (selectedBlockRef?.blockId === blockId) setSelectedBlockRef(null);
+      if (selectedChartBlockRef?.blockId === blockId) setSelectedChartBlockRef(null);
+      if (selectedTextBlockRef?.blockId === blockId) setSelectedTextBlockRef(null);
+      if (editingTextBlockId === blockId) setEditingTextBlockId(null);
+      commitDocChange(next);
+      if (notify) {
+        showToast('ลบองค์ประกอบออกแล้ว (กด Ctrl+Z เพื่อเรียกคืน)');
+      }
+    },
+    [doc, selectedBlockRef, selectedChartBlockRef, selectedTextBlockRef, editingTextBlockId, commitDocChange, showToast]
+  );
+
+  // Global Keyboard Shortcuts: Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo), Delete/Backspace (Delete Object), Esc (Unselect)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showPresentMode || showTemplateModal) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const tag = activeEl?.tagName?.toLowerCase() || '';
+      const isFormInput = tag === 'input' || tag === 'textarea' || tag === 'select';
+      const isActivelyTypingText = Boolean(activeEl && activeEl.isContentEditable);
+
+      // Escape: Exit editing & unselect all objects
+      if (e.key === 'Escape') {
+        clearAllSelections();
+        return;
+      }
+
+      const isMod = e.ctrlKey || e.metaKey;
+
+      // Ctrl+Z / Cmd+Z -> Undo
+      if (isMod && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        if (isFormInput) return;
+        if (isActivelyTypingText && editingTextBlockId) {
+          const savedBlock = doc.pages.flatMap((p) => p.blocks).find((b) => b.id === editingTextBlockId);
+          if (savedBlock && activeEl && activeEl.innerHTML !== (savedBlock.htmlContent || '')) {
+            // Let native text undo revert uncommitted typing inside this text box first
+            return;
+          }
+        }
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      // Ctrl+Y or Ctrl+Shift+Z / Cmd+Shift+Z -> Redo
+      if ((isMod && e.key.toLowerCase() === 'y') || (isMod && e.shiftKey && e.key.toLowerCase() === 'z')) {
+        if (isFormInput) return;
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      // Delete or Backspace -> Delete currently selected report object (Text, Chart, KPI, Table, Callout, Header)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !isFormInput && !isActivelyTypingText) {
+        const target = selectedBlockRef || selectedChartBlockRef || selectedTextBlockRef;
+        if (target) {
+          e.preventDefault();
+          deleteBlock(target.pageId, target.blockId, true);
+        }
+      }
     };
-    if (selectedChartBlockRef?.blockId === blockId) setSelectedChartBlockRef(null);
-    if (selectedTextBlockRef?.blockId === blockId) setSelectedTextBlockRef(null);
-    commitDocChange(next);
-  };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    showPresentMode,
+    showTemplateModal,
+    editingTextBlockId,
+    doc,
+    selectedBlockRef,
+    selectedChartBlockRef,
+    selectedTextBlockRef,
+    clearAllSelections,
+    handleUndo,
+    handleRedo,
+    deleteBlock
+  ]);
 
   const duplicateBlock = (pageId: string, block: ReportBlock) => {
     const copy: ReportBlock = {
@@ -333,8 +442,10 @@ export const ReportStudioView: React.FC = () => {
     const startY = e.clientY;
     const startCol = block.colSpan || 12;
     const startH = block.heightPx || (block.type === 'chart' ? 360 : 180);
+    const snapshotBeforeResize = cloneDoc(doc);
+    let didResizeChange = false;
     const pageEl = pageRefs.current[pageId];
-    const pageWidth = pageEl ? pageEl.getBoundingClientRect().width - 64 : 800;
+    const pageWidth = pageEl ? pageEl.getBoundingClientRect().width - 48 : 800;
     const colUnitPx = Math.max(45, pageWidth / 12);
 
     const onMove = (ev: MouseEvent) => {
@@ -346,8 +457,12 @@ export const ReportStudioView: React.FC = () => {
           : startCol;
       const nextH =
         mode === 'height' || mode === 'both'
-          ? Math.max(block.type === 'chart' ? 240 : 90, Math.min(720, Math.round(startH + dy)))
+          ? Math.max(block.type === 'chart' ? 240 : 90, Math.min(760, Math.round(startH + dy)))
           : block.heightPx;
+
+      if (nextCol !== startCol || nextH !== block.heightPx) {
+        didResizeChange = true;
+      }
 
       setDoc((prev) => ({
         ...prev,
@@ -365,6 +480,10 @@ export const ReportStudioView: React.FC = () => {
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (didResizeChange) {
+        setUndoStack((u) => [...u.slice(-24), snapshotBeforeResize]);
+        setRedoStack([]);
+      }
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -546,8 +665,7 @@ export const ReportStudioView: React.FC = () => {
   const handleExport = async (kind: 'word' | 'pdf' | 'pptx' | 'html') => {
     setExportingType(kind);
     // Temporarily clear selections so exported capture has zero chrome borders
-    setSelectedTextBlockRef(null);
-    setSelectedChartBlockRef(null);
+    clearAllSelections();
     await new Promise((r) => setTimeout(r, 80));
 
     try {
@@ -574,6 +692,8 @@ export const ReportStudioView: React.FC = () => {
   };
 
   const spec = getAspectRatioSpec(doc.aspectRatio);
+  const theme = getTemplateThemeSpec(doc.templateId);
+  const templateMeta = getTemplateMeta(doc.templateId);
   const activeTextBlock = selectedTextBlockRef
     ? doc.pages.find((p) => p.id === selectedTextBlockRef.pageId)?.blocks.find((b) => b.id === selectedTextBlockRef.blockId) || null
     : null;
@@ -582,10 +702,18 @@ export const ReportStudioView: React.FC = () => {
     : null;
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f1f5f9', fontFamily: "'Kanit', sans-serif", display: 'flex', flexDirection: 'column' }}>
+    <div
+      onClick={() => clearAllSelections()}
+      style={{ minHeight: '100vh', background: '#e2e8f0', fontFamily: "'Kanit', sans-serif", display: 'flex', flexDirection: 'column' }}
+    >
+      <style>{`
+        .mdc-dark-header, .mdc-dark-header * { color: #ffffff !important; }
+        .mdc-dark-header p, .mdc-dark-header small { color: rgba(255,255,255,0.88) !important; }
+      `}</style>
       {/* TOP STUDIO TOOLBAR */}
       <div
         data-report-ui-chrome="true"
+        onClick={(e) => e.stopPropagation()}
         style={{
           position: 'sticky',
           top: 0,
@@ -689,7 +817,7 @@ export const ReportStudioView: React.FC = () => {
               }}
             >
               <LayoutTemplate size={16} />
-              <span>Template ({SYNERGY_REPORT_TEMPLATES.length} แบบ)</span>
+              <span>Template: {templateMeta.shortName}</span>
             </button>
 
             {/* Undo / Redo / Save */}
@@ -698,7 +826,7 @@ export const ReportStudioView: React.FC = () => {
                 type="button"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                title="ย้อนกลับ (Undo)"
+                title="ย้อนกลับ (Ctrl+Z)"
                 style={{
                   padding: '8px 10px',
                   borderRadius: '9px',
@@ -714,7 +842,7 @@ export const ReportStudioView: React.FC = () => {
                 type="button"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                title="ทำซ้ำ (Redo)"
+                title="ทำซ้ำ (Ctrl+Y)"
                 style={{
                   padding: '8px 10px',
                   borderRadius: '9px',
@@ -1022,6 +1150,7 @@ export const ReportStudioView: React.FC = () => {
         {showLibraryDrawer && (
           <aside
             data-report-ui-chrome="true"
+            onClick={(e) => e.stopPropagation()}
             style={{
               width: '310px',
               background: '#ffffff',
@@ -1167,6 +1296,7 @@ export const ReportStudioView: React.FC = () => {
               {/* Page Controls Bar (Excluded from PDF/Word/PPTX export) */}
               <div
                 data-report-ui-chrome="true"
+                onClick={(e) => e.stopPropagation()}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1176,12 +1306,12 @@ export const ReportStudioView: React.FC = () => {
                   padding: '6px 4px'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', background: '#e2e8f0', padding: '4px 12px', borderRadius: '999px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', background: '#ffffff', border: '1px solid #cbd5e1', padding: '4px 12px', borderRadius: '999px' }}>
                     {spec.category === 'presentation' ? `สไลด์ ${pIdx + 1}` : `หน้า ${pIdx + 1}`} / {doc.pages.length} • {spec.shortLabel}
                   </span>
-                  <span style={{ fontSize: '13px', color: '#64748b' }}>
-                    ลาก <strong>⋮⋮</strong> ย้าย Zone หรือวางด้านขวาของอีกกล่องเพื่อแบ่งครึ่ง 6+6 อัตโนมัติ • คลิกกราฟเพื่อเปิดคุณสมบัติ
+                  <span style={{ fontSize: '12.5px', color: '#475569' }}>
+                    คลิกเลือกวัตถุแล้วกด <strong>Delete</strong> ลบ • <strong>Ctrl+Z</strong> ย้อนกลับ • ดับเบิลคลิกกล่องข้อความเพื่อพิมพ์ • คลิกพื้นที่ว่างเพื่อยกเลิกเลือก
                   </span>
                 </div>
 
@@ -1256,428 +1386,447 @@ export const ReportStudioView: React.FC = () => {
                 </div>
               </div>
 
-              {/* ACTUAL REPORT PAGE / SLIDE SHEET */}
+              {/* ACTUAL REPORT PAGE / SLIDE SHEET — FULL-CANVAS MODERN THEME */}
               <div
                 ref={(el) => {
                   pageRefs.current[page.id] = el;
                 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearAllSelections();
+                }}
                 style={{
                   width: '100%',
                   minHeight: `${spec.heightPx}px`,
-                  background: '#ffffff',
+                  background: theme.pageBg,
                   borderRadius: '14px',
-                  border: '1px solid #cbd5e1',
-                  boxShadow: '0 10px 34px rgba(15, 23, 42, 0.10)',
-                  padding: '28px 32px',
+                  border: theme.pageBorder,
+                  boxShadow: '0 14px 40px rgba(15, 23, 42, 0.14)',
+                  padding: theme.pagePadding,
+                  paddingTop: `calc(${theme.topAccentHeight}px + 16px)`,
                   boxSizing: 'border-box',
                   position: 'relative',
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-                  gap: '16px',
-                  alignContent: 'start'
+                  display: 'flex',
+                  flexDirection: 'column',
+                  fontFamily: theme.bodyFont
                 }}
               >
-                {/* Top Decorative Brand Line (No background photos!) */}
+                {/* Top Decorative Brand Bar */}
                 <div
                   style={{
                     position: 'absolute',
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: '6px',
+                    height: `${theme.topAccentHeight}px`,
                     borderTopLeftRadius: '14px',
                     borderTopRightRadius: '14px',
-                    background: doc.themeColor || '#0284c7'
+                    background: theme.topAccentBar
                   }}
                 />
 
-                {page.blocks.map((block) => {
-                  const isSelectedChart = selectedChartBlockRef?.blockId === block.id;
-                  const isSelectedText = selectedTextBlockRef?.blockId === block.id;
-                  const isDropTarget = dragOverTarget?.pageId === page.id && dragOverTarget?.blockId === block.id;
+                {/* Full-Canvas 12-Column Auto-Stretching Content Grid */}
+                <div
+                  style={{
+                    flex: 1,
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+                    gridTemplateRows: computeFullCanvasGridRows(page.blocks),
+                    gap: theme.gridGap,
+                    alignItems: 'stretch'
+                  }}
+                >
+                  {page.blocks.map((block) => {
+                    const isSelectedBlock = selectedBlockRef?.blockId === block.id;
+                    const isSelectedChart = selectedChartBlockRef?.blockId === block.id;
+                    const isSelectedText = selectedTextBlockRef?.blockId === block.id;
+                    const isSelectedAny = isSelectedBlock || isSelectedChart || isSelectedText;
+                    const isEditingThisText = editingTextBlockId === block.id;
+                    const isHovered = hoveredBlockId === block.id;
+                    const isDropTarget = dragOverTarget?.pageId === page.id && dragOverTarget?.blockId === block.id;
+                    const isTextLike = block.type === 'header' || block.type === 'text' || block.type === 'callout';
 
-                  return (
-                    <div
-                      key={block.id}
-                      draggable
-                      onDragStart={(e) => {
-                        // Do not hijack drag if user is highlighting text inside editable div
-                        const activeEl = document.activeElement;
-                        if (activeEl && activeEl.getAttribute('contenteditable') === 'true') {
+                    return (
+                      <div
+                        key={block.id}
+                        draggable={!isEditingThisText}
+                        onMouseEnter={() => setHoveredBlockId(block.id)}
+                        onMouseLeave={() => setHoveredBlockId((prev) => (prev === block.id ? null : prev))}
+                        onDragStart={(e) => {
+                          if (isEditingThisText) {
+                            e.preventDefault();
+                            return;
+                          }
+                          setDragInfo({ sourcePageId: page.id, blockId: block.id });
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragOver={(e) => {
                           e.preventDefault();
-                          return;
-                        }
-                        setDragInfo({ sourcePageId: page.id, blockId: block.id });
-                        e.dataTransfer.effectAllowed = 'move';
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const relX = (e.clientX - rect.left) / rect.width;
-                        const relY = (e.clientY - rect.top) / rect.height;
-                        const zone: 'before' | 'side' | 'after' =
-                          relX > 0.68 ? 'side' : relY < 0.45 ? 'before' : 'after';
-                        setDragOverTarget({ pageId: page.id, blockId: block.id, zone });
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverTarget?.blockId === block.id) setDragOverTarget(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const zone = dragOverTarget?.zone || 'after';
-                        handleDropOnBlock(page.id, block.id, zone);
-                      }}
-                      onClick={() => {
-                        if (block.type === 'chart') {
-                          setSelectedChartBlockRef({ pageId: page.id, blockId: block.id });
-                          setSelectedTextBlockRef(null);
-                        } else if (block.type === 'header' || block.type === 'text' || block.type === 'callout') {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const relX = (e.clientX - rect.left) / rect.width;
+                          const relY = (e.clientY - rect.top) / rect.height;
+                          const zone: 'before' | 'side' | 'after' =
+                            relX > 0.68 ? 'side' : relY < 0.45 ? 'before' : 'after';
+                          setDragOverTarget({ pageId: page.id, blockId: block.id, zone });
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverTarget?.blockId === block.id) setDragOverTarget(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const zone = dragOverTarget?.zone || 'after';
+                          handleDropOnBlock(page.id, block.id, zone);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedBlockRef({ pageId: page.id, blockId: block.id });
+                          if (block.type === 'chart') {
+                            setSelectedChartBlockRef({ pageId: page.id, blockId: block.id });
+                            setSelectedTextBlockRef(null);
+                            setEditingTextBlockId(null);
+                          } else if (isTextLike) {
+                            setSelectedTextBlockRef({ pageId: page.id, blockId: block.id });
+                            setSelectedChartBlockRef(null);
+                            if (editingTextBlockId && editingTextBlockId !== block.id) {
+                              setEditingTextBlockId(null);
+                            }
+                          } else {
+                            // KPI row or Table selected as object (can press Delete immediately!)
+                            setSelectedChartBlockRef(null);
+                            setSelectedTextBlockRef(null);
+                            setEditingTextBlockId(null);
+                          }
+                        }}
+                        onDoubleClick={(e) => {
+                          if (!isTextLike) return;
+                          e.stopPropagation();
+                          setSelectedBlockRef({ pageId: page.id, blockId: block.id });
                           setSelectedTextBlockRef({ pageId: page.id, blockId: block.id });
                           setSelectedChartBlockRef(null);
-                        }
-                      }}
-                      style={{
-                        gridColumn: `span ${Math.max(3, Math.min(12, block.colSpan || 12))}`,
-                        minHeight: block.heightPx ? `${block.heightPx}px` : undefined,
-                        position: 'relative',
-                        borderRadius: '14px',
-                        outline:
-                          isSelectedChart || isSelectedText
+                          setEditingTextBlockId(block.id);
+                          setTimeout(() => {
+                            editableRefs.current[block.id]?.focus();
+                          }, 20);
+                        }}
+                        style={{
+                          gridColumn: `span ${Math.max(3, Math.min(12, block.colSpan || 12))}`,
+                          minHeight: block.heightPx ? `${block.heightPx}px` : undefined,
+                          height: '100%',
+                          position: 'relative',
+                          borderRadius: theme.cardRadius,
+                          outline: isSelectedAny
                             ? '2px solid #2563eb'
                             : isDropTarget
                               ? '2px dashed #059669'
-                              : '1px solid transparent',
-                        boxShadow:
-                          isDropTarget && dragOverTarget?.zone === 'side'
-                            ? 'inset -8px 0 0 0 #10b981'
-                            : isDropTarget && dragOverTarget?.zone === 'before'
-                              ? 'inset 0 6px 0 0 #0284c7'
-                              : isDropTarget
-                                ? 'inset 0 -6px 0 0 #0284c7'
-                                : undefined,
-                        transition: 'outline-color 0.14s ease',
-                        minWidth: 0
-                      }}
-                    >
-                      {/* Hover / Selected Block Floating Action Mini-Bar (Excluded from exports) */}
-                      <div
-                        data-report-ui-chrome="true"
-                        style={{
-                          position: 'absolute',
-                          top: '-13px',
-                          right: '10px',
-                          zIndex: 20,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          background: '#0f172a',
-                          color: '#ffffff',
-                          padding: '3px 7px',
-                          borderRadius: '8px',
-                          fontSize: '11.5px',
-                          fontWeight: 700,
-                          opacity: isSelectedChart || isSelectedText ? 1 : 0.72,
-                          boxShadow: '0 4px 12px rgba(15,23,42,0.22)'
+                              : isHovered
+                                ? '1.5px solid rgba(37, 99, 235, 0.35)'
+                                : '1px solid transparent',
+                          boxShadow:
+                            isDropTarget && dragOverTarget?.zone === 'side'
+                              ? 'inset -8px 0 0 0 #10b981'
+                              : isDropTarget && dragOverTarget?.zone === 'before'
+                                ? 'inset 0 6px 0 0 #0284c7'
+                                : isDropTarget
+                                  ? 'inset 0 -6px 0 0 #0284c7'
+                                  : undefined,
+                          transition: 'outline-color 0.14s ease',
+                          minWidth: 0,
+                          cursor: isEditingThisText ? 'text' : 'pointer'
                         }}
                       >
-                        <span style={{ cursor: 'grab', display: 'inline-flex', alignItems: 'center', paddingRight: '3px' }} title="ลากเพื่อย้าย Zone">
-                          <GripVertical size={13} />
-                        </span>
-
-                        {/* Quick Span Buttons */}
-                        {[
-                          { span: 4, label: '1/3' },
-                          { span: 6, label: '1/2' },
-                          { span: 8, label: '2/3' },
-                          { span: 12, label: 'เต็ม' }
-                        ].map((w) => (
-                          <button
-                            key={w.span}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateBlock(page.id, block.id, (b) => ({ ...b, colSpan: w.span }));
-                            }}
+                        {/* Hover / Selected Block Floating Action Mini-Bar (Excluded from exports) */}
+                        {(isSelectedAny || isHovered) && (
+                          <div
+                            data-report-ui-chrome="true"
+                            onClick={(e) => e.stopPropagation()}
                             style={{
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              border: 'none',
-                              background: block.colSpan === w.span ? '#0284c7' : '#334155',
-                              color: '#ffffff',
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {w.label}
-                          </button>
-                        ))}
-
-                        {block.type === 'chart' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedChartBlockRef({ pageId: page.id, blockId: block.id });
-                              setSelectedTextBlockRef(null);
-                            }}
-                            style={{
-                              padding: '2px 7px',
-                              borderRadius: '5px',
-                              border: 'none',
-                              background: '#2563eb',
-                              color: '#ffffff',
-                              fontSize: '11px',
-                              fontWeight: 800,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
+                              position: 'absolute',
+                              top: '-14px',
+                              right: '10px',
+                              zIndex: 25,
+                              display: 'flex',
                               alignItems: 'center',
-                              gap: '3px'
+                              gap: '4px',
+                              background: '#0f172a',
+                              color: '#ffffff',
+                              padding: '3px 8px',
+                              borderRadius: '8px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              boxShadow: '0 6px 16px rgba(15,23,42,0.28)'
                             }}
                           >
-                            <Sliders size={11} />
-                            <span>ปรับกราฟ</span>
-                          </button>
-                        )}
+                            <span style={{ cursor: 'grab', display: 'inline-flex', alignItems: 'center', paddingRight: '3px' }} title="ลากเพื่อย้าย Zone">
+                              <GripVertical size={13} />
+                            </span>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            duplicateBlock(page.id, block);
-                          }}
-                          title="ทำสำเนา Zone นี้"
-                          style={{ border: 'none', background: 'transparent', color: '#cbd5e1', cursor: 'pointer', padding: '2px' }}
-                        >
-                          <Copy size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteBlock(page.id, block.id);
-                          }}
-                          title="ลบ Zone นี้"
-                          style={{ border: 'none', background: 'transparent', color: '#fca5a5', cursor: 'pointer', padding: '2px' }}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-
-                      {/* BLOCK CONTENT BY TYPE */}
-                      {(block.type === 'header' || block.type === 'text' || block.type === 'callout') && (
-                        <div
-                          style={{
-                            padding: block.type === 'header' ? '12px 10px 6px 10px' : '16px 18px',
-                            borderRadius: '12px',
-                            background:
-                              block.textStyle?.backgroundColor ||
-                              (block.type === 'callout' ? '#f0f9ff' : block.type === 'text' ? '#f8fafc' : 'transparent'),
-                            border:
-                              block.type === 'callout'
-                                ? `1.5px solid ${block.accentColor || '#0284c7'}55`
-                                : block.type === 'text'
-                                  ? '1px solid #e2e8f0'
-                                  : 'none',
-                            borderLeft:
-                              block.type === 'callout' ? `5px solid ${block.accentColor || '#0284c7'}` : undefined,
-                            height: '100%',
-                            boxSizing: 'border-box'
-                          }}
-                        >
-                          {block.badgeText && (
-                            <div style={{ marginBottom: '6px' }}>
-                              <span
+                            {/* Quick Span Buttons */}
+                            {[
+                              { span: 4, label: '1/3' },
+                              { span: 6, label: '1/2' },
+                              { span: 8, label: '2/3' },
+                              { span: 12, label: 'เต็ม' }
+                            ].map((w) => (
+                              <button
+                                key={w.span}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateBlock(page.id, block.id, (b) => ({ ...b, colSpan: w.span }));
+                                }}
                                 style={{
-                                  fontSize: '12px',
-                                  fontWeight: 800,
-                                  color: block.accentColor || '#0284c7',
-                                  background: `${block.accentColor || '#0284c7'}15`,
-                                  padding: '3px 10px',
-                                  borderRadius: '999px'
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  border: 'none',
+                                  background: block.colSpan === w.span ? '#0284c7' : '#334155',
+                                  color: '#ffffff',
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
                                 }}
                               >
-                                {block.badgeText}
-                              </span>
-                            </div>
-                          )}
+                                {w.label}
+                              </button>
+                            ))}
 
+                            {isTextLike && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedBlockRef({ pageId: page.id, blockId: block.id });
+                                  setSelectedTextBlockRef({ pageId: page.id, blockId: block.id });
+                                  setSelectedChartBlockRef(null);
+                                  setEditingTextBlockId(block.id);
+                                  setTimeout(() => editableRefs.current[block.id]?.focus(), 20);
+                                }}
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '5px',
+                                  border: 'none',
+                                  background: isEditingThisText ? '#059669' : '#334155',
+                                  color: '#ffffff',
+                                  fontSize: '10.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '3px'
+                                }}
+                              >
+                                <Pencil size={10} />
+                                <span>{isEditingThisText ? 'กำลังพิมพ์' : 'แก้ข้อความ'}</span>
+                              </button>
+                            )}
+
+                            {block.type === 'chart' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedBlockRef({ pageId: page.id, blockId: block.id });
+                                  setSelectedChartBlockRef({ pageId: page.id, blockId: block.id });
+                                  setSelectedTextBlockRef(null);
+                                }}
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '5px',
+                                  border: 'none',
+                                  background: '#2563eb',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '3px'
+                                }}
+                              >
+                                <Sliders size={11} />
+                                <span>ปรับกราฟ</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                duplicateBlock(page.id, block);
+                              }}
+                              title="ทำสำเนา Zone นี้"
+                              style={{ border: 'none', background: 'transparent', color: '#cbd5e1', cursor: 'pointer', padding: '2px' }}
+                            >
+                              <Copy size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteBlock(page.id, block.id, true);
+                              }}
+                              title="ลบ Zone นี้ (ปุ่ม Delete)"
+                              style={{ border: 'none', background: 'transparent', color: '#fca5a5', cursor: 'pointer', padding: '2px', display: 'inline-flex', alignItems: 'center', gap: '2px' }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        )}
+
+                        {/* BLOCK CONTENT BY TYPE */}
+                        {isTextLike && (
+                          <div
+                            className={block.type === 'header' && theme.headerIsDark ? 'mdc-dark-header' : undefined}
+                            style={getThemedTextBoxStyle(block, theme)}
+                          >
+                            {block.badgeText && (
+                              <div style={{ marginBottom: '7px' }}>
+                                <span style={getThemedBadgeStyle(block, theme)}>
+                                  {block.badgeText}
+                                </span>
+                              </div>
+                            )}
+
+                            <div
+                              ref={(el) => {
+                                editableRefs.current[block.id] = el;
+                              }}
+                              contentEditable={isEditingThisText}
+                              suppressContentEditableWarning
+                              onBlur={(e) => {
+                                const nextHtml = e.currentTarget.innerHTML;
+                                if (nextHtml !== block.htmlContent) {
+                                  updateBlock(page.id, block.id, (b) => ({ ...b, htmlContent: nextHtml }));
+                                }
+                                setEditingTextBlockId((prev) => (prev === block.id ? null : prev));
+                              }}
+                              style={{
+                                outline: 'none',
+                                fontFamily:
+                                  block.textStyle?.fontFamily ||
+                                  (block.type === 'header' ? theme.headingFont : theme.bodyFont),
+                                fontSize: `${block.textStyle?.fontSize || (block.type === 'header' ? 21 : 15)}px`,
+                                color:
+                                  block.type === 'header'
+                                    ? theme.headerTextColor
+                                    : block.textStyle?.color || '#0f172a',
+                                fontWeight: block.textStyle?.bold ? 700 : 400,
+                                fontStyle: block.textStyle?.italic ? 'italic' : 'normal',
+                                textDecoration: block.textStyle?.underline ? 'underline' : 'none',
+                                textAlign: block.textStyle?.textAlign || 'left',
+                                lineHeight: block.type === 'header' ? 1.38 : 1.68,
+                                userSelect: isEditingThisText ? 'text' : 'none'
+                              }}
+                              dangerouslySetInnerHTML={{ __html: block.htmlContent || '' }}
+                            />
+                          </div>
+                        )}
+
+                        {block.type === 'kpi-row' && block.kpis && (
+                          <ThemedKpiRow kpis={block.kpis} theme={theme} />
+                        )}
+
+                        {block.type === 'chart' && block.chartConfig && (
                           <div
                             ref={(el) => {
-                              editableRefs.current[block.id] = el;
+                              chartRefs.current[block.id] = el;
                             }}
-                            contentEditable
-                            suppressContentEditableWarning
-                            onFocus={() => {
-                              setSelectedTextBlockRef({ pageId: page.id, blockId: block.id });
-                              setSelectedChartBlockRef(null);
-                            }}
-                            onBlur={(e) => {
-                              const nextHtml = e.currentTarget.innerHTML;
-                              if (nextHtml !== block.htmlContent) {
-                                updateBlock(page.id, block.id, (b) => ({ ...b, htmlContent: nextHtml }));
-                              }
-                            }}
-                            style={{
-                              outline: 'none',
-                              fontFamily: block.textStyle?.fontFamily || "'Kanit', sans-serif",
-                              fontSize: `${block.textStyle?.fontSize || 15}px`,
-                              color: block.textStyle?.color || '#0f172a',
-                              fontWeight: block.textStyle?.bold ? 700 : 400,
-                              fontStyle: block.textStyle?.italic ? 'italic' : 'normal',
-                              textDecoration: block.textStyle?.underline ? 'underline' : 'none',
-                              textAlign: block.textStyle?.textAlign || 'left',
-                              lineHeight: 1.65
-                            }}
-                            dangerouslySetInnerHTML={{ __html: block.htmlContent || '' }}
-                          />
-                        </div>
-                      )}
-
-                      {block.type === 'kpi-row' && block.kpis && (
-                        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(4, Math.max(1, block.kpis.length))}, minmax(0, 1fr))`, gap: '12px' }}>
-                          {block.kpis.map((k) => (
-                            <div
-                              key={k.id}
-                              style={{
-                                padding: '14px 16px',
-                                borderRadius: '12px',
-                                background: '#f8fafc',
-                                border: '1px solid #e2e8f0',
-                                borderLeft: `5px solid ${k.accentColor}`
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                                <span style={{ fontSize: '13px', fontWeight: 700, color: '#475569' }}>{k.label}</span>
-                                {k.badge && (
-                                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', background: '#e2e8f0', padding: '1px 7px', borderRadius: '5px' }}>
-                                    {k.badge}
-                                  </span>
-                                )}
-                              </div>
-                              <div style={{ fontSize: '26px', fontWeight: 800, color: k.accentColor, margin: '4px 0' }}>
-                                {k.value}
-                              </div>
-                              {k.sublabel && <div style={{ fontSize: '12.5px', color: '#64748b' }}>{k.sublabel}</div>}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {block.type === 'chart' && block.chartConfig && (
-                        <div
-                          ref={(el) => {
-                            chartRefs.current[block.id] = el;
-                          }}
-                          style={{ height: '100%' }}
-                        >
-                          <AnimatedReportChart
-                            config={block.chartConfig}
-                            heightPx={block.heightPx || 360}
-                            onReplayAnimation={() =>
-                              updateBlock(
-                                page.id,
-                                block.id,
-                                (b) =>
-                                  b.chartConfig
-                                    ? {
-                                        ...b,
-                                        chartConfig: {
-                                          ...b.chartConfig,
-                                          animation: {
-                                            ...b.chartConfig.animation,
-                                            replayNonce: (b.chartConfig.animation.replayNonce || 0) + 1
+                            style={{ height: '100%' }}
+                          >
+                            <AnimatedReportChart
+                              config={block.chartConfig}
+                              heightPx={block.heightPx || 360}
+                              fontFamily={theme.bodyFont}
+                              cardBorder={theme.cardBorder}
+                              cardRadius={theme.cardRadius}
+                              cardShadow={theme.cardShadow}
+                              onReplayAnimation={() =>
+                                updateBlock(
+                                  page.id,
+                                  block.id,
+                                  (b) =>
+                                    b.chartConfig
+                                      ? {
+                                          ...b,
+                                          chartConfig: {
+                                            ...b.chartConfig,
+                                            animation: {
+                                              ...b.chartConfig.animation,
+                                              replayNonce: (b.chartConfig.animation.replayNonce || 0) + 1
+                                            }
                                           }
                                         }
-                                      }
-                                    : b,
-                                false
-                              )
-                            }
-                          />
-                        </div>
-                      )}
-
-                      {block.type === 'table' && block.tableData && (
-                        <div style={{ borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden', background: '#ffffff' }}>
-                          <div style={{ padding: '10px 14px', background: '#f1f5f9', fontSize: '14.5px', fontWeight: 800, color: '#0f172a' }}>
-                            {block.tableData.title}
+                                      : b,
+                                  false
+                                )
+                              }
+                            />
                           </div>
-                          <div style={{ overflowX: 'auto' }}>
-                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13.5px' }}>
-                              <thead>
-                                <tr style={{ background: '#0f172a', color: '#ffffff' }}>
-                                  {block.tableData.columns.map((c, ci) => (
-                                    <th key={ci} style={{ padding: '9px 12px', textAlign: 'left', fontWeight: 700 }}>{c}</th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {block.tableData.rows.map((r, ri) => (
-                                  <tr key={ri} style={{ background: ri % 2 === 0 ? '#ffffff' : '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                    {r.map((val, ci) => (
-                                      <td key={ci} style={{ padding: '8px 12px', fontWeight: ci === 0 ? 700 : 400, color: '#1e293b' }}>
-                                        {val}
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
+                        )}
 
-                      {/* MANUAL RESIZE HANDLES: Right Edge (Width), Bottom Edge (Height), Corner (Both) */}
-                      <div
-                        data-report-ui-chrome="true"
-                        onMouseDown={(e) => startManualResize(e, page.id, block, 'width')}
-                        title="ลากขอบขวาเพื่อปรับความกว้าง Zone แบบ Manual"
-                        style={{
-                          position: 'absolute',
-                          top: '18%',
-                          right: '-4px',
-                          width: '8px',
-                          height: '64%',
-                          cursor: 'ew-resize',
-                          borderRadius: '999px',
-                          background: isSelectedChart || isSelectedText ? 'rgba(37,99,235,0.45)' : 'transparent'
-                        }}
-                      />
-                      <div
-                        data-report-ui-chrome="true"
-                        onMouseDown={(e) => startManualResize(e, page.id, block, 'height')}
-                        title="ลากขอบล่างเพื่อปรับความสูง Zone แบบ Manual"
-                        style={{
-                          position: 'absolute',
-                          bottom: '-4px',
-                          left: '25%',
-                          height: '8px',
-                          width: '50%',
-                          cursor: 'ns-resize',
-                          borderRadius: '999px',
-                          background: isSelectedChart || isSelectedText ? 'rgba(37,99,235,0.45)' : 'transparent'
-                        }}
-                      />
-                      <div
-                        data-report-ui-chrome="true"
-                        onMouseDown={(e) => startManualResize(e, page.id, block, 'both')}
-                        title="ลากมุมขวาล่างเพื่อขยาย-หดทั้งกว้างและสูง"
-                        style={{
-                          position: 'absolute',
-                          right: '-4px',
-                          bottom: '-4px',
-                          width: '14px',
-                          height: '14px',
-                          borderRadius: '4px',
-                          cursor: 'nwse-resize',
-                          background: isSelectedChart || isSelectedText ? '#2563eb' : '#cbd5e1',
-                          border: '2px solid #ffffff'
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                        {block.type === 'table' && block.tableData && (
+                          <ThemedReportTable tableData={block.tableData} theme={theme} />
+                        )}
+
+                        {/* MANUAL RESIZE HANDLES: Right Edge (Width), Bottom Edge (Height), Corner (Both) */}
+                        <div
+                          data-report-ui-chrome="true"
+                          onMouseDown={(e) => startManualResize(e, page.id, block, 'width')}
+                          title="ลากขอบขวาเพื่อปรับความกว้าง Zone แบบ Manual"
+                          style={{
+                            position: 'absolute',
+                            top: '18%',
+                            right: '-4px',
+                            width: '8px',
+                            height: '64%',
+                            cursor: 'ew-resize',
+                            borderRadius: '999px',
+                            background: isSelectedAny ? 'rgba(37,99,235,0.45)' : 'transparent'
+                          }}
+                        />
+                        <div
+                          data-report-ui-chrome="true"
+                          onMouseDown={(e) => startManualResize(e, page.id, block, 'height')}
+                          title="ลากขอบล่างเพื่อปรับความสูง Zone แบบ Manual"
+                          style={{
+                            position: 'absolute',
+                            bottom: '-4px',
+                            left: '25%',
+                            height: '8px',
+                            width: '50%',
+                            cursor: 'ns-resize',
+                            borderRadius: '999px',
+                            background: isSelectedAny ? 'rgba(37,99,235,0.45)' : 'transparent'
+                          }}
+                        />
+                        <div
+                          data-report-ui-chrome="true"
+                          onMouseDown={(e) => startManualResize(e, page.id, block, 'both')}
+                          title="ลากมุมขวาล่างเพื่อขยาย-หดทั้งกว้างและสูง"
+                          style={{
+                            position: 'absolute',
+                            right: '-4px',
+                            bottom: '-4px',
+                            width: '14px',
+                            height: '14px',
+                            borderRadius: '4px',
+                            cursor: 'nwse-resize',
+                            background: isSelectedAny ? '#2563eb' : isHovered ? '#94a3b8' : 'transparent',
+                            border: isSelectedAny || isHovered ? '2px solid #ffffff' : 'none'
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* SLEEK RUNNING FOOTER PINNED TO PAGE BOTTOM */}
+                <ReportPageFooter
+                  doc={doc}
+                  pageIndex={pIdx}
+                  totalPages={doc.pages.length}
+                  isPresentation={spec.category === 'presentation'}
+                  theme={theme}
+                />
               </div>
             </div>
           ))}
@@ -1686,7 +1835,10 @@ export const ReportStudioView: React.FC = () => {
           <button
             type="button"
             data-report-ui-chrome="true"
-            onClick={handleAddPage}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleAddPage();
+            }}
             style={{
               padding: '12px 26px',
               borderRadius: '12px',
@@ -1719,16 +1871,19 @@ export const ReportStudioView: React.FC = () => {
         onClose={() => setSelectedChartBlockRef(null)}
       />
 
-      {/* 6 SYNERGY REPORT TEMPLATES MODAL */}
+      {/* 6 SYNERGY REPORT TEMPLATES MODAL WITH VISUAL MINI-PREVIEWS */}
       {showTemplateModal && (
         <div
           data-report-ui-chrome="true"
-          onClick={() => setShowTemplateModal(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowTemplateModal(false);
+          }}
           style={{
             position: 'fixed',
             inset: 0,
             zIndex: 150,
-            background: 'rgba(15, 23, 42, 0.55)',
+            background: 'rgba(15, 23, 42, 0.58)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1738,14 +1893,14 @@ export const ReportStudioView: React.FC = () => {
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: '860px',
+              width: '940px',
               maxWidth: '96vw',
-              maxHeight: '88vh',
+              maxHeight: '90vh',
               overflowY: 'auto',
               background: '#ffffff',
               borderRadius: '20px',
               padding: '24px 28px',
-              boxShadow: '0 24px 70px rgba(0,0,0,0.32)',
+              boxShadow: '0 24px 70px rgba(0,0,0,0.34)',
               display: 'flex',
               flexDirection: 'column',
               gap: '16px'
@@ -1754,10 +1909,10 @@ export const ReportStudioView: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
-                  เลือก Template มาตรฐานสำหรับรายงานและกราฟ Synergy (6 รูปแบบ)
+                  เลือก Template มาตรฐานสำหรับรายงานและกราฟ Synergy (6 รูปแบบเต็มพื้นที่)
                 </h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: '14px', color: '#64748b' }}>
-                  สลับโครงสร้าง Layout ของทั้งรายงานได้ทันทีโดยไม่สูญเสียข้อมูลและกราฟเดิม
+                <p style={{ margin: '4px 0 0 0', fontSize: '13.5px', color: '#64748b' }}>
+                  ปรับทั้งโครงสร้างเต็มพื้นที่ ธีมสี สไตล์การ์ด และคู่ฟอนต์ไทยที่เหมาะกับแต่ละแบบทันที โดยคงข้อมูลเดิม 100% (กด Ctrl+Z ย้อนกลับได้)
                 </p>
               </div>
               <button
@@ -1769,7 +1924,7 @@ export const ReportStudioView: React.FC = () => {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '14px' }}>
               {SYNERGY_REPORT_TEMPLATES.map((tpl) => {
                 const isSelected = doc.templateId === tpl.id;
                 return (
@@ -1778,29 +1933,61 @@ export const ReportStudioView: React.FC = () => {
                     onClick={() => {
                       const next = applyReportTemplate(doc, tpl.id as ReportTemplateId, true);
                       commitDocChange(next);
+                      clearAllSelections();
                       setShowTemplateModal(false);
-                      showToast(`เปลี่ยน Template เป็น "${tpl.name}" และปรับสัดส่วนที่แนะนำแล้ว`);
+                      showToast(`เปลี่ยน Template เป็น "${tpl.name}" พร้อมธีมและฟอนต์ ${tpl.theme.fontBadgeLabel} แล้ว (กด Ctrl+Z ย้อนได้)`);
                     }}
                     style={{
-                      padding: '16px',
+                      padding: '14px',
                       borderRadius: '14px',
-                      border: isSelected ? `2px solid ${tpl.accentColor}` : '1.5px solid #e2e8f0',
-                      background: isSelected ? '#f0f9ff' : '#ffffff',
+                      border: isSelected ? `2.5px solid ${tpl.accentColor}` : '1.5px solid #e2e8f0',
+                      background: isSelected ? '#f8fafc' : '#ffffff',
+                      boxShadow: isSelected ? `0 8px 22px ${tpl.accentColor}22` : '0 2px 8px rgba(15,23,42,0.04)',
                       cursor: 'pointer',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '8px',
-                      transition: 'transform 0.14s ease'
+                      gap: '9px',
+                      transition: 'all 0.14s ease'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#ffffff', background: tpl.accentColor, padding: '2px 9px', borderRadius: '6px' }}>
-                        {tpl.code} • แนะนำ {tpl.recommendedRatio}
+                    {/* Live Visual Mini-Wireframe */}
+                    <TemplateMiniWireframe tpl={tpl} />
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#ffffff', background: tpl.accentColor, padding: '2px 9px', borderRadius: '6px' }}>
+                        {tpl.code} • {tpl.recommendedRatio}
                       </span>
-                      {isSelected && <Check size={17} color={tpl.accentColor} />}
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', background: '#f1f5f9', padding: '2px 8px', borderRadius: '6px' }}>
+                        Aa {tpl.theme.fontBadgeLabel}
+                      </span>
+                      {isSelected && <Check size={17} color={tpl.accentColor} style={{ marginLeft: 'auto' }} />}
                     </div>
-                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>{tpl.name}</div>
-                    <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>{tpl.description}</div>
+
+                    <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0f172a', fontFamily: tpl.theme.headingFont }}>
+                      {tpl.name}
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.5, fontFamily: tpl.theme.bodyFont }}>
+                      {tpl.description}
+                    </div>
+
+                    {/* Theme Color Swatches */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: 'auto', paddingTop: '4px' }}>
+                      {tpl.theme.chartPalette.slice(0, 5).map((hex, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            width: '16px',
+                            height: '16px',
+                            borderRadius: '5px',
+                            background: hex,
+                            border: '1px solid rgba(15,23,42,0.12)'
+                          }}
+                        />
+                      ))}
+                      <span style={{ fontSize: '11px', color: '#64748b', marginLeft: 'auto', fontWeight: 700 }}>
+                        {isSelected ? 'กำลังใช้งาน' : 'คลิกเพื่อใช้ธีมนี้ →'}
+                      </span>
+                    </div>
                   </div>
                 );
               })}

@@ -90,6 +90,8 @@ export const ChartPropertyDialog: React.FC<ChartPropertyDialogProps> = ({
   return (
     <div
       data-report-ui-chrome="true"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
         top: '76px',

@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Play, X, Maximize2 } from 'lucide-react';
 import { getAspectRatioSpec, type ReportDocument } from './reportTypes';
+import { computeFullCanvasGridRows, getTemplateThemeSpec } from './reportTemplates';
+import {
+  ReportPageFooter,
+  ThemedKpiRow,
+  ThemedReportTable,
+  getThemedBadgeStyle,
+  getThemedTextBoxStyle
+} from './reportThemeRenderer';
 import { AnimatedReportChart } from './AnimatedReportChart';
 
 export interface ReportPresentModeOverlayProps {
@@ -20,6 +28,7 @@ export const ReportPresentModeOverlay: React.FC<ReportPresentModeOverlayProps> =
   const [pageIdx, setPageIdx] = useState<number>(initialPageIndex);
   const [replayNonce, setReplayNonce] = useState<number>(1);
   const spec = getAspectRatioSpec(doc.aspectRatio);
+  const theme = getTemplateThemeSpec(doc.templateId);
   const activePage = doc.pages[pageIdx] || doc.pages[0];
 
   useEffect(() => {
@@ -177,114 +186,135 @@ export const ReportPresentModeOverlay: React.FC<ReportPresentModeOverlayProps> =
         </div>
       </div>
 
-      {/* Centered Slide Stage */}
-      <div style={{ flex: 1, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+      {/* Centered Slide Stage — Full-Canvas Synced Theme */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ flex: 1, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}
+      >
+        <style>{`
+          .mdc-dark-header, .mdc-dark-header * { color: #ffffff !important; }
+          .mdc-dark-header p, .mdc-dark-header small { color: rgba(255,255,255,0.88) !important; }
+        `}</style>
         <div
           key={`${activePage.id}-${replayNonce}`}
           style={{
             width: `${spec.widthPx}px`,
             maxWidth: '95vw',
             minHeight: `${spec.heightPx}px`,
-            background: '#ffffff',
+            background: theme.pageBg,
             borderRadius: '18px',
-            padding: '28px 32px',
+            border: theme.pageBorder,
+            padding: theme.pagePadding,
+            paddingTop: `calc(${theme.topAccentHeight}px + 16px)`,
             boxShadow: '0 26px 70px rgba(0, 0, 0, 0.5)',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-            gap: '16px',
-            alignContent: 'start'
+            display: 'flex',
+            flexDirection: 'column',
+            position: 'relative',
+            boxSizing: 'border-box',
+            fontFamily: theme.bodyFont
           }}
         >
-          {activePage.blocks.map((block) => (
-            <div key={block.id} style={{ gridColumn: `span ${Math.max(3, Math.min(12, block.colSpan || 12))}` }}>
-              {(block.type === 'header' || block.type === 'text' || block.type === 'callout') && (
-                <div
-                  style={{
-                    padding: block.type === 'header' ? '4px 0' : '16px 18px',
-                    borderRadius: '12px',
-                    background:
-                      block.textStyle?.backgroundColor ||
-                      (block.type === 'callout' ? '#f0f9ff' : block.type === 'text' ? '#f8fafc' : 'transparent'),
-                    border:
-                      block.type === 'callout'
-                        ? `1.5px solid ${block.accentColor || '#0284c7'}55`
-                        : block.type === 'text'
-                          ? '1px solid #e2e8f0'
-                          : 'none',
-                    fontFamily: block.textStyle?.fontFamily || "'Kanit', sans-serif",
-                    fontSize: `${block.textStyle?.fontSize || 15}px`,
-                    color: block.textStyle?.color || '#0f172a',
-                    fontWeight: block.textStyle?.bold ? 700 : 400,
-                    fontStyle: block.textStyle?.italic ? 'italic' : 'normal',
-                    textDecoration: block.textStyle?.underline ? 'underline' : 'none',
-                    textAlign: block.textStyle?.textAlign || 'left'
-                  }}
-                  dangerouslySetInnerHTML={{ __html: block.htmlContent || '' }}
-                />
-              )}
+          {/* Top Brand Bar */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: `${theme.topAccentHeight}px`,
+              borderTopLeftRadius: '18px',
+              borderTopRightRadius: '18px',
+              background: theme.topAccentBar
+            }}
+          />
 
-              {block.type === 'kpi-row' && block.kpis && (
-                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(4, block.kpis.length)}, minmax(0, 1fr))`, gap: '12px' }}>
-                  {block.kpis.map((k) => (
+          <div
+            style={{
+              flex: 1,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+              gridTemplateRows: computeFullCanvasGridRows(activePage.blocks),
+              gap: theme.gridGap,
+              alignItems: 'stretch'
+            }}
+          >
+            {activePage.blocks.map((block) => (
+              <div
+                key={block.id}
+                style={{
+                  gridColumn: `span ${Math.max(3, Math.min(12, block.colSpan || 12))}`,
+                  minHeight: block.heightPx ? `${block.heightPx}px` : undefined,
+                  height: '100%',
+                  minWidth: 0
+                }}
+              >
+                {(block.type === 'header' || block.type === 'text' || block.type === 'callout') && (
+                  <div
+                    className={block.type === 'header' && theme.headerIsDark ? 'mdc-dark-header' : undefined}
+                    style={getThemedTextBoxStyle(block, theme)}
+                  >
+                    {block.badgeText && (
+                      <div style={{ marginBottom: '7px' }}>
+                        <span style={getThemedBadgeStyle(block, theme)}>{block.badgeText}</span>
+                      </div>
+                    )}
                     <div
-                      key={k.id}
                       style={{
-                        padding: '14px 16px',
-                        borderRadius: '12px',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderLeft: `5px solid ${k.accentColor}`
+                        fontFamily:
+                          block.textStyle?.fontFamily ||
+                          (block.type === 'header' ? theme.headingFont : theme.bodyFont),
+                        fontSize: `${block.textStyle?.fontSize || (block.type === 'header' ? 21 : 15)}px`,
+                        color:
+                          block.type === 'header'
+                            ? theme.headerTextColor
+                            : block.textStyle?.color || '#0f172a',
+                        fontWeight: block.textStyle?.bold ? 700 : 400,
+                        fontStyle: block.textStyle?.italic ? 'italic' : 'normal',
+                        textDecoration: block.textStyle?.underline ? 'underline' : 'none',
+                        textAlign: block.textStyle?.textAlign || 'left',
+                        lineHeight: block.type === 'header' ? 1.38 : 1.68
                       }}
-                    >
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#475569' }}>{k.label}</div>
-                      <div style={{ fontSize: '26px', fontWeight: 800, color: k.accentColor, margin: '4px 0' }}>{k.value}</div>
-                      {k.sublabel && <div style={{ fontSize: '12.5px', color: '#64748b' }}>{k.sublabel}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {block.type === 'chart' && block.chartConfig && (
-                <AnimatedReportChart
-                  config={{
-                    ...block.chartConfig,
-                    animation: {
-                      ...block.chartConfig.animation,
-                      replayNonce
-                    }
-                  }}
-                  heightPx={block.heightPx || 380}
-                  hideChrome={true}
-                />
-              )}
-
-              {block.type === 'table' && block.tableData && (
-                <div style={{ borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-                  <div style={{ padding: '10px 14px', background: '#f1f5f9', fontWeight: 800, fontSize: '14.5px', color: '#0f172a' }}>
-                    {block.tableData.title}
+                      dangerouslySetInnerHTML={{ __html: block.htmlContent || '' }}
+                    />
                   </div>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13.5px' }}>
-                    <thead>
-                      <tr style={{ background: '#0f172a', color: '#ffffff' }}>
-                        {block.tableData.columns.map((c, ci) => (
-                          <th key={ci} style={{ padding: '8px 12px', textAlign: 'left', fontWeight: 700 }}>{c}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {block.tableData.rows.map((r, ri) => (
-                        <tr key={ri} style={{ background: ri % 2 === 0 ? '#ffffff' : '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                          {r.map((val, ci) => (
-                            <td key={ci} style={{ padding: '7px 12px', fontWeight: ci === 0 ? 700 : 400 }}>{val}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+
+                {block.type === 'kpi-row' && block.kpis && (
+                  <ThemedKpiRow kpis={block.kpis} theme={theme} />
+                )}
+
+                {block.type === 'chart' && block.chartConfig && (
+                  <AnimatedReportChart
+                    config={{
+                      ...block.chartConfig,
+                      animation: {
+                        ...block.chartConfig.animation,
+                        replayNonce
+                      }
+                    }}
+                    heightPx={block.heightPx || 380}
+                    hideChrome={true}
+                    fontFamily={theme.bodyFont}
+                    cardBorder={theme.cardBorder}
+                    cardRadius={theme.cardRadius}
+                    cardShadow={theme.cardShadow}
+                  />
+                )}
+
+                {block.type === 'table' && block.tableData && (
+                  <ThemedReportTable tableData={block.tableData} theme={theme} />
+                )}
+              </div>
+            ))}
+          </div>
+
+          <ReportPageFooter
+            doc={doc}
+            pageIndex={pageIdx}
+            totalPages={doc.pages.length}
+            isPresentation={spec.category === 'presentation'}
+            theme={theme}
+          />
         </div>
       </div>
     </div>

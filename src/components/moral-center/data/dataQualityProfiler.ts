@@ -32,6 +32,14 @@ export interface DetectedOutlierItem {
   action: OutlierActionMode;
 }
 
+export interface NumericDataPoint {
+  rowIndex: number;
+  areaLabel: string;
+  value: number;
+  isOutlier: boolean;
+  zScore: number;
+}
+
 export interface NumericColumnProfile {
   columnName: string;
   count: number;
@@ -58,6 +66,7 @@ export interface NumericColumnProfile {
   recommendedCenter: 'mean' | 'median';
   histogramBins: HistogramBin[];
   outliers: DetectedOutlierItem[];
+  dataPoints?: NumericDataPoint[];
 }
 
 export interface RegionalBalanceItem {
@@ -702,13 +711,23 @@ export function buildDatasetStatisticalProfile(
 
     const savedColActions = outlierActionsByColumn[col] || {};
     const outliers: DetectedOutlierItem[] = [];
+    const allPoints: NumericDataPoint[] = [];
     for (const p of pairs) {
       const isIqrOut = iqr > 0 && (p.val < lowerFence || p.val > upperFence);
       const isIqrExtreme = iqr > 0 && (p.val < q1 - 3 * iqr || p.val > q3 + 3 * iqr);
       const modZ = mad > 0 ? (0.6745 * (p.val - median)) / mad : sd > 0 ? (p.val - mean) / sd : 0;
       const isModZOut = Math.abs(modZ) > 3.5;
+      const isOut = isIqrOut || isModZOut;
 
-      if (isIqrOut || isModZOut) {
+      allPoints.push({
+        rowIndex: p.rowIndex,
+        areaLabel: p.areaLabel,
+        value: Number(p.val.toFixed(3)),
+        isOutlier: isOut,
+        zScore: Number(modZ.toFixed(2))
+      });
+
+      if (isOut) {
         const method: DetectedOutlierItem['method'] =
           isIqrOut && isModZOut ? 'IQR + Modified Z' : isIqrOut ? 'IQR' : 'Modified Z';
         const severity: DetectedOutlierItem['severity'] =
@@ -727,6 +746,29 @@ export function buildDatasetStatisticalProfile(
       }
     }
     outliers.sort((a, b) => Math.abs(b.zScore) - Math.abs(a.zScore));
+
+    // Keep compact representative points (up to 120) while always preserving all outliers + min/max
+    let sampledPoints = allPoints;
+    if (allPoints.length > 120) {
+      const mustKeep = new Set<number>();
+      let minIdx = 0;
+      let maxIdx = 0;
+      allPoints.forEach((pt, idx) => {
+        if (pt.isOutlier) mustKeep.add(idx);
+        if (pt.value < allPoints[minIdx].value) minIdx = idx;
+        if (pt.value > allPoints[maxIdx].value) maxIdx = idx;
+      });
+      mustKeep.add(minIdx);
+      mustKeep.add(maxIdx);
+      const remainingSlots = Math.max(0, 120 - mustKeep.size);
+      const step = remainingSlots > 0 ? allPoints.length / remainingSlots : allPoints.length;
+      for (let k = 0; k < remainingSlots; k++) {
+        mustKeep.add(Math.min(allPoints.length - 1, Math.floor(k * step)));
+      }
+      sampledPoints = Array.from(mustKeep)
+        .sort((a, b) => a - b)
+        .map((idx) => allPoints[idx]);
+    }
 
     const isZeroVariance = sd === 0 || (mean !== 0 && cv < 0.5);
     // Detect if this column is likely a raw population-dependent count rather than a bounded score/rate
@@ -762,7 +804,8 @@ export function buildDatasetStatisticalProfile(
       isLikelyRawCount,
       recommendedCenter: skewnessStatus === 'high' || outliers.length > 0 ? 'median' : 'mean',
       histogramBins: buildHistogramBins(values, 8),
-      outliers: outliers.slice(0, 25)
+      outliers: outliers.slice(0, 25),
+      dataPoints: sampledPoints
     });
   }
 

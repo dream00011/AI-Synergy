@@ -352,11 +352,11 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
       />
 
       {/* =================================================================
-          1. COMPACT STATUS HEADER BAR (Tabs + Engine & PII Badges)
+          1. COMPACT STATUS HEADER BAR (Active View Badge + Engine & PII Badges)
       ================================================================= */}
       <div
         style={{
-          padding: '8px 16px',
+          padding: '7px 16px',
           background: headerGradient,
           borderBottom: '1px solid #e2e8f0',
           display: 'flex',
@@ -366,35 +366,38 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
           gap: '8px'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          {[
-            { id: 'before' as const, label: 'ก่อนเตรียมข้อมูล' },
-            { id: 'after' as const, label: 'หลังเตรียมข้อมูล' },
-            { id: 'compare' as const, label: 'เปรียบเทียบ' },
-            { id: 'summary' as const, label: 'สรุป 6 ขั้นตอน' },
-            { id: 'profile' as const, label: '📊 โปรไฟล์สถิติและการกระจายตัว' }
-          ].map((tb) => {
-            const isAct = activeTab === tb.id;
-            return (
-              <button
-                key={tb.id}
-                type="button"
-                onClick={() => setActiveTab(tb.id)}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: '8px',
-                  border: isAct ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
-                  background: isAct ? '#0284c7' : '#ffffff',
-                  color: isAct ? '#ffffff' : '#334155',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  cursor: 'pointer'
-                }}
-              >
-                {tb.label}
-              </button>
-            );
-          })}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              fontSize: '12px',
+              fontWeight: 800,
+              color:
+                activeTab === 'before'
+                  ? '#b91c1c'
+                  : activeTab === 'after'
+                    ? '#047857'
+                    : activeTab === 'compare'
+                      ? '#6d28d9'
+                      : activeTab === 'profile'
+                        ? '#0369a1'
+                        : '#1d4ed8',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <span>
+              {activeTab === 'before'
+                ? '📄 มุมมอง: ก่อนเตรียมข้อมูล (ข้อมูลดิบต้นทาง)'
+                : activeTab === 'after'
+                  ? '✅ มุมมอง: หลังเตรียมข้อมูล (พร้อมใช้งาน)'
+                  : activeTab === 'compare'
+                    ? '🔀 มุมมอง: เทียบก่อน-หลังการเตรียมข้อมูล'
+                    : activeTab === 'profile'
+                      ? '📊 มุมมอง: การกระจายตัวและคุณภาพเชิงสถิติ'
+                      : '⚙️ มุมมอง: ขั้นตอนการเตรียมข้อมูล 6 ขั้นตอน'}
+            </span>
+          </span>
         </div>
 
         {/* Source Engine + PII Status Badges */}

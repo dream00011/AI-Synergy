@@ -518,7 +518,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     rawData?: any[];
     cleansedData?: any[];
     activeTab: 'cleansed' | 'raw';
-    activePrepTab?: 'before' | 'after' | 'compare' | 'summary';
+    activePrepTab?: 'before' | 'after' | 'compare' | 'summary' | 'profile';
     rowCount: number;
     colCount: number;
   }>({
@@ -2030,9 +2030,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const handleOpenMdcImportedDatasetPreview = (
     ds: any,
     topicTitle: string,
-    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary'
+    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary' | 'profile'
   ) => {
-    const desiredTab: 'before' | 'after' | 'compare' | 'summary' =
+    const desiredTab: 'before' | 'after' | 'compare' | 'summary' | 'profile' =
       targetPrepTab ||
       (mdcDataStatusFilter === 'raw' ? 'before' : ds.isReadyForSynergy ? 'after' : 'before');
     if (
@@ -2134,7 +2134,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const handleOpenInternalTablePreview = (
     table: { id: string; name: string; rowCount: number; colCount: number; engine: string },
     domainTitle: string,
-    targetPrepTab: 'before' | 'after' | 'compare' | 'summary' = 'after'
+    targetPrepTab: 'before' | 'after' | 'compare' | 'summary' | 'profile' = 'after'
   ) => {
     if (
       previewModal.isOpen &&
@@ -2164,9 +2164,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   // Open Inline Table Preview for External Dataset - renders directly inside selected card
   const handleOpenExternalDatasetPreview = (
     ds: any,
-    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary'
+    targetPrepTab?: 'before' | 'after' | 'compare' | 'summary' | 'profile'
   ) => {
-    const desiredTab: 'before' | 'after' | 'compare' | 'summary' =
+    const desiredTab: 'before' | 'after' | 'compare' | 'summary' | 'profile' =
       targetPrepTab ||
       (externalDataFilter === 'raw' ? 'before' : ds.isReadyForSynergy ? 'after' : 'before');
     if (
@@ -6100,6 +6100,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                 >
                                                   เตรียมข้อมูล
                                                 </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenInternalTablePreview(t, domain.domainTitle, 'profile')}
+                                                  style={{
+                                                    background: isSelectedTable && previewModal.activePrepTab === 'profile' ? '#0284c7' : '#f0f9ff',
+                                                    color: isSelectedTable && previewModal.activePrepTab === 'profile' ? '#ffffff' : '#0369a1',
+                                                    border: '1px solid #7dd3fc',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  การกระจายตัว
+                                                </button>
                                                 {isSelectedTable && (
                                                   <button
                                                     type="button"
@@ -6320,6 +6336,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                                   }}
                                                 >
                                                   เตรียมข้อมูล
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenMdcImportedDatasetPreview(ds, domain.domainTitle, 'profile')}
+                                                  style={{
+                                                    background: isSelectedImported && previewModal.activePrepTab === 'profile' ? '#0284c7' : '#f0f9ff',
+                                                    color: isSelectedImported && previewModal.activePrepTab === 'profile' ? '#ffffff' : '#0369a1',
+                                                    border: '1px solid #7dd3fc',
+                                                    padding: '4px 9px',
+                                                    borderRadius: '7px',
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer'
+                                                  }}
+                                                >
+                                                  การกระจายตัว
                                                 </button>
                                                 {isSelectedImported && (
                                                   <button
@@ -7415,6 +7447,22 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           }}
                                         >
                                           เตรียมข้อมูล
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalDatasetPreview(ds, 'profile')}
+                                          style={{
+                                            background: isSelectedExtTable && previewModal.activePrepTab === 'profile' ? '#0284c7' : '#f0f9ff',
+                                            color: isSelectedExtTable && previewModal.activePrepTab === 'profile' ? '#ffffff' : '#0369a1',
+                                            border: '1px solid #7dd3fc',
+                                            padding: '4px 9px',
+                                            borderRadius: '7px',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          การกระจายตัว
                                         </button>
                                         {isSelectedExtTable && (
                                           <button

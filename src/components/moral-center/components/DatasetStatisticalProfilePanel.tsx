@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -19,12 +19,22 @@ import {
   X,
   Save,
   Sparkles,
-  BookOpen
+  BookOpen,
+  ShieldCheck,
+  LineChart,
+  ChevronUp
 } from 'lucide-react';
 import type {
   DatasetStatisticalProfile,
   OutlierActionMode
 } from '../data/dataQualityProfiler';
+import {
+  type StatisticalMetricKey,
+  buildMetricDetailInsight,
+  evaluateOverallColumnUsability,
+  getStatusVisual
+} from '../data/statisticalMetricInsights';
+import { StatisticalMetricDetailPanel } from './StatisticalMetricDetailPanel';
 
 export interface DatasetStatisticalProfilePanelProps {
   profile: DatasetStatisticalProfile;
@@ -99,7 +109,14 @@ export const DatasetStatisticalProfilePanel: React.FC<DatasetStatisticalProfileP
   compact = false
 }) => {
   const [selectedCol, setSelectedCol] = useState<string>(profile.primaryMetricColumn || profile.numericProfiles[0]?.columnName || '');
+  const [selectedMetric, setSelectedMetric] = useState<StatisticalMetricKey | null>(null);
   const [showFormulaModal, setShowFormulaModal] = useState<boolean>(false);
+  const detailPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSelectedCol(profile.primaryMetricColumn || profile.numericProfiles[0]?.columnName || '');
+    setSelectedMetric(null);
+  }, [profile.datasetName, profile.primaryMetricColumn]);
 
   const activeColProfile = useMemo(() => {
     return (
@@ -108,6 +125,33 @@ export const DatasetStatisticalProfilePanel: React.FC<DatasetStatisticalProfileP
       null
     );
   }, [profile.numericProfiles, selectedCol]);
+
+  const overallVerdict = useMemo(() => {
+    if (!activeColProfile) return null;
+    return evaluateOverallColumnUsability(activeColProfile, profile.spatialBalance);
+  }, [activeColProfile, profile.spatialBalance]);
+
+  const metricStatuses = useMemo(() => {
+    if (!activeColProfile) return {} as Record<StatisticalMetricKey, ReturnType<typeof getStatusVisual>>;
+    const keys: StatisticalMetricKey[] = ['mean', 'median', 'sd', 'cv', 'skewness', 'kurtosis', 'minmax', 'outliers', 'entropy'];
+    const map = {} as Record<StatisticalMetricKey, ReturnType<typeof getStatusVisual>>;
+    for (const k of keys) {
+      map[k] = getStatusVisual(buildMetricDetailInsight(k, activeColProfile, profile.spatialBalance).status);
+    }
+    return map;
+  }, [activeColProfile, profile.spatialBalance]);
+
+  const handleToggleMetric = (key: StatisticalMetricKey, shouldScroll = false) => {
+    setSelectedMetric((prev) => {
+      const next = prev === key ? null : key;
+      if (next && shouldScroll) {
+        setTimeout(() => {
+          detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 60);
+      }
+      return next;
+    });
+  };
 
   const effectiveActionFor = (colName: string, rowIndex: number, fallback: OutlierActionMode): OutlierActionMode => {
     return outlierActions?.[colName]?.[rowIndex] || profile.outlierActionsByColumn?.[colName]?.[rowIndex] || fallback;
@@ -147,7 +191,7 @@ export const DatasetStatisticalProfilePanel: React.FC<DatasetStatisticalProfileP
           </div>
           <div>
             <div style={{ fontSize: '16.5px', fontWeight: 800, color: '#0f172a' }}>
-              ด่านที่ 2: โปรไฟล์สถิติและการกระจายตัวของข้อมูล (Statistical Quality Profile)
+              การกระจายตัวและคุณภาพเชิงสถิติ (Statistical Distribution Profile)
             </div>
             <div style={{ fontSize: '13px', color: '#475569' }}>
               ชุดข้อมูล: <strong>{profile.datasetName}</strong> • {profile.totalRows.toLocaleString()} แถว • {profile.numericProfiles.length} คอลัมน์ตัวชี้วัดตัวเลข
@@ -289,59 +333,259 @@ export const DatasetStatisticalProfilePanel: React.FC<DatasetStatisticalProfileP
             )}
           </div>
 
-          {/* 8 Statistical KPI Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '10px' }}>
-            {[
-              { label: 'ค่าเฉลี่ย (Mean)', val: activeColProfile.mean.toLocaleString(), sub: 'ค่ากลางเลขคณิต', color: '#0284c7' },
-              { label: 'มัธยฐาน (Median)', val: activeColProfile.median.toLocaleString(), sub: `Q1=${activeColProfile.q1} • Q3=${activeColProfile.q3}`, color: '#059669' },
-              { label: 'ส่วนเบี่ยงเบน (SD)', val: activeColProfile.sd.toLocaleString(), sub: `IQR = ${activeColProfile.iqr.toLocaleString()}`, color: '#4f46e5' },
-              {
-                label: 'การแกว่งตัว (CV)',
-                val: `${activeColProfile.cv}%`,
-                sub: activeColProfile.cv < 15 ? 'เกาะกลุ่มดี' : activeColProfile.cv <= 35 ? 'กระจายปานกลาง' : 'แกว่งตัวสูง',
-                color: activeColProfile.cv > 35 ? '#d97706' : '#0f766e'
-              },
-              {
-                label: 'ความเบ้ (Skewness)',
-                val: `${activeColProfile.skewness}`,
-                sub: activeColProfile.skewnessStatus === 'symmetric' ? 'สมมาตรดี' : activeColProfile.skewnessStatus === 'moderate' ? 'เบ้ปานกลาง' : 'เบ้รุนแรง',
-                color: activeColProfile.skewnessStatus === 'high' ? '#dc2626' : '#334155'
-              },
-              {
-                label: 'ความโด่ง (Kurtosis)',
-                val: `${activeColProfile.kurtosis}`,
-                sub: activeColProfile.kurtosisLabel,
-                color: Math.abs(activeColProfile.kurtosis) > 1.5 ? '#d97706' : '#334155'
-              },
-              {
-                label: 'ช่วงต่ำสุด – สูงสุด',
-                val: `${activeColProfile.min.toLocaleString()} – ${activeColProfile.max.toLocaleString()}`,
-                sub: `ครบถ้วน ${activeColProfile.completenessPct}% (${activeColProfile.count} แถว)`,
-                color: '#0f172a'
-              },
-              {
-                label: 'ค่าผิดปกติ (Outliers)',
-                val: `${activeColProfile.outliers.length} รายการ`,
-                sub: `ขอบ IQR [${activeColProfile.lowerFence} , ${activeColProfile.upperFence}]`,
-                color: activeColProfile.outliers.length > 0 ? '#dc2626' : '#059669'
-              }
-            ].map((item) => (
+          {/* Overall Data Usability Verdict Card ("ข้อมูลคอลัมน์นี้นำไปใช้ได้ไหม?") */}
+          {overallVerdict && (() => {
+            const ovVis = getStatusVisual(overallVerdict.status);
+            return (
               <div
-                key={item.label}
                 style={{
-                  padding: '11px 13px',
-                  borderRadius: '11px',
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderTop: `3px solid ${item.color}`
+                  borderRadius: '13px',
+                  background: ovVis.bg,
+                  border: `1.5px solid ${ovVis.border}`,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
                 }}
               >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>{item.label}</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: item.color, margin: '3px 0' }}>{item.val}</div>
-                <div style={{ fontSize: '11.5px', color: '#64748b', lineHeight: 1.35 }}>{item.sub}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <ShieldCheck size={20} color={ovVis.text} />
+                    <span style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                      {overallVerdict.headline}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        background: '#ffffff',
+                        color: ovVis.text,
+                        border: `1px solid ${ovVis.border}`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px'
+                      }}
+                    >
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: ovVis.dot }} />
+                      {overallVerdict.badgeLabel}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        background: '#0f172a',
+                        color: '#ffffff'
+                      }}
+                    >
+                      คะแนนพร้อมใช้ {overallVerdict.score}/100
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: '13px', color: '#1e293b', lineHeight: 1.55 }}>
+                  {overallVerdict.verdictSummary}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                  <div style={{ background: 'rgba(255,255,255,0.82)', borderRadius: '9px', padding: '9px 11px', border: '1px solid #bbf7d0' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#15803d', marginBottom: '4px' }}>✅ จุดดีเด่น</div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '12px', color: '#14532d', lineHeight: 1.5 }}>
+                      {overallVerdict.strengths.map((s, idx) => (
+                        <li key={idx}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div style={{ background: 'rgba(255,255,255,0.82)', borderRadius: '9px', padding: '9px 11px', border: '1px solid #fde68a' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#b45309', marginBottom: '4px' }}>⚠️ จุดด้อย / ข้อควรระวัง</div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '12px', color: '#78350f', lineHeight: 1.5 }}>
+                      {overallVerdict.weaknesses.map((w, idx) => (
+                        <li key={idx}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div style={{ background: 'rgba(255,255,255,0.82)', borderRadius: '9px', padding: '9px 11px', border: '1px solid #bfdbfe' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#1d4ed8', marginBottom: '4px' }}>🚀 แนวทางการนำไปใช้ต่อ</div>
+                    <ul style={{ margin: 0, paddingLeft: '16px', fontSize: '12px', color: '#1e3a8a', lineHeight: 1.5 }}>
+                      {overallVerdict.usageGuidance.map((g, idx) => (
+                        <li key={idx}>{g}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
               </div>
-            ))}
+            );
+          })()}
+
+          {/* 8 Interactive Statistical KPI Cards (Click any card or button to view tailored chart + explanation) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#334155' }}>
+                คลิกปุ่ม &ldquo;ดูกราฟ &amp; คำอธิบาย&rdquo; บนแต่ละหัวข้อ เพื่อดูกราฟเฉพาะค่านั้น จุดดี–จุดด้อย และวิธีใช้สูตรอ่านกราฟ
+              </div>
+              {selectedMetric && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMetric(null)}
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#475569',
+                    background: '#f1f5f9',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '7px',
+                    padding: '3px 9px',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit'
+                  }}
+                >
+                  ซ่อนแผงกราฟเจาะลึก
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
+              {[
+                { key: 'mean' as const, label: 'ค่าเฉลี่ย (Mean)', val: activeColProfile.mean.toLocaleString(), sub: 'ค่ากลางเลขคณิต', color: '#0284c7' },
+                { key: 'median' as const, label: 'มัธยฐาน (Median)', val: activeColProfile.median.toLocaleString(), sub: `Q1=${activeColProfile.q1} • Q3=${activeColProfile.q3}`, color: '#059669' },
+                { key: 'sd' as const, label: 'ส่วนเบี่ยงเบน (SD)', val: activeColProfile.sd.toLocaleString(), sub: `IQR = ${activeColProfile.iqr.toLocaleString()}`, color: '#4f46e5' },
+                {
+                  key: 'cv' as const,
+                  label: 'การแกว่งตัว (CV)',
+                  val: `${activeColProfile.cv}%`,
+                  sub: activeColProfile.cv < 15 ? 'เกาะกลุ่มดี' : activeColProfile.cv <= 35 ? 'กระจายปานกลาง' : 'แกว่งตัวสูง',
+                  color: activeColProfile.cv > 35 ? '#d97706' : '#0f766e'
+                },
+                {
+                  key: 'skewness' as const,
+                  label: 'ความเบ้ (Skewness)',
+                  val: `${activeColProfile.skewness}`,
+                  sub: activeColProfile.skewnessStatus === 'symmetric' ? 'สมมาตรดี' : activeColProfile.skewnessStatus === 'moderate' ? 'เบ้ปานกลาง' : 'เบ้รุนแรง',
+                  color: activeColProfile.skewnessStatus === 'high' ? '#dc2626' : '#334155'
+                },
+                {
+                  key: 'kurtosis' as const,
+                  label: 'ความโด่ง (Kurtosis)',
+                  val: `${activeColProfile.kurtosis}`,
+                  sub: activeColProfile.kurtosisLabel,
+                  color: Math.abs(activeColProfile.kurtosis) > 1.5 ? '#d97706' : '#334155'
+                },
+                {
+                  key: 'minmax' as const,
+                  label: 'ช่วงต่ำสุด – สูงสุด',
+                  val: `${activeColProfile.min.toLocaleString()} – ${activeColProfile.max.toLocaleString()}`,
+                  sub: `ครบถ้วน ${activeColProfile.completenessPct}% (${activeColProfile.count} แถว)`,
+                  color: '#0f172a'
+                },
+                {
+                  key: 'outliers' as const,
+                  label: 'ค่าผิดปกติ (Outliers)',
+                  val: `${activeColProfile.outliers.length} รายการ`,
+                  sub: `ขอบ IQR [${activeColProfile.lowerFence} , ${activeColProfile.upperFence}]`,
+                  color: activeColProfile.outliers.length > 0 ? '#dc2626' : '#059669'
+                }
+              ].map((item) => {
+                const isSelected = selectedMetric === item.key;
+                const mStatus = metricStatuses[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    onClick={() => handleToggleMetric(item.key)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleToggleMetric(item.key);
+                      }
+                    }}
+                    style={{
+                      padding: '11px 13px',
+                      borderRadius: '11px',
+                      background: isSelected ? '#f0f9ff' : '#f8fafc',
+                      border: isSelected ? '2px solid #0284c7' : '1px solid #e2e8f0',
+                      borderTop: `3.5px solid ${item.color}`,
+                      boxShadow: isSelected ? '0 4px 12px rgba(2,132,199,0.16)' : 'none',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '6px',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>{item.label}</span>
+                        {mStatus && (
+                          <span
+                            title={mStatus.label}
+                            style={{
+                              width: '8px',
+                              height: '8px',
+                              borderRadius: '50%',
+                              background: mStatus.dot,
+                              flexShrink: 0
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div style={{ fontSize: '18px', fontWeight: 800, color: item.color, margin: '3px 0' }}>{item.val}</div>
+                      <div style={{ fontSize: '11.5px', color: '#64748b', lineHeight: 1.35 }}>{item.sub}</div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleMetric(item.key);
+                      }}
+                      style={{
+                        marginTop: '4px',
+                        width: '100%',
+                        padding: '5px 8px',
+                        borderRadius: '7px',
+                        border: isSelected ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                        background: isSelected ? '#0284c7' : '#ffffff',
+                        color: isSelected ? '#ffffff' : '#0369a1',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '5px',
+                        fontFamily: 'inherit'
+                      }}
+                    >
+                      {isSelected ? <ChevronUp size={13} /> : <LineChart size={13} />}
+                      <span>{isSelected ? 'กำลังแสดงกราฟ' : 'ดูกราฟ & คำอธิบาย'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Inline Interactive Per-Metric Detail Panel */}
+          {selectedMetric && (
+            <div ref={detailPanelRef}>
+              <StatisticalMetricDetailPanel
+                metricKey={selectedMetric}
+                colProfile={activeColProfile}
+                spatialBalance={profile.spatialBalance}
+                onSelectMetric={(k) => setSelectedMetric(k)}
+                onClose={() => setSelectedMetric(null)}
+              />
+            </div>
+          )}
 
           {/* Histogram + Spatial Entropy Split Grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
@@ -406,28 +650,51 @@ export const DatasetStatisticalProfilePanel: React.FC<DatasetStatisticalProfileP
                   <MapPin size={16} color="#0284c7" />
                   <span>ความสมดุลเชิงพื้นที่ (Shannon Entropy)</span>
                 </div>
-                <span
-                  style={{
-                    fontSize: '12.5px',
-                    fontWeight: 800,
-                    padding: '3px 10px',
-                    borderRadius: '999px',
-                    background:
-                      profile.spatialBalance.balanceStatus === 'balanced'
-                        ? '#d1fae5'
-                        : profile.spatialBalance.balanceStatus === 'moderate'
-                          ? '#fef3c7'
-                          : '#fee2e2',
-                    color:
-                      profile.spatialBalance.balanceStatus === 'balanced'
-                        ? '#047857'
-                        : profile.spatialBalance.balanceStatus === 'moderate'
-                          ? '#b45309'
-                          : '#b91c1c'
-                  }}
-                >
-                  H_norm = {profile.spatialBalance.normalizedEntropy}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                      padding: '3px 10px',
+                      borderRadius: '999px',
+                      background:
+                        profile.spatialBalance.balanceStatus === 'balanced'
+                          ? '#d1fae5'
+                          : profile.spatialBalance.balanceStatus === 'moderate'
+                            ? '#fef3c7'
+                            : '#fee2e2',
+                      color:
+                        profile.spatialBalance.balanceStatus === 'balanced'
+                          ? '#047857'
+                          : profile.spatialBalance.balanceStatus === 'moderate'
+                            ? '#b45309'
+                            : '#b91c1c'
+                    }}
+                  >
+                    H_norm = {profile.spatialBalance.normalizedEntropy}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMetric('entropy', true)}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '7px',
+                      border: selectedMetric === 'entropy' ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                      background: selectedMetric === 'entropy' ? '#0284c7' : '#ffffff',
+                      color: selectedMetric === 'entropy' ? '#ffffff' : '#0369a1',
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontFamily: 'inherit'
+                    }}
+                  >
+                    <LineChart size={12} />
+                    <span>{selectedMetric === 'entropy' ? 'กำลังแสดงกราฟ' : 'ดูกราฟ & คำอธิบาย'}</span>
+                  </button>
+                </div>
               </div>
 
               <div style={{ fontSize: '13.5px', color: '#334155' }}>

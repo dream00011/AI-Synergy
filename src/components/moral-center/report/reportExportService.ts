@@ -21,6 +21,7 @@ import {
   type ReportChartConfig,
   type ReportDocument
 } from './reportTypes';
+import { getTemplateThemeSpec } from './reportTemplates';
 
 function sanitizeFilename(name: string): string {
   return (name || 'MDC_Report').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
@@ -66,6 +67,7 @@ export async function exportReportToPdf(
   pageElements: Array<HTMLElement | null>
 ): Promise<void> {
   const spec = getAspectRatioSpec(doc.aspectRatio);
+  const theme = getTemplateThemeSpec(doc.templateId);
   const pdf = new jsPDF({
     orientation: spec.orientation,
     unit: 'mm',
@@ -80,7 +82,7 @@ export async function exportReportToPdf(
 
     const pngDataUrl = await domToPng(el, {
       scale: 2,
-      backgroundColor: '#ffffff',
+      backgroundColor: theme.pageBg || '#ffffff',
       filter: (node) => {
         if (node instanceof HTMLElement && node.dataset.reportUiChrome === 'true') {
           return false;
@@ -688,7 +690,9 @@ export async function exportReportToPptx(
  */
 export function exportReportToAnimatedHtml(doc: ReportDocument): void {
   const spec = getAspectRatioSpec(doc.aspectRatio);
+  const theme = getTemplateThemeSpec(doc.templateId);
   const safeJson = JSON.stringify(doc).replace(/</g, '\\u003c');
+  const safeThemeJson = JSON.stringify(theme).replace(/</g, '\\u003c');
 
   const html = `<!DOCTYPE html>
 <html lang="th">
@@ -696,21 +700,25 @@ export function exportReportToAnimatedHtml(doc: ReportDocument): void {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${doc.title.replace(/</g, '&lt;')}</title>
-  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;700;800&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&family=Kanit:wght@400;600;700;800&family=Noto+Sans+Thai:wght@400;600;700&family=Prompt:wght@400;600;700&family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; background: #0f172a; color: #0f172a; font-family: 'Kanit', sans-serif; display: flex; flex-direction: column; min-height: 100vh; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; background: #1e293b; color: #f8fafc; gap: 12px; flex-wrap: wrap; }
+    body { margin: 0; background: #0f172a; color: #0f172a; font-family: ${theme.bodyFont}; display: flex; flex-direction: column; min-height: 100vh; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; background: #1e293b; color: #f8fafc; gap: 12px; flex-wrap: wrap; font-family: 'Kanit', sans-serif; }
     .topbar button { padding: 8px 16px; border-radius: 9px; border: 1px solid #475569; background: #334155; color: #fff; font-family: inherit; font-weight: 700; cursor: pointer; }
     .topbar button.primary { background: #0284c7; border-color: #38bdf8; }
     .stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; overflow: auto; }
-    .slide { width: ${spec.widthPx}px; max-width: 96vw; min-height: ${spec.heightPx}px; background: #ffffff; border-radius: 16px; padding: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.45); display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; align-content: start; }
-    .blk { min-width: 0; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-    .kpi-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; }
-    .chart-card { border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; background: #fff; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th { background: #0f172a; color: #fff; padding: 9px 12px; text-align: left; }
+    .slide { width: ${spec.widthPx}px; max-width: 96vw; min-height: ${spec.heightPx}px; background: ${theme.pageBg}; border-radius: 16px; padding: ${theme.pagePadding}; padding-top: calc(${theme.topAccentHeight}px + 16px); box-shadow: 0 24px 60px rgba(0,0,0,0.45); position: relative; display: flex; flex-direction: column; overflow: hidden; }
+    .slide-bar { position: absolute; top: 0; left: 0; right: 0; height: ${theme.topAccentHeight}px; background: ${theme.topAccentBar}; }
+    .slide-grid { flex: 1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: ${theme.gridGap}; align-items: stretch; }
+    .slide-footer { margin-top: 12px; padding-top: 8px; border-top: ${theme.footerBorder}; display: flex; justify-content: space-between; font-size: 11.5px; color: ${theme.footerTextColor}; font-weight: 600; }
+    .blk { min-width: 0; height: 100%; }
+    .dark-hdr, .dark-hdr * { color: #ffffff !important; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; height: 100%; }
+    .kpi-card { background: ${theme.kpiCardBg}; border: ${theme.kpiCardBorder}; border-radius: ${theme.cardRadius}; padding: 13px 16px; box-shadow: ${theme.cardShadow}; }
+    .chart-card { border: ${theme.cardBorder}; border-radius: ${theme.cardRadius}; padding: 16px; background: ${theme.cardBg}; box-shadow: ${theme.cardShadow}; height: 100%; display: flex; flex-direction: column; justify-content: space-between; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: #fff; }
+    th { background: ${theme.tableHeaderBg}; color: ${theme.tableHeaderText}; padding: 9px 12px; text-align: left; font-family: ${theme.headingFont}; }
     td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; }
     @keyframes barGrow { from { transform: scaleY(0); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
     @keyframes fadeUp { from { transform: translateY(18px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
@@ -730,9 +738,10 @@ export function exportReportToAnimatedHtml(doc: ReportDocument): void {
       <button class="primary" onclick="renderSlide()">↻ เล่นแอนิเมชันซ้ำ</button>
     </div>
   </div>
-  <div class="stage"><div id="slideRoot" class="slide"></div></div>
+  <div class="stage"><div id="slideRoot" class="slide"><div class="slide-bar"></div><div id="slideGrid" class="slide-grid"></div><div id="slideFooter" class="slide-footer"></div></div></div>
   <script>
     const DOC = ${safeJson};
+    const THEME = ${safeThemeJson};
     let currentIdx = 0;
     document.getElementById('deckTitle').textContent = DOC.title;
 
@@ -780,27 +789,37 @@ export function exportReportToAnimatedHtml(doc: ReportDocument): void {
     function renderSlide() {
       const page = DOC.pages[currentIdx];
       document.getElementById('pageCounter').textContent = 'หน้า ' + (currentIdx + 1) + ' / ' + DOC.pages.length;
-      const root = document.getElementById('slideRoot');
+      const root = document.getElementById('slideGrid');
+      const footer = document.getElementById('slideFooter');
+      footer.innerHTML = '<span>ศูนย์คุณธรรม (องค์การมหาชน) • ' + DOC.title + '</span><span>หน้า ' + (currentIdx + 1) + ' / ' + DOC.pages.length + '</span>';
       root.innerHTML = '';
       (page.blocks || []).forEach((b, idx) => {
         const div = document.createElement('div');
-        div.className = 'blk anim-fade';
+        div.className = 'blk anim-fade' + (b.type === 'header' && THEME.headerIsDark ? ' dark-hdr' : '');
         div.style.gridColumn = 'span ' + Math.max(3, Math.min(12, b.colSpan || 12));
         div.style.setProperty('--dur', '600ms');
         div.style.setProperty('--delay', (idx * 90) + 'ms');
 
-        if (b.type === 'header' || b.type === 'text' || b.type === 'callout') {
-          div.style.padding = b.type === 'header' ? '8px 4px' : '16px 18px';
-          div.style.borderRadius = '12px';
-          div.style.background = b.type === 'callout' ? '#f0f9ff' : b.type === 'text' ? '#f8fafc' : 'transparent';
-          div.style.border = b.type === 'callout' ? '1.5px solid #7dd3fc' : b.type === 'text' ? '1px solid #e2e8f0' : 'none';
+        if (b.type === 'header') {
+          div.style.padding = THEME.headerPadding;
+          div.style.borderRadius = THEME.headerRadius;
+          div.style.background = THEME.headerBg;
+          div.style.border = THEME.headerBorder;
+          div.style.fontFamily = THEME.headingFont;
+          div.innerHTML = (b.badgeText ? '<div style="margin-bottom:6px;font-size:11.5px;font-weight:800;opacity:0.9;">' + b.badgeText + '</div>' : '') + (b.htmlContent || '');
+        } else if (b.type === 'text' || b.type === 'callout') {
+          div.style.padding = '15px 18px';
+          div.style.borderRadius = THEME.cardRadius;
+          div.style.background = b.type === 'callout' ? THEME.calloutBg : THEME.textBg;
+          div.style.border = b.type === 'callout' ? THEME.calloutBorder : THEME.textBorder;
+          if (b.type === 'callout') div.style.borderLeft = '5px solid ' + (b.accentColor || THEME.primaryColor);
           div.innerHTML = b.htmlContent || '';
         } else if (b.type === 'kpi-row' && b.kpis) {
-          div.innerHTML = '<div class="kpi-grid">' + b.kpis.map(k => '<div class="kpi-card" style="border-left:5px solid ' + k.accentColor + '"><div style="font-size:13px;font-weight:700;color:#475569">' + k.label + '</div><div style="font-size:26px;font-weight:800;color:' + k.accentColor + ';margin:4px 0">' + k.value + '</div><div style="font-size:12.5px;color:#64748b">' + (k.sublabel || '') + '</div></div>').join('') + '</div>';
+          div.innerHTML = '<div class="kpi-grid">' + b.kpis.map(k => '<div class="kpi-card" style="border-top:4px solid ' + k.accentColor + '"><div style="font-size:12.5px;font-weight:700;color:#475569">' + k.label + '</div><div style="font-size:26px;font-weight:800;font-family:' + THEME.numberFont + ';color:' + k.accentColor + ';margin:4px 0">' + k.value + '</div><div style="font-size:12px;color:#64748b">' + (k.sublabel || '') + '</div></div>').join('') + '</div>';
         } else if (b.type === 'chart' && b.chartConfig) {
           div.innerHTML = buildAnimatedSvgChart(b.chartConfig);
         } else if (b.type === 'table' && b.tableData) {
-          div.innerHTML = '<div style="font-weight:800;margin-bottom:8px;">' + b.tableData.title + '</div><table><thead><tr>' + b.tableData.columns.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + b.tableData.rows.map(r => '<tr>' + r.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+          div.innerHTML = '<div style="border:' + THEME.cardBorder + ';border-radius:' + THEME.cardRadius + ';overflow:hidden;"><div style="padding:10px 14px;background:' + THEME.calloutAccentBg + ';font-weight:800;color:' + THEME.primaryColor + ';">' + b.tableData.title + '</div><table><thead><tr>' + b.tableData.columns.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + b.tableData.rows.map(r => '<tr>' + r.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
         }
         root.appendChild(div);
       });

@@ -33,6 +33,10 @@ export interface AnimatedReportChartProps {
   heightPx?: number;
   onReplayAnimation?: () => void;
   hideChrome?: boolean;
+  fontFamily?: string;
+  cardBorder?: string;
+  cardRadius?: string;
+  cardShadow?: string;
 }
 
 const PIE_FALLBACK_COLORS = ['#0284c7', '#059669', '#7c3aed', '#f59e0b', '#dc2626', '#0ea5e9', '#14b8a6', '#ec4899'];
@@ -125,7 +129,11 @@ export const AnimatedReportChart: React.FC<AnimatedReportChartProps> = ({
   config,
   heightPx = 360,
   onReplayAnimation,
-  hideChrome = false
+  hideChrome = false,
+  fontFamily = "'Kanit', sans-serif",
+  cardBorder = '1px solid #e2e8f0',
+  cardRadius = '14px',
+  cardShadow
 }) => {
   const { series, enhancements, animation, legend } = config;
   const primarySeries = series[0];
@@ -236,7 +244,7 @@ export const AnimatedReportChart: React.FC<AnimatedReportChartProps> = ({
           borderRadius: '10px',
           border: '1px solid #cbd5e1',
           boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-          fontFamily: "'Kanit', sans-serif",
+          fontFamily,
           fontSize: '13px'
         }}
       />
@@ -532,15 +540,16 @@ export const AnimatedReportChart: React.FC<AnimatedReportChartProps> = ({
     <div
       style={{
         background: config.backgroundColor || '#ffffff',
-        borderRadius: '14px',
-        padding: '16px 18px',
-        border: '1px solid #e2e8f0',
+        borderRadius: cardRadius,
+        padding: '15px 18px',
+        border: cardBorder,
+        boxShadow: cardShadow,
         display: 'flex',
         flexDirection: 'column',
         gap: '10px',
         height: '100%',
         boxSizing: 'border-box',
-        fontFamily: "'Kanit', sans-serif"
+        fontFamily
       }}
     >
       {/* Inline Keyframes for True Asynchronous Staggered Animations */}
@@ -628,9 +637,9 @@ export const AnimatedReportChart: React.FC<AnimatedReportChartProps> = ({
       {legend.show && legend.position === 'top' && legendBlockNode}
 
       {/* Chart + Optional Left/Right Legend Split */}
-      <div style={{ display: 'flex', flexDirection: isHorizontalLegendSplit ? 'row' : 'column', gap: '12px', alignItems: 'center', width: '100%' }}>
+      <div style={{ display: 'flex', flexDirection: isHorizontalLegendSplit ? 'row' : 'column', gap: '12px', alignItems: 'stretch', width: '100%', flex: 1, minHeight: 0 }}>
         {legend.show && legend.position === 'left' && legendBlockNode}
-        <div style={{ flex: 1, width: '100%', minWidth: 0 }}>{renderChartInner()}</div>
+        <div style={{ flex: 1, width: '100%', minWidth: 0, display: 'flex', alignItems: 'center' }}>{renderChartInner()}</div>
         {legend.show && legend.position === 'right' && legendBlockNode}
       </div>
 
