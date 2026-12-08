@@ -19,6 +19,10 @@ import {
   type TopicDatasetForAi
 } from './aiDashboardGeneratorService';
 import { resolveDatasetMeta } from './domainSynergyRegistryService';
+import {
+  evaluatePairwiseSynergyStatistics,
+  buildPairwiseStatisticalPromptContext
+} from './dataQualityProfiler';
 
 const GENERATED_SYNERGY_UPDATED_EVENT = 'mdc_generated_synergy_dashboards_updated';
 
@@ -713,6 +717,7 @@ async function callOpenRouterForSynergyNarrative(params: {
   matchedCount: number;
   championAreas: string[];
   priorityAreas: string[];
+  pairwiseStatsContext?: string;
 }): Promise<{ narrative: AiSynergyNarrative | null; modelUsed: string; aiEngineMode: 'openrouter' | 'smart_fallback' }> {
   try {
     await fetchAiConfigFromDb();
@@ -779,7 +784,8 @@ async function callOpenRouterForSynergyNarrative(params: {
         matchedSpatialAreas: params.matchedCount,
         pearsonR: params.pearsonR,
         championAreas: params.championAreas.slice(0, 5),
-        priorityAreas: params.priorityAreas.slice(0, 5)
+        priorityAreas: params.priorityAreas.slice(0, 5),
+        pairwiseStatisticalContext: params.pairwiseStatsContext || undefined
       }
     },
     null,
@@ -984,6 +990,14 @@ export async function generateAndSaveSynergyDashboardDraft(params: {
 
   params.onProgress?.('กำลังวิเคราะห์และสังเคราะห์มุมมอง 3 ระดับ (Policy / Driver / ประชาชน) ด้วย AI...');
 
+  const pairwiseReport = evaluatePairwiseSynergyStatistics(
+    internalDatasets[0]?.rows || [],
+    externalDatasets[0]?.rows || [],
+    primaryInternal.datasetName,
+    primaryExternal.datasetName
+  );
+  const pairwiseStatsContext = buildPairwiseStatisticalPromptContext(pairwiseReport);
+
   const { narrative, modelUsed, aiEngineMode } = await callOpenRouterForSynergyNarrative({
     prompt: params.prompt,
     topicTitle: params.topicTitle,
@@ -994,7 +1008,8 @@ export async function generateAndSaveSynergyDashboardDraft(params: {
     pearsonR,
     matchedCount: sortedPaired.length,
     championAreas,
-    priorityAreas
+    priorityAreas,
+    pairwiseStatsContext
   });
 
   const internalFormatted = `${formatThaiMetricNumber(primaryInternal.overallValue, primaryInternal.metricUnit)}${
@@ -1359,6 +1374,14 @@ export async function runAndSaveSynergyAnalysis(params: {
 
   params.onProgress?.('กำลังให้ AI สังเคราะห์ผลลัพธ์การ Synergy ครบทุกมิติ (Policy / Driver บ-ว-ร-ช / ประชาชน)...');
 
+  const pairwiseReportStage2 = evaluatePairwiseSynergyStatistics(
+    internalDatasets[0]?.rows || [],
+    externalDatasets[0]?.rows || [],
+    primaryInternal.datasetName,
+    primaryExternal.datasetName
+  );
+  const pairwiseStatsContextStage2 = buildPairwiseStatisticalPromptContext(pairwiseReportStage2);
+
   const { narrative, modelUsed, aiEngineMode } = await callOpenRouterForSynergyNarrative({
     prompt: params.synergyPrompt,
     topicTitle: params.topicTitle,
@@ -1369,7 +1392,8 @@ export async function runAndSaveSynergyAnalysis(params: {
     pearsonR,
     matchedCount: sortedPaired.length,
     championAreas,
-    priorityAreas
+    priorityAreas,
+    pairwiseStatsContext: pairwiseStatsContextStage2
   });
 
   const internalFormatted = `${formatThaiMetricNumber(primaryInternal.overallValue, primaryInternal.metricUnit)}${

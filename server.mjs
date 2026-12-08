@@ -279,6 +279,7 @@ async function initMdcTables(pool) {
       raw_data_json TEXT,
       cleansed_data_json TEXT,
       synergy_domains_json TEXT DEFAULT NULL,
+      quality_profile_json TEXT DEFAULT NULL,
       is_cleansed INTEGER DEFAULT 0,
       is_ready_for_synergy INTEGER DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -454,6 +455,7 @@ async function initMdcTables(pool) {
   try {
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS source_website TEXT DEFAULT ''");
     await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS synergy_domains_json TEXT DEFAULT NULL");
+    await pool.query("ALTER TABLE central_dataset_pool ADD COLUMN IF NOT EXISTS quality_profile_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS internal_table_ids_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS external_table_ids_json TEXT DEFAULT NULL");
     await pool.query("ALTER TABLE synergy_initiatives_registry ADD COLUMN IF NOT EXISTS description TEXT DEFAULT ''");
@@ -3558,6 +3560,15 @@ async function handleApiRequest(req, res, urlObj) {
               }
             })()
           : null,
+        qualityProfile: r.quality_profile_json
+          ? (() => {
+              try {
+                return JSON.parse(r.quality_profile_json);
+              } catch {
+                return null;
+              }
+            })()
+          : null,
         isCleansed: Boolean(r.is_cleansed),
         isReadyForSynergy: Boolean(r.is_ready_for_synergy),
         createdAt: r.created_at,
@@ -3595,13 +3606,16 @@ async function handleApiRequest(req, res, urlObj) {
       const synergyDomainsJson = Array.isArray(b.synergyDomains)
         ? JSON.stringify(Array.from(new Set(b.synergyDomains.map((v) => String(v || '').trim()).filter(Boolean))))
         : (typeof b.synergy_domains_json === 'string' ? b.synergy_domains_json : null);
+      const qualityProfileJson = b.qualityProfile
+        ? JSON.stringify(b.qualityProfile)
+        : (typeof b.quality_profile_json === 'string' ? b.quality_profile_json : null);
       const isCleansed = b.isCleansed ? 1 : 0;
       const isReadyForSynergy = b.isReadyForSynergy ? 1 : 0;
 
       await pgMdcPool.query(`
         INSERT INTO central_dataset_pool 
-        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, synergy_domains_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, synergy_domains_json, quality_profile_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name,
           category = EXCLUDED.category,
@@ -3615,14 +3629,51 @@ async function handleApiRequest(req, res, urlObj) {
           raw_data_json = EXCLUDED.raw_data_json,
           cleansed_data_json = EXCLUDED.cleansed_data_json,
           synergy_domains_json = COALESCE(EXCLUDED.synergy_domains_json, central_dataset_pool.synergy_domains_json),
+          quality_profile_json = COALESCE(EXCLUDED.quality_profile_json, central_dataset_pool.quality_profile_json),
           is_cleansed = EXCLUDED.is_cleansed,
           is_ready_for_synergy = EXCLUDED.is_ready_for_synergy,
           updated_at = EXCLUDED.updated_at
-      `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, synergyDomainsJson, isCleansed, isReadyForSynergy, now, now]);
+      `, [id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, synergyDomainsJson, qualityProfileJson, isCleansed, isReadyForSynergy, now, now]);
 
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', message: 'บันทึกข้อมูลเข้าคลังข้อมูลกลาง (PostgreSQL DB-MDC) เรียบร้อยแล้ว' }));
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 9a. POST /api/pilot-sqlite/central-datasets/quality-profile (Save Statistical Quality Profile & optional adjusted cleansed rows)
+  if (req.method === 'POST' && (pathname === '/api/pilot-sqlite/central-datasets/quality-profile' || pathname === '/api/pilot-postgres/central-datasets/quality-profile')) {
+    if (!requirePostgres(res)) return;
+    try {
+      const b = await readJsonBody(req);
+      const id = String(b.id || '').trim();
+      if (!id || !b.qualityProfile) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: false, error: 'Missing id or qualityProfile' }));
+        return;
+      }
+      const now = new Date().toISOString();
+      const profileJson = JSON.stringify(b.qualityProfile);
+      if (Array.isArray(b.cleansedData)) {
+        await pgMdcPool.query(
+          'UPDATE central_dataset_pool SET quality_profile_json = $1, cleansed_data_json = $2, row_count = $3, updated_at = $4 WHERE id = $5',
+          [profileJson, JSON.stringify(b.cleansedData), b.cleansedData.length, now, id]
+        );
+      } else {
+        await pgMdcPool.query(
+          'UPDATE central_dataset_pool SET quality_profile_json = $1, updated_at = $2 WHERE id = $3',
+          [profileJson, now, id]
+        );
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ ok: true, id, dbType: 'postgres', dbName: 'DB-MDC', qualityProfile: b.qualityProfile }));
     } catch (err) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

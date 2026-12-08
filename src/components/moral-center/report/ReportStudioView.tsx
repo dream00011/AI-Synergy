@@ -3,6 +3,7 @@ import {
   FileText,
   FileSpreadsheet,
   Presentation,
+  Download,
   FolderOpen,
   Save,
   Undo2,
@@ -56,13 +57,6 @@ import { FloatingRichTextDialog } from './FloatingRichTextDialog';
 import { ChartPropertyDialog } from './ChartPropertyDialog';
 import { ReportPresentModeOverlay } from './ReportPresentModeOverlay';
 
-const REPORT_AI_QUICK_PROMPTS = [
-  'ปรับสัดส่วนเป็น 16:9 นำเสนอ และใช้ Template Presentation Deck พร้อมแอนิเมชันแบบไล่จังหวะ',
-  'เปลี่ยนเป็น Template Executive Boardroom 2 คอลัมน์ โทนสีกรมท่า-ทอง เหมาะนำเสนอผู้บริหาร',
-  'เปลี่ยนเป็น Template Data Storytelling กราฟใหญ่ 65% คู่บทวิเคราะห์ และเปิดแอนิเมชันแบบเด้งขยาย',
-  'ปรับสัดส่วนเป็น A4 แนวตั้ง Template Official Policy Brief โทนสีมรกต-ฟ้า สำหรับพิมพ์รายงานทางการ'
-];
-
 function cloneDoc(d: ReportDocument): ReportDocument {
   return JSON.parse(JSON.stringify(d)) as ReportDocument;
 }
@@ -91,12 +85,24 @@ export const ReportStudioView: React.FC = () => {
 
   // Export & Save feedback
   const [exportingType, setExportingType] = useState<string | null>(null);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string>('');
 
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const chartRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const editableRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onOutsideClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -746,8 +752,8 @@ export const ReportStudioView: React.FC = () => {
             </div>
           </div>
 
-          {/* Export Buttons Cluster: Word, PDF, PowerPoint, Animated HTML & Fullscreen Present */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+          {/* Present & Export Dropdown Cluster */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() => setShowPresentMode(true)}
@@ -771,118 +777,176 @@ export const ReportStudioView: React.FC = () => {
               <span>นำเสนอ</span>
             </button>
 
-            <button
-              type="button"
-              disabled={exportingType !== null}
-              onClick={() => handleExport('word')}
-              style={{
-                padding: '8px 13px',
-                borderRadius: '10px',
-                border: 'none',
-                background: '#2563eb',
-                color: '#ffffff',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: exportingType ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit'
-              }}
-            >
-              <FileText size={15} />
-              <span>{exportingType === 'word' ? 'กำลังสร้าง...' : 'Export Word'}</span>
-            </button>
+            <div ref={exportMenuRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                disabled={exportingType !== null}
+                onClick={() => setIsExportMenuOpen((v) => !v)}
+                style={{
+                  padding: '8px 15px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: exportingType
+                    ? '#64748b'
+                    : 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
+                  color: '#ffffff',
+                  fontSize: '13.5px',
+                  fontWeight: 800,
+                  cursor: exportingType ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  fontFamily: 'inherit',
+                  boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)'
+                }}
+              >
+                {exportingType ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
+                <span>
+                  {exportingType === 'word'
+                    ? 'กำลังสร้าง Word...'
+                    : exportingType === 'pdf'
+                      ? 'กำลังสร้าง PDF...'
+                      : exportingType === 'pptx'
+                        ? 'กำลังสร้าง PowerPoint...'
+                        : exportingType === 'html'
+                          ? 'กำลังสร้างสไลด์...'
+                          : 'Export รายงาน'}
+                </span>
+                <ChevronDown
+                  size={15}
+                  style={{
+                    transition: 'transform 0.16s ease',
+                    transform: isExportMenuOpen ? 'rotate(180deg)' : 'none'
+                  }}
+                />
+              </button>
 
-            <button
-              type="button"
-              disabled={exportingType !== null}
-              onClick={() => handleExport('pdf')}
-              style={{
-                padding: '8px 13px',
-                borderRadius: '10px',
-                border: 'none',
-                background: '#dc2626',
-                color: '#ffffff',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: exportingType ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit'
-              }}
-            >
-              <FileSpreadsheet size={15} />
-              <span>{exportingType === 'pdf' ? 'กำลังสร้าง...' : 'Export PDF'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingType !== null}
-              onClick={() => handleExport('pptx')}
-              style={{
-                padding: '8px 13px',
-                borderRadius: '10px',
-                border: 'none',
-                background: '#ea580c',
-                color: '#ffffff',
-                fontSize: '13.5px',
-                fontWeight: 800,
-                cursor: exportingType ? 'wait' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontFamily: 'inherit'
-              }}
-              title="Export PowerPoint (.pptx) แก้ไขข้อความและกราฟได้จริง"
-            >
-              <Presentation size={15} />
-              <span>{exportingType === 'pptx' ? 'กำลังสร้าง...' : 'Export PowerPoint'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingType !== null}
-              onClick={() => handleExport('html')}
-              style={{
-                padding: '8px 12px',
-                borderRadius: '10px',
-                border: '1.5px solid #059669',
-                background: '#ecfdf5',
-                color: '#047857',
-                fontSize: '13px',
-                fontWeight: 800,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'inherit'
-              }}
-              title="Export สไลด์ HTML เคลื่อนไหว (เปิดนำเสนอกราฟ Animation ได้ทุกเครื่อง)"
-            >
-              <Code2 size={15} />
-              <span>สไลด์เคลื่อนไหว</span>
-            </button>
+              {isExportMenuOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    right: 0,
+                    width: '260px',
+                    background: '#ffffff',
+                    borderRadius: '13px',
+                    border: '1.5px solid #cbd5e1',
+                    boxShadow: '0 14px 34px rgba(15, 23, 42, 0.18)',
+                    padding: '6px',
+                    zIndex: 140,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px'
+                  }}
+                >
+                  {[
+                    {
+                      kind: 'word' as const,
+                      label: 'Export Word (.docx)',
+                      sub: 'เอกสารแก้ไขข้อความและตารางได้',
+                      icon: FileText,
+                      color: '#2563eb',
+                      bg: '#eff6ff'
+                    },
+                    {
+                      kind: 'pdf' as const,
+                      label: 'Export PDF (.pdf)',
+                      sub: 'ไฟล์รายงานคมชัดตรงสัดส่วนหน้า',
+                      icon: FileSpreadsheet,
+                      color: '#dc2626',
+                      bg: '#fef2f2'
+                    },
+                    {
+                      kind: 'pptx' as const,
+                      label: 'Export PowerPoint (.pptx)',
+                      sub: 'สไลด์และกราฟ Native แก้ไขต่อได้',
+                      icon: Presentation,
+                      color: '#ea580c',
+                      bg: '#fff7ed'
+                    },
+                    {
+                      kind: 'html' as const,
+                      label: 'Export สไลด์เคลื่อนไหว (.html)',
+                      sub: 'เปิดนำเสนอกราฟ Animation ได้ทุกเครื่อง',
+                      icon: Code2,
+                      color: '#059669',
+                      bg: '#ecfdf5'
+                    }
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.kind}
+                        type="button"
+                        onClick={() => {
+                          setIsExportMenuOpen(false);
+                          handleExport(opt.kind);
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '9px 11px',
+                          borderRadius: '9px',
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          textAlign: 'left',
+                          fontFamily: 'inherit',
+                          transition: 'background 0.12s ease'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = opt.bg;
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            borderRadius: '8px',
+                            background: opt.bg,
+                            color: opt.color,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0
+                          }}
+                        >
+                          <Icon size={16} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>{opt.label}</div>
+                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>{opt.sub}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Row 2: Report-Level AI Copilot Prompt Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        {/* Row 2: Report-Level AI Copilot Prompt Bar (Full Width) */}
+        <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
           <div
             style={{
-              flex: 1,
-              minWidth: '280px',
+              width: '100%',
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '10px',
               background: '#f8fafc',
               border: '1.5px solid #93c5fd',
               borderRadius: '11px',
-              padding: '5px 8px 5px 12px'
+              padding: '6px 8px 6px 14px',
+              boxSizing: 'border-box'
             }}
           >
-            <Sparkles size={17} color="#2563eb" style={{ flexShrink: 0 }} />
+            <Sparkles size={18} color="#2563eb" style={{ flexShrink: 0 }} />
             <input
               type="text"
               value={reportAiPrompt}
@@ -893,9 +957,10 @@ export const ReportStudioView: React.FC = () => {
               placeholder="สั่ง AI ปรับแต่งทั้งรายงานหรือกราฟ เช่น เปลี่ยนเป็น Template Executive Boardroom 16:9 โทนสีกรมท่า หรือตั้งแอนิเมชันแบบไล่จังหวะ..."
               style={{
                 flex: 1,
+                minWidth: 0,
                 border: 'none',
                 background: 'transparent',
-                fontSize: '14px',
+                fontSize: '14.5px',
                 color: '#0f172a',
                 outline: 'none',
                 fontFamily: 'inherit'
@@ -906,47 +971,25 @@ export const ReportStudioView: React.FC = () => {
               disabled={isRunningReportAi || !reportAiPrompt.trim()}
               onClick={handleRunReportAi}
               style={{
-                padding: '7px 16px',
+                padding: '8px 18px',
                 borderRadius: '8px',
                 border: 'none',
                 background: isRunningReportAi ? '#64748b' : 'linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)',
                 color: '#ffffff',
-                fontSize: '13.5px',
+                fontSize: '14px',
                 fontWeight: 800,
                 cursor: isRunningReportAi ? 'wait' : 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
                 fontFamily: 'inherit',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                flexShrink: 0
               }}
             >
-              {isRunningReportAi ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+              {isRunningReportAi ? <RefreshCw size={15} className="spin" /> : <Sparkles size={15} />}
               <span>{isRunningReportAi ? 'AI กำลังปรับ...' : 'ให้ AI ปรับรายงาน'}</span>
             </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            {REPORT_AI_QUICK_PROMPTS.slice(0, 2).map((qp, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setReportAiPrompt(qp)}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '999px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#475569',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit'
-                }}
-              >
-                ✦ {qp.slice(0, 34)}...
-              </button>
-            ))}
           </div>
         </div>
       </div>

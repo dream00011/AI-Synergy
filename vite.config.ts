@@ -284,6 +284,7 @@ function createPilotSqlitePlugin(): Plugin {
       raw_data_json TEXT,
       cleansed_data_json TEXT,
       synergy_domains_json TEXT DEFAULT NULL,
+      quality_profile_json TEXT DEFAULT NULL,
       is_cleansed INTEGER DEFAULT 0,
       is_ready_for_synergy INTEGER DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -427,6 +428,9 @@ function createPilotSqlitePlugin(): Plugin {
   } catch (e) {}
   try {
     db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN synergy_domains_json TEXT DEFAULT NULL;").run();
+  } catch (e) {}
+  try {
+    db.prepare("ALTER TABLE central_dataset_pool ADD COLUMN quality_profile_json TEXT DEFAULT NULL;").run();
   } catch (e) {}
   for (const alterSql of [
     "ALTER TABLE api_sync_schedules ADD COLUMN target_table_name TEXT DEFAULT '';",
@@ -2074,6 +2078,15 @@ function createPilotSqlitePlugin(): Plugin {
                       }
                     })()
                   : null,
+                qualityProfile: r.quality_profile_json
+                  ? (() => {
+                      try {
+                        return JSON.parse(r.quality_profile_json);
+                      } catch {
+                        return null;
+                      }
+                    })()
+                  : null,
                 isCleansed: Boolean(r.is_cleansed),
                 isReadyForSynergy: Boolean(r.is_ready_for_synergy),
                 createdAt: r.created_at,
@@ -2109,18 +2122,51 @@ function createPilotSqlitePlugin(): Plugin {
               const synergyDomainsJson = Array.isArray(b.synergyDomains)
                 ? JSON.stringify(Array.from(new Set(b.synergyDomains.map((v: any) => String(v || '').trim()).filter(Boolean))))
                 : (typeof b.synergy_domains_json === 'string' ? b.synergy_domains_json : null);
+              const qualityProfileJson = b.qualityProfile
+                ? JSON.stringify(b.qualityProfile)
+                : (typeof b.quality_profile_json === 'string' ? b.quality_profile_json : null);
               const isCleansed = b.isCleansed ? 1 : 0;
               const isReadyForSynergy = b.isReadyForSynergy ? 1 : 0;
 
               db.prepare(`
                 INSERT OR REPLACE INTO central_dataset_pool 
-                (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, synergy_domains_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT synergy_domains_json FROM central_dataset_pool WHERE id = ?)), ?, ?, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
-              `).run(id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, synergyDomainsJson, id, isCleansed, isReadyForSynergy, id, now, now);
+                (id, name, category, domain_id, source_type, source_agency, source_website, row_count, column_count, columns_json, raw_data_json, cleansed_data_json, synergy_domains_json, quality_profile_json, is_cleansed, is_ready_for_synergy, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT synergy_domains_json FROM central_dataset_pool WHERE id = ?)), COALESCE(?, (SELECT quality_profile_json FROM central_dataset_pool WHERE id = ?)), ?, ?, COALESCE((SELECT created_at FROM central_dataset_pool WHERE id = ?), ?), ?)
+              `).run(id, name, category, domainId, sourceType, sourceAgency, sourceWebsite, rowCount, columnCount, columnsJson, rawDataJson, cleansedDataJson, synergyDomainsJson, id, qualityProfileJson, id, isCleansed, isReadyForSynergy, id, now, now);
 
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.end(JSON.stringify({ ok: true, id, message: 'บันทึกข้อมูลเข้าคลังข้อมูลกลางเรียบร้อยแล้ว' }));
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+            return;
+          }
+
+          if (req.method === 'POST' && pathname === '/api/pilot-sqlite/central-datasets/quality-profile') {
+            try {
+              const b = await readJsonBody(req);
+              const id = String(b.id || '').trim();
+              if (!id || !b.qualityProfile) {
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ok: false, error: 'Missing id or qualityProfile' }));
+                return;
+              }
+              const now = new Date().toISOString();
+              const profileJson = JSON.stringify(b.qualityProfile);
+              if (Array.isArray(b.cleansedData)) {
+                db.prepare('UPDATE central_dataset_pool SET quality_profile_json = ?, cleansed_data_json = ?, row_count = ?, updated_at = ? WHERE id = ?')
+                  .run(profileJson, JSON.stringify(b.cleansedData), b.cleansedData.length, now, id);
+              } else {
+                db.prepare('UPDATE central_dataset_pool SET quality_profile_json = ?, updated_at = ? WHERE id = ?')
+                  .run(profileJson, now, id);
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, id, qualityProfile: b.qualityProfile }));
             } catch (err: any) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');

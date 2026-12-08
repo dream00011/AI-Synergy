@@ -895,6 +895,153 @@ export const SynergyCompatibilityStepsPanel: React.FC<SynergyCompatibilityStepsP
           );
         })}
       </div>
+
+      {/* GATE 3: PAIRWISE STATISTICAL READINESS CARD (Inner-Join, Pearson r vs Spearman ρ, Count vs Rate, Bivariate Outliers) */}
+      {isRunCompleted && result.pairwiseStats && (
+        <div
+          style={{
+            marginTop: '14px',
+            padding: '16px 18px',
+            borderRadius: '14px',
+            background: 'linear-gradient(135deg, #f0f9ff 0%, #f8fafc 100%)',
+            border: '1.5px solid #7dd3fc',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            fontFamily: "'Kanit', sans-serif"
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a' }}>
+                ด่านที่ 3: รายงานความพร้อมเชิงสถิติ 2 ฝั่ง (Pairwise Statistical Readiness)
+              </div>
+              <div style={{ fontSize: '13.5px', color: '#475569' }}>
+                {result.pairwiseStats.statisticalSummaryLine}
+              </div>
+            </div>
+
+            <span
+              style={{
+                fontSize: '13px',
+                fontWeight: 800,
+                padding: '5px 12px',
+                borderRadius: '999px',
+                background: result.pairwiseStats.recommendedMethod === 'spearman' ? '#eef2ff' : '#ecfdf5',
+                color: result.pairwiseStats.recommendedMethod === 'spearman' ? '#4338ca' : '#047857',
+                border:
+                  result.pairwiseStats.recommendedMethod === 'spearman'
+                    ? '1px solid #a5b4fc'
+                    : '1px solid #6ee7b7'
+              }}
+            >
+              สูตรแนะนำ: {result.pairwiseStats.recommendedMethod === 'spearman' ? 'Spearman Rank (ρ)' : 'Pearson Linear (r)'}
+            </span>
+          </div>
+
+          {/* 4 Pairwise Stat Tiles */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}>
+            <div style={{ background: '#ffffff', borderRadius: '10px', padding: '10px 13px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 700 }}>Inner-Join พื้นที่ 2 ฝั่ง</div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: result.pairwiseStats.innerJoinRatePct >= 85 ? '#059669' : '#d97706' }}>
+                {result.pairwiseStats.matchedCount} / {result.pairwiseStats.totalReferenceAreas} ({result.pairwiseStats.innerJoinRatePct}%)
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                MDC: {result.pairwiseStats.internalMetricColumn} × ภายนอก: {result.pairwiseStats.externalMetricColumn}
+              </div>
+            </div>
+
+            <div style={{ background: '#ffffff', borderRadius: '10px', padding: '10px 13px', border: result.pairwiseStats.recommendedMethod === 'pearson' ? '1.5px solid #059669' : '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 700 }}>
+                Pearson Correlation (r) {result.pairwiseStats.recommendedMethod === 'pearson' ? '★ แนะนำ' : ''}
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: '#0284c7' }}>
+                {result.pairwiseStats.pearsonR !== null
+                  ? `${result.pairwiseStats.pearsonR >= 0 ? '+' : ''}${result.pairwiseStats.pearsonR.toFixed(3)}`
+                  : 'N/A'}
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>ความสัมพันธ์เชิงเส้นตรง</div>
+            </div>
+
+            <div style={{ background: '#ffffff', borderRadius: '10px', padding: '10px 13px', border: result.pairwiseStats.recommendedMethod === 'spearman' ? '1.5px solid #4338ca' : '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 700 }}>
+                Spearman Rank (ρ) {result.pairwiseStats.recommendedMethod === 'spearman' ? '★ แนะนำ' : ''}
+              </div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: '#4338ca' }}>
+                {result.pairwiseStats.spearmanRho !== null
+                  ? `${result.pairwiseStats.spearmanRho >= 0 ? '+' : ''}${result.pairwiseStats.spearmanRho.toFixed(3)}`
+                  : 'N/A'}
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>ทนทานต่อข้อมูลเบ้และ Outlier</div>
+            </div>
+
+            <div style={{ background: '#ffffff', borderRadius: '10px', padding: '10px 13px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 700 }}>นัยสำคัญ &amp; ขนาดตัวอย่าง</div>
+              <div style={{ fontSize: '20px', fontWeight: 800, color: result.pairwiseStats.lowSampleWarning ? '#d97706' : '#0f172a' }}>
+                n = {result.pairwiseStats.matchedCount}
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                {result.pairwiseStats.pValueApprox !== null ? `p-value ≈ ${result.pairwiseStats.pValueApprox}` : 'ไม่พอนัยสำคัญ'}
+              </div>
+            </div>
+          </div>
+
+          {/* Method Rationale */}
+          <div style={{ fontSize: '13.5px', color: '#1e293b', background: '#ffffff', padding: '10px 13px', borderRadius: '10px', border: '1px solid #e2e8f0', lineHeight: 1.55 }}>
+            <strong>เหตุผลในการเลือกสูตร:</strong> {result.pairwiseStats.recommendedMethodReason}
+          </div>
+
+          {/* Scale / Unit Warning & Low Sample Warning */}
+          {result.pairwiseStats.scaleMismatchWarning && (
+            <div style={{ padding: '10px 13px', borderRadius: '10px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: '13.5px', fontWeight: 600 }}>
+              ⚠️ <strong>Scale / Unit Warning:</strong> {result.pairwiseStats.scaleMismatchWarning}
+            </div>
+          )}
+
+          {result.pairwiseStats.lowSampleWarning && (
+            <div style={{ padding: '9px 13px', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '13px', fontWeight: 600 }}>
+              ⚠️ <strong>คำเตือนขนาดตัวอย่าง:</strong> จับคู่ได้เพียง n = {result.pairwiseStats.matchedCount} พื้นที่ (น้อยกว่า 15) ควรตีความความสัมพันธ์ร่วมกับบริบทเชิงคุณภาพ
+            </div>
+          )}
+
+          {/* Missing Provinces Lists */}
+          {(result.pairwiseStats.missingOnExternal.length > 0 || result.pairwiseStats.missingOnInternal.length > 0) && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', fontSize: '12.5px' }}>
+              {result.pairwiseStats.missingOnExternal.length > 0 && (
+                <div style={{ padding: '8px 11px', borderRadius: '9px', background: '#ffffff', border: '1px solid #e2e8f0', color: '#475569' }}>
+                  <strong>จังหวัดที่มีฝั่งศูนย์คุณธรรมแต่ไม่พบฝั่งภายนอก:</strong> {result.pairwiseStats.missingOnExternal.join(', ')}
+                </div>
+              )}
+              {result.pairwiseStats.missingOnInternal.length > 0 && (
+                <div style={{ padding: '8px 11px', borderRadius: '9px', background: '#ffffff', border: '1px solid #e2e8f0', color: '#475569' }}>
+                  <strong>จังหวัดที่มีฝั่งภายนอกแต่ไม่พบฝั่งศูนย์คุณธรรม:</strong> {result.pairwiseStats.missingOnInternal.join(', ')}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Bivariate Outliers (X-Y Divergent Provinces) */}
+          {result.pairwiseStats.bivariateOutliers.length > 0 && (
+            <div style={{ background: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', padding: '10px 13px' }}>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+                🎯 พื้นที่สวนทางเชิงนโยบาย (Bivariate Outliers — X × Y) ที่จะถูกส่งให้ AI วิเคราะห์เป็นพิเศษ:
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                {result.pairwiseStats.bivariateOutliers.map((bo) => (
+                  <div key={bo.area} style={{ fontSize: '13px', color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', padding: '4px 8px', borderRadius: '7px', background: '#f8fafc' }}>
+                    <span>
+                      <strong>{bo.area}</strong> (MDC={bo.internalValue.toLocaleString()}, ภายนอก={bo.externalValue.toLocaleString()}, z={bo.residualZ})
+                    </span>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: bo.residualZ > 0 ? '#b91c1c' : '#047857' }}>
+                      {bo.directionLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

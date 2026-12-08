@@ -427,6 +427,25 @@ export async function updateCentralDatasetSynergyDomainsToApi(
   }
 }
 
+export async function updateCentralDatasetQualityProfileToApi(
+  id: string,
+  qualityProfile: any,
+  cleansedData?: Record<string, any>[]
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/pilot-sqlite/central-datasets/quality-profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, qualityProfile, cleansedData })
+    });
+    const data = await res.json();
+    if (res.ok && data?.ok) return { ok: true };
+    return { ok: false, error: data?.error || `HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error' };
+  }
+}
+
 export async function deleteCentralDatasetFromApi(id: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/pilot-sqlite/central-datasets?id=${encodeURIComponent(id)}`, {

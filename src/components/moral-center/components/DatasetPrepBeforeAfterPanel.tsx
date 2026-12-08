@@ -32,6 +32,13 @@ import {
 } from '../data/sixStepDataPrepEngine';
 import { parseSpreadsheetFile } from '../data/smartSpreadsheetParser';
 import { StepOutputAuditTable } from './StepOutputAuditTable';
+import { DatasetStatisticalProfilePanel } from './DatasetStatisticalProfilePanel';
+import {
+  buildDatasetStatisticalProfile,
+  applyOutlierActionsToRows,
+  type OutlierActionMode
+} from '../data/dataQualityProfiler';
+import { updateCentralDatasetQualityProfileToApi } from '../data/dataCleansingService';
 
 export interface DatasetPrepBeforeAfterPanelProps {
   datasetId: string;
@@ -42,7 +49,7 @@ export interface DatasetPrepBeforeAfterPanelProps {
   externalRawRows?: Record<string, any>[];
   externalCleansedRows?: Record<string, any>[];
   accentTheme?: 'blue' | 'emerald';
-  initialTab?: 'before' | 'after' | 'compare' | 'summary';
+  initialTab?: 'before' | 'after' | 'compare' | 'summary' | 'profile';
 }
 
 export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelProps> = ({
@@ -55,7 +62,9 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
   accentTheme = 'blue',
   initialTab = 'after'
 }) => {
-  const [activeTab, setActiveTab] = useState<'before' | 'after' | 'compare' | 'summary'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'before' | 'after' | 'compare' | 'summary' | 'profile'>(initialTab);
+  const [outlierActions, setOutlierActions] = useState<Record<string, Record<number, OutlierActionMode>>>({});
+  const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(sourceMode === 'mdc_table');
   const [mdcResult, setMdcResult] = useState<UnifiedTableDataResult | null>(null);
   const [overrideRev, setOverrideRev] = useState<number>(0);
@@ -133,6 +142,39 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
     if (rawArr.length === 0 && cleanArr.length === 0) return null;
     return buildDatasetSixStepReport(datasetId, displayName, sourceAgency, rawArr, cleanArr);
   }, [sourceMode, mdcResult, externalRawRows, externalCleansedRows, datasetId, displayName, sourceAgency, overrideRev]);
+
+  // Gate 2: On-the-fly Statistical Quality Profile for every dataset in the Repository
+  const statisticalProfile = useMemo(() => {
+    if (!report) return null;
+    const targetRows = report.cleansedRows.length > 0 ? report.cleansedRows : report.rawRows;
+    if (targetRows.length === 0) return null;
+    return buildDatasetStatisticalProfile(targetRows, displayName, outlierActions);
+  }, [report, displayName, outlierActions]);
+
+  const handleSaveProfileToDb = async () => {
+    if (!statisticalProfile || !report) return;
+    setIsSavingProfile(true);
+    try {
+      const targetRows = report.cleansedRows.length > 0 ? report.cleansedRows : report.rawRows;
+      const applied = applyOutlierActionsToRows(targetRows, statisticalProfile, outlierActions);
+      const updatedProfile = buildDatasetStatisticalProfile(applied.rows, displayName, outlierActions);
+      if (sourceMode === 'external_rows') {
+        const res = await updateCentralDatasetQualityProfileToApi(datasetId, updatedProfile, applied.rows);
+        if (res.ok) {
+          setUploadNotice(
+            `✅ บันทึกโปรไฟล์สถิติลง PostgreSQL เรียบร้อยแล้ว (Flagged: ${applied.flaggedCount}, Winsorized: ${applied.winsorizedCount}, Excluded: ${applied.excludedCount})`
+          );
+        } else {
+          setUploadNotice(`⚠️ บันทึกโปรไฟล์ไม่สำเร็จ: ${res.error || 'เกิดข้อผิดพลาด'}`);
+        }
+      } else {
+        setUploadNotice('✅ คำนวณและอัปเดตโปรไฟล์สถิติของชุดข้อมูลมาตรฐานเรียบร้อยแล้ว');
+      }
+      setTimeout(() => setUploadNotice(null), 5000);
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   // Handle Admin uploading a real original raw CSV/Excel source file to replace baseline
   const handleUploadRealRawSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -310,7 +352,7 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
       />
 
       {/* =================================================================
-          1. COMPACT STATUS HEADER BAR (Engine & PII Badges)
+          1. COMPACT STATUS HEADER BAR (Tabs + Engine & PII Badges)
       ================================================================= */}
       <div
         style={{
@@ -318,12 +360,43 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
           background: headerGradient,
           borderBottom: '1px solid #e2e8f0',
           display: 'flex',
-          justifyContent: 'flex-end',
+          justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '8px'
         }}
       >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'before' as const, label: 'ก่อนเตรียมข้อมูล' },
+            { id: 'after' as const, label: 'หลังเตรียมข้อมูล' },
+            { id: 'compare' as const, label: 'เปรียบเทียบ' },
+            { id: 'summary' as const, label: 'สรุป 6 ขั้นตอน' },
+            { id: 'profile' as const, label: '📊 โปรไฟล์สถิติและการกระจายตัว' }
+          ].map((tb) => {
+            const isAct = activeTab === tb.id;
+            return (
+              <button
+                key={tb.id}
+                type="button"
+                onClick={() => setActiveTab(tb.id)}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: '8px',
+                  border: isAct ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
+                  background: isAct ? '#0284c7' : '#ffffff',
+                  color: isAct ? '#ffffff' : '#334155',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: 'pointer'
+                }}
+              >
+                {tb.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Source Engine + PII Status Badges */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <span
@@ -1455,6 +1528,27 @@ export const DatasetPrepBeforeAfterPanel: React.FC<DatasetPrepBeforeAfterPanelPr
               })}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          5. VIEW E: STATISTICAL DISTRIBUTION & QUALITY PROFILE (GATE 2)
+      ================================================================= */}
+      {activeTab === 'profile' && statisticalProfile && (
+        <div style={{ padding: '14px 16px' }}>
+          <DatasetStatisticalProfilePanel
+            profile={statisticalProfile}
+            outlierActions={outlierActions}
+            onChangeOutlierAction={(col, rowIdx, act) =>
+              setOutlierActions((prev) => ({
+                ...prev,
+                [col]: { ...(prev[col] || {}), [rowIdx]: act }
+              }))
+            }
+            onApplyAndSaveProfile={sourceMode === 'external_rows' ? handleSaveProfileToDb : undefined}
+            isSavingProfile={isSavingProfile}
+            compact={true}
+          />
         </div>
       )}
     </div>

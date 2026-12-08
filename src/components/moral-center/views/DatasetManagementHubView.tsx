@@ -135,6 +135,15 @@ import {
   type SmartSpreadsheetParseResult
 } from '../data/smartSpreadsheetParser';
 import { DatasetPrepBeforeAfterPanel } from '../components/DatasetPrepBeforeAfterPanel';
+import { fetchUnifiedTableData } from '../data/centralDatasetPoolService';
+import { IngestionGatekeeperCard } from '../components/IngestionGatekeeperCard';
+import { DatasetStatisticalProfilePanel } from '../components/DatasetStatisticalProfilePanel';
+import {
+  runIngestionGatekeeperCheck,
+  buildDatasetStatisticalProfile,
+  applyOutlierActionsToRows,
+  type OutlierActionMode
+} from '../data/dataQualityProfiler';
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
@@ -316,6 +325,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const [uploadedRawData, setUploadedRawData] = useState<Record<string, any>[] | null>(null);
   const [uploadedParseInfo, setUploadedParseInfo] = useState<SmartSpreadsheetParseResult | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadOutlierActions, setUploadOutlierActions] = useState<Record<string, Record<number, OutlierActionMode>>>({});
   const [cleansingResult, setCleansingResult] = useState<{
     cleansedData: Record<string, any>[];
     healthMetrics: DataHealthMetrics;
@@ -1008,31 +1018,80 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     return selectedExternalTableIds.map((id) => resolveDatasetMeta(id));
   }, [selectedExternalTableIds, poolDatasets]);
 
-  // Dynamic Multi-Dataset Compatibility Evaluation (Evaluates ALL selected MDC × ALL selected External datasets)
-  const compatibilityResult = useMemo(() => {
-    const internalInputs: InternalDatasetInput[] = internalDatasets.map((meta) => ({
-      id: meta.id,
-      name: meta.name,
-      sourceType: meta.sourceType,
-      sourceAgency: meta.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
-      category: meta.category,
-      columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ดัชนีคุณธรรม', 'ปี พ.ศ.'],
-      columnCount: meta.columnCount,
-      rowCount: meta.rowCount,
-      isReadyForSynergy: meta.isReadyForSynergy !== false
-    }));
+  // Cache live rows for Gate 3 real pairwise statistical compatibility calculation (MDC X vs External Y)
+  const [synergyPairRowsById, setSynergyPairRowsById] = useState<Record<string, Record<string, any>[]>>({});
 
-    const externalInputs: ExternalDatasetInput[] = externalDatasets.map((meta) => ({
-      id: meta.id,
-      name: meta.name,
-      sourceType: meta.sourceType,
-      sourceAgency: meta.sourceAgency || 'หน่วยงานพันธมิตร',
-      category: meta.category,
-      columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ค่าสถิติ', 'ปี พ.ศ.'],
-      columnCount: meta.columnCount,
-      rowCount: meta.rowCount,
-      isReadyForSynergy: meta.isReadyForSynergy !== false
-    }));
+  useEffect(() => {
+    const primaryIntId = selectedInternalTableIds[0];
+    const primaryExtId = selectedExternalTableIds[0];
+    const idsToEnsure = [primaryIntId, primaryExtId].filter((id): id is string => Boolean(id));
+    if (idsToEnsure.length === 0) return;
+
+    let cancelled = false;
+    idsToEnsure.forEach((id) => {
+      if (synergyPairRowsById[id] && synergyPairRowsById[id].length > 0) return;
+      // Fast check poolDatasets snippets first
+      const poolMatch = poolDatasets.find((d) => d.id === id);
+      const snippet = poolMatch?.cleansedDataSnippet?.length ? poolMatch.cleansedDataSnippet : poolMatch?.rawDataSnippet;
+      if (snippet && snippet.length > 0) {
+        setSynergyPairRowsById((prev) => ({ ...prev, [id]: snippet }));
+        return;
+      }
+      fetchUnifiedTableData(id)
+        .then((res) => {
+          if (!cancelled && res && Array.isArray(res.rows) && res.rows.length > 0) {
+            setSynergyPairRowsById((prev) => ({ ...prev, [id]: res.rows }));
+          }
+        })
+        .catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedInternalTableIds, selectedExternalTableIds, poolDatasets]);
+
+  // Dynamic Multi-Dataset Compatibility Evaluation (Evaluates ALL selected MDC × ALL selected External datasets + Gate 3 Pairwise Stats)
+  const compatibilityResult = useMemo(() => {
+    const internalInputs: InternalDatasetInput[] = internalDatasets.map((meta) => {
+      const poolMatch = poolDatasets.find((d) => d.id === meta.id);
+      const rows =
+        synergyPairRowsById[meta.id] ||
+        (poolMatch?.cleansedDataSnippet?.length ? poolMatch.cleansedDataSnippet : poolMatch?.rawDataSnippet) ||
+        [];
+      return {
+        id: meta.id,
+        name: meta.name,
+        sourceType: meta.sourceType,
+        sourceAgency: meta.sourceAgency || 'ศูนย์คุณธรรม (องค์การมหาชน)',
+        category: meta.category,
+        columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ดัชนีคุณธรรม', 'ปี พ.ศ.'],
+        columnCount: meta.columnCount,
+        rowCount: meta.rowCount,
+        isReadyForSynergy: meta.isReadyForSynergy !== false,
+        dataSnippet: rows
+      };
+    });
+
+    const externalInputs: ExternalDatasetInput[] = externalDatasets.map((meta) => {
+      const poolMatch = poolDatasets.find((d) => d.id === meta.id);
+      const rows =
+        synergyPairRowsById[meta.id] ||
+        (poolMatch?.cleansedDataSnippet?.length ? poolMatch.cleansedDataSnippet : poolMatch?.rawDataSnippet) ||
+        [];
+      return {
+        id: meta.id,
+        name: meta.name,
+        sourceType: meta.sourceType,
+        sourceAgency: meta.sourceAgency || 'หน่วยงานพันธมิตร',
+        category: meta.category,
+        columns: meta.columns && meta.columns.length > 0 ? meta.columns : ['จังหวัด', 'ค่าสถิติ', 'ปี พ.ศ.'],
+        columnCount: meta.columnCount,
+        rowCount: meta.rowCount,
+        isReadyForSynergy: meta.isReadyForSynergy !== false,
+        dataSnippet: rows
+      };
+    });
 
     return evaluateMultiDatasetCompatibility(
       internalInputs,
@@ -1040,7 +1099,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       currentDomain.domainId,
       currentDimension.id
     );
-  }, [currentDomain, currentDimension, internalDatasets, externalDatasets]);
+  }, [currentDomain, currentDimension, internalDatasets, externalDatasets, poolDatasets, synergyPairRowsById]);
 
   // Add / Remove Dataset Handlers (Instant local + PostgreSQL sync)
   const handleAddInternalDataset = () => {
@@ -2443,7 +2502,28 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
 
     const dsName = importMeta.datasetName.trim() || uploadedFileName.replace(/\.[^/.]+$/, '');
     const isCleaned = Boolean(cleansingResult);
-    const dataToSave = isCleaned && cleansingResult ? cleansingResult.cleansedData : uploadedRawData;
+    let dataToSave = isCleaned && cleansingResult ? cleansingResult.cleansedData : uploadedRawData;
+    let finalQualityProfile = null;
+
+    if (isCleaned && cleansingResult && cleansingResult.cleansedData.length > 0) {
+      const existingSameName = poolDatasets.find(
+        (d) => String(d.name || '').trim().toLowerCase() === dsName.toLowerCase()
+      );
+      const baseProf = buildDatasetStatisticalProfile(
+        cleansingResult.cleansedData,
+        dsName,
+        uploadOutlierActions,
+        existingSameName?.qualityProfile || null
+      );
+      const applied = applyOutlierActionsToRows(cleansingResult.cleansedData, baseProf, uploadOutlierActions);
+      dataToSave = applied.rows;
+      finalQualityProfile = buildDatasetStatisticalProfile(
+        dataToSave,
+        dsName,
+        uploadOutlierActions,
+        existingSameName?.qualityProfile || null
+      );
+    }
 
     const newDs = {
       id: isMdc ? `mdc_custom_${Date.now()}` : `ext_${Date.now()}`,
@@ -2461,7 +2541,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
         type: typeof dataToSave[0][k]
       })),
       rawData: uploadedRawData,
-      cleansedData: isCleaned && cleansingResult ? cleansingResult.cleansedData : [],
+      cleansedData: isCleaned ? dataToSave : [],
+      qualityProfile: finalQualityProfile,
       isCleansed: Boolean(isCleaned),
       isReadyForSynergy: Boolean(isCleaned && cleansingResult && cleansingResult.healthMetrics.completenessRate >= 70)
     };
@@ -2484,6 +2565,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       );
       setImportDrawer('none');
       setUploadedRawData(null); setUploadedParseInfo(null);
+      setUploadOutlierActions({});
       setCleansingResult(null);
       setSixStepReport(null);
       setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
@@ -4178,7 +4260,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         )}
                       </div>
 
-                      {/* STAGE 1: LIVE RAW DATA PREVIEW TABLE (Before Cleansing) */}
+                      {/* STAGE 1: LIVE RAW DATA PREVIEW TABLE (Before Cleansing) + GATE 1 GATEKEEPER CARD */}
                       {uploadedRawData && uploadedRawData.length > 0 && !cleansingResult && !isCleansingAnimating && (
                         <div
                           style={{
@@ -4191,6 +4273,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             gap: '14px'
                           }}
                         >
+                          {(() => {
+                            const dsNameHint = (importMeta.datasetName || uploadedFileName.replace(/\.[^/.]+$/, '')).trim().toLowerCase();
+                            const existingBaseline = poolDatasets.find(
+                              (d) => String(d.name || '').trim().toLowerCase() === dsNameHint && d.qualityProfile
+                            );
+                            const gate1Report = runIngestionGatekeeperCheck(uploadedRawData, existingBaseline?.qualityProfile || null);
+                            return <IngestionGatekeeperCard report={gate1Report} />;
+                          })()}
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                             <div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -4744,6 +4834,33 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               </div>
                             </div>
                           )}
+
+                          {/* GATE 2: POST-CLEANSING STATISTICAL DISTRIBUTION, OUTLIERS (3 MODES) & SHANNON ENTROPY */}
+                          {(() => {
+                            const dsNameClean = importMeta.datasetName.trim() || uploadedFileName.replace(/\.[^/.]+$/, '') || 'ชุดข้อมูลใหม่';
+                            const existingBaseline = poolDatasets.find(
+                              (d) => String(d.name || '').trim().toLowerCase() === dsNameClean.toLowerCase() && d.qualityProfile
+                            );
+                            const gate2Profile = buildDatasetStatisticalProfile(
+                              cleansingResult.cleansedData,
+                              dsNameClean,
+                              uploadOutlierActions,
+                              existingBaseline?.qualityProfile || null
+                            );
+                            return (
+                              <DatasetStatisticalProfilePanel
+                                profile={gate2Profile}
+                                outlierActions={uploadOutlierActions}
+                                onChangeOutlierAction={(col, rowIdx, act) =>
+                                  setUploadOutlierActions((prev) => ({
+                                    ...prev,
+                                    [col]: { ...(prev[col] || {}), [rowIdx]: act }
+                                  }))
+                                }
+                                compact={true}
+                              />
+                            );
+                          })()}
 
                           {/* Action Buttons Bar */}
                           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px', paddingTop: '10px', borderTop: '1px solid #e2e8f0' }}>

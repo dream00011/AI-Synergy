@@ -1,6 +1,10 @@
 // ----------------------------------------------------------------------------
 // Data Compatibility & Harmonization Assessment Evaluator (5-Stage Engine)
 // ----------------------------------------------------------------------------
+import {
+  evaluatePairwiseSynergyStatistics,
+  type PairwiseSynergyStatReport
+} from './dataQualityProfiler';
 
 export interface AssessmentDimensionResult {
   score: number; // 0 - 100%
@@ -106,6 +110,7 @@ export interface MultiDatasetCompatibilityResult extends CompatibilityAssessment
   totalPairCount: number;
   hasMissingSide: boolean;
   steps: CompatibilityStepReport[];
+  pairwiseStats?: PairwiseSynergyStatReport | null;
 }
 
 // 77 Provinces of Thailand
@@ -1227,6 +1232,41 @@ export function evaluateMultiDatasetCompatibility(
     statusColor = '#059669';
   }
 
+  // Gate 3: Real Pairwise Statistical Readiness from actual 2-sided rows (when loaded)
+  const firstIntRows = internalDatasets[0]?.dataSnippet || [];
+  const firstExtRows = externalDatasets[0]?.dataSnippet || [];
+  const pairwiseStats =
+    firstIntRows.length > 0 && firstExtRows.length > 0
+      ? evaluatePairwiseSynergyStatistics(
+          firstIntRows,
+          firstExtRows,
+          internalDatasets[0].name,
+          externalDatasets[0].name
+        )
+      : null;
+
+  if (pairwiseStats) {
+    step4.actionsPerformed = [
+      ...step4.actionsPerformed,
+      `คำนวณสหสัมพันธ์จากข้อมูลจริง ${pairwiseStats.matchedCount}/${pairwiseStats.totalReferenceAreas} พื้นที่: Pearson r = ${pairwiseStats.pearsonR ?? '-'}, Spearman ρ = ${pairwiseStats.spearmanRho ?? '-'} (p ≈ ${pairwiseStats.pValueApprox ?? '-'})`,
+      `ระบบเลือกสูตรแนะนำอัตโนมัติ: ${pairwiseStats.recommendedMethod === 'spearman' ? 'Spearman Rank (ρ)' : 'Pearson (r)'} — ${pairwiseStats.recommendedMethodReason}`
+    ];
+    if (pairwiseStats.scaleMismatchWarning) {
+      step4.recommendations = [...step4.recommendations, pairwiseStats.scaleMismatchWarning];
+    }
+    if (pairwiseStats.lowSampleWarning) {
+      step4.recommendations = [
+        ...step4.recommendations,
+        `จำนวนพื้นที่ที่จับคู่ได้มีเพียง n = ${pairwiseStats.matchedCount} พื้นที่ ควรใช้ความระมัดระวังในการสรุปนัยสำคัญเชิงสถิติ`
+      ];
+    }
+    if (pairwiseStats.bivariateOutliers.length > 0) {
+      step4.actionsPerformed.push(
+        `ตรวจพบพื้นที่สวนทางเชิงนโยบาย (Bivariate Outliers) ${pairwiseStats.bivariateOutliers.length} แห่ง: ${pairwiseStats.bivariateOutliers.map((o) => o.area).join(', ')}`
+      );
+    }
+  }
+
   return {
     ...baseEval,
     overallScore: overall,
@@ -1280,13 +1320,14 @@ export function evaluateMultiDatasetCompatibility(
         recommendations: step5.recommendations
       }
     },
-    matchedProvincesCount: matchedProvinces,
+    matchedProvincesCount: pairwiseStats && pairwiseStats.joinBasis === 'province' ? pairwiseStats.matchedCount : matchedProvinces,
     totalProvincesCount: totalProvinces,
-    innerJoinMatchRate: matchRate,
+    innerJoinMatchRate: pairwiseStats && pairwiseStats.joinBasis === 'province' ? pairwiseStats.innerJoinRatePct : matchRate,
     internalCount,
     externalCount,
     totalPairCount,
     hasMissingSide: false,
-    steps: [step1, step2, step3, step4, step5]
+    steps: [step1, step2, step3, step4, step5],
+    pairwiseStats
   };
 }
