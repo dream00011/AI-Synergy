@@ -54,6 +54,7 @@ import { PolicyNationalIndexView } from './moral-center/views/PolicyNationalInde
 import { PilotRegionalMainView } from './moral-center/views/PilotRegionalMainView';
 import { PilotHackathonVoteView } from './moral-center/views/PilotHackathonVoteView';
 import { AdminSystemLogsView } from './moral-center/views/AdminSystemLogsView';
+import { PolicyNlpSentimentDashboardView } from './moral-center/views/PolicyNlpSentimentDashboardView';
 import { logAudit } from '../services/platformLogService';
 import { ProjectTrackingMainView } from './moral-center/views/ProjectTrackingMainView';
 import {
@@ -656,6 +657,9 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
             {/* Supporting: Moral Credit */}
             {selectedSubItem === 'policy-moral-credit' && <PolicyMoralCreditDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />}
 
+            {/* Supporting: สัญญาณสังคม & ความพึงพอใจ (NLP Sentiment & Severity — TOR 4.5.5) */}
+            {selectedSubItem === 'policy-nlp-sentiment' && <PolicyNlpSentimentDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />}
+
             {/* Supporting: การตั้งค่า (สงวนสิทธิ์เฉพาะ Account Admin เท่านั้น) */}
             {selectedSubItem === 'settings' && (
               isAdmin ? (
@@ -799,7 +803,7 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               )
             )}
 
-            {!['moral-analysis', 'reports', 'agencies', 'social-eye', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
+            {!['moral-analysis', 'reports', 'agencies', 'social-eye', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit', 'policy-nlp-sentiment',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
                'settings', 'pilot-vote', 'datasets', 'admin-logs'
                ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (

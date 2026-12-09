@@ -23,6 +23,11 @@ import {
   generateTraceId,
   getClientIp
 } from './platformLogEngine.mjs';
+import {
+  AI_GOVERNANCE_DDL_SQLITE,
+  createAiGatewayEngine
+} from './aiGatewayEngine.mjs';
+import { createAgenticOrchestrator } from './agenticOrchestrator.mjs';
 
 function createPilotSqlitePlugin(): Plugin {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -50,11 +55,25 @@ function createPilotSqlitePlugin(): Plugin {
       // ignore pragma error if already open
     }
     db.exec(PLATFORM_LOGS_DDL_SQLITE);
+    db.exec(AI_GOVERNANCE_DDL_SQLITE);
     const devPlatformLogEngine = createPlatformLogEngine({
       getPgPool: () => null,
       sqliteDb: db
     });
     void devPlatformLogEngine.seedDefaultRetention();
+    const devAiGatewayEngine = createAiGatewayEngine({
+      getPgPool: () => null,
+      sqliteDb: db,
+      platformLogEngine: devPlatformLogEngine
+    });
+    void devAiGatewayEngine.seedDefaults();
+    const devAgenticOrchestrator = createAgenticOrchestrator({
+      getPgPool: () => null,
+      sqliteDb: db,
+      aiGatewayEngine: devAiGatewayEngine,
+      platformLogEngine: devPlatformLogEngine
+    });
+    void devAgenticOrchestrator.seedDefaults();
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS pilot_agency_registrations (
@@ -717,7 +736,14 @@ function createPilotSqlitePlugin(): Plugin {
             !req.url.startsWith('/api/v1/synergy') &&
             !req.url.startsWith('/api/v1/datasets') &&
             !req.url.startsWith('/api/logs/ingest') &&
-            !req.url.startsWith('/api/admin/logs'))
+            !req.url.startsWith('/api/admin/logs') &&
+            !req.url.startsWith('/api/ai/gateway') &&
+            !req.url.startsWith('/api/admin/ai-providers') &&
+            !req.url.startsWith('/api/admin/token-quota') &&
+            !req.url.startsWith('/api/admin/ai-cache') &&
+            !req.url.startsWith('/api/admin/agents') &&
+            !req.url.startsWith('/api/admin/hitl') &&
+            !req.url.startsWith('/api/nlp-signals'))
         ) {
           return next();
         }
@@ -738,6 +764,25 @@ function createPilotSqlitePlugin(): Plugin {
 
           if (rawPathname === '/api/logs/ingest' || rawPathname.startsWith('/api/admin/logs')) {
             const handled = await devPlatformLogEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+            if (handled) return;
+          }
+
+          if (
+            rawPathname === '/api/ai/gateway' ||
+            rawPathname.startsWith('/api/admin/ai-providers') ||
+            rawPathname.startsWith('/api/admin/token-quota') ||
+            rawPathname === '/api/admin/ai-cache/clear'
+          ) {
+            const handled = await devAiGatewayEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+            if (handled) return;
+          }
+
+          if (
+            rawPathname.startsWith('/api/admin/agents') ||
+            rawPathname.startsWith('/api/admin/hitl') ||
+            rawPathname.startsWith('/api/nlp-signals')
+          ) {
+            const handled = await devAgenticOrchestrator.handleHttpRequest(req, res, urlObj, readJsonBody);
             if (handled) return;
           }
 

@@ -1554,48 +1554,120 @@ export const AdminSystemLogsView: React.FC = () => {
                     )}
                   </div>
 
-                  {/* AI OpenRouter Telemetry Box */}
-                  {selectedLog.category === 'ai' && (
-                    <div
-                      style={{
-                        backgroundColor: '#faf5ff',
-                        border: '1px solid #ddd6fe',
-                        borderRadius: '12px',
-                        padding: '14px'
-                      }}
-                    >
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#5b21b6', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Sparkles size={15} />
-                        <span>OpenRouter AI Key Pool Telemetry</span>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Model: </span>
-                          <strong style={{ fontFamily: 'monospace', color: '#4c1d95' }}>{selectedLog.ai_model || '-'}</strong>
+                  {/* AI OpenRouter Telemetry & TOR 4.5.7 Explainability Box */}
+                  {selectedLog.category === 'ai' && (() => {
+                    let metaObj: Record<string, unknown> = {};
+                    try { metaObj = JSON.parse(selectedLog.metadata_json || '{}'); } catch {}
+                    const reasoningSteps = Array.isArray(metaObj.reasoning_steps)
+                      ? (metaObj.reasoning_steps as Array<{ step?: number; phase?: string; detail?: string }>)
+                      : [];
+                    const dataSources = Array.isArray(metaObj.data_sources)
+                      ? (metaObj.data_sources as Array<{ type?: string; label?: string; table?: string; url?: string }>)
+                      : [];
+                    const noTraining = metaObj.no_training_enforced !== false;
+                    const cacheHit = Boolean(metaObj.cache_hit);
+                    const agentName = typeof metaObj.agent_name === 'string' ? metaObj.agent_name : typeof metaObj.agent_id === 'string' ? metaObj.agent_id : '';
+                    return (
+                      <>
+                        <div
+                          style={{
+                            backgroundColor: '#faf5ff',
+                            border: '1px solid #ddd6fe',
+                            borderRadius: '12px',
+                            padding: '14px'
+                          }}
+                        >
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#5b21b6', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <Sparkles size={15} />
+                              <span>AI Telemetry & Governance (TOR 4.5.7 / 4.5.12)</span>
+                            </span>
+                            <span style={{ display: 'inline-flex', gap: '6px' }}>
+                              {noTraining && (
+                                <span style={{ fontSize: '10.5px', padding: '2px 8px', borderRadius: '999px', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontWeight: 700 }}>
+                                  No-Training Enforced
+                                </span>
+                              )}
+                              {cacheHit && (
+                                <span style={{ fontSize: '10.5px', padding: '2px 8px', borderRadius: '999px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', fontWeight: 700 }}>
+                                  Cache Hit (0 Token)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
+                            <div>
+                              <span style={{ color: '#64748b' }}>Model: </span>
+                              <strong style={{ fontFamily: 'monospace', color: '#4c1d95' }}>{selectedLog.ai_model || '-'}</strong>
+                            </div>
+                            <div>
+                              <span style={{ color: '#64748b' }}>Key Slot (Masked): </span>
+                              <strong style={{ fontFamily: 'monospace' }}>{selectedLog.ai_key_slot || '-'}</strong>
+                            </div>
+                            {agentName && (
+                              <div style={{ gridColumn: 'span 2' }}>
+                                <span style={{ color: '#64748b' }}>Agentic AI: </span>
+                                <strong style={{ color: '#4338ca' }}>{agentName}</strong>
+                              </div>
+                            )}
+                            <div>
+                              <span style={{ color: '#64748b' }}>Status: </span>
+                              <strong>{selectedLog.ai_status || '-'}</strong>
+                            </div>
+                            <div>
+                              <span style={{ color: '#64748b' }}>Attempts: </span>
+                              <strong>{selectedLog.ai_attempts ?? 1}</strong>
+                            </div>
+                            <div>
+                              <span style={{ color: '#64748b' }}>Prompt Tokens: </span>
+                              <strong>{selectedLog.ai_prompt_tokens ?? '-'}</strong>
+                            </div>
+                            <div>
+                              <span style={{ color: '#64748b' }}>Completion Tokens: </span>
+                              <strong>{selectedLog.ai_completion_tokens ?? '-'}</strong>
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Key Slot (Masked): </span>
-                          <strong style={{ fontFamily: 'monospace' }}>{selectedLog.ai_key_slot || '-'}</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Status: </span>
-                          <strong>{selectedLog.ai_status || '-'}</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Attempts: </span>
-                          <strong>{selectedLog.ai_attempts ?? 1}</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Prompt Tokens: </span>
-                          <strong>{selectedLog.ai_prompt_tokens ?? '-'}</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>Completion Tokens: </span>
-                          <strong>{selectedLog.ai_completion_tokens ?? '-'}</strong>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+
+                        {(reasoningSteps.length > 0 || dataSources.length > 0) && (
+                          <div
+                            style={{
+                              backgroundColor: '#f0f9ff',
+                              border: '1px solid #bae6fd',
+                              borderRadius: '12px',
+                              padding: '14px'
+                            }}
+                          >
+                            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0369a1', marginBottom: '8px' }}>
+                              ความโปร่งใส เหตุผลการวิเคราะห์ และแหล่งที่มาของข้อมูล (Explainability & Citations)
+                            </div>
+                            {reasoningSteps.length > 0 && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: dataSources.length > 0 ? '10px' : '0' }}>
+                                {reasoningSteps.map((st, idx) => (
+                                  <div key={idx} style={{ fontSize: '12px', color: '#0f172a', backgroundColor: '#ffffff', padding: '7px 10px', borderRadius: '8px', border: '1px solid #e0f2fe' }}>
+                                    <strong style={{ color: '#0284c7' }}>ขั้นที่ {st.step ?? idx + 1} [{st.phase || 'step'}]: </strong>
+                                    <span>{st.detail}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {dataSources.length > 0 && (
+                              <div>
+                                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0369a1', marginBottom: '4px' }}>แหล่งข้อมูลอ้างอิง ({dataSources.length} แหล่ง):</div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                  {dataSources.map((src, idx) => (
+                                    <span key={idx} style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '999px', backgroundColor: '#ffffff', border: '1px solid #7dd3fc', color: '#0c4a6e', fontWeight: 600 }}>
+                                      {src.label || src.table || src.url || src.type}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Metadata JSON */}
                   <div>

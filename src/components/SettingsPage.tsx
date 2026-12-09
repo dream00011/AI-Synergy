@@ -51,6 +51,11 @@ import {
   type KeyTestResult
 } from './moral-center/data/openRouterKeyPoolService';
 import { DatabaseTablesExplorer } from './moral-center/components/DatabaseTablesExplorer';
+import { AdminAiProviderPanel } from './moral-center/views/AdminAiProviderPanel';
+import { AdminAgentManagementPanel } from './moral-center/views/AdminAgentManagementPanel';
+import { AdminHitlApprovalPanel } from './moral-center/views/AdminHitlApprovalPanel';
+import { AdminTokenQuotaPanel } from './moral-center/views/AdminTokenQuotaPanel';
+import { fetchHitlQueue } from '../services/aiGovernanceService';
 
 export interface SettingsPageProps {
   onNavigateHome?: () => void;
@@ -75,9 +80,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onNavigateHome }) =>
   const [registrationResetFeedback, setRegistrationResetFeedback] = useState<string | null>(null);
 
   // Collapsible Accordion States for the 3 main sections
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'ai-provider' | 'agents' | 'hitl' | 'quota' | 'system'>('ai-provider');
+  const [hitlPendingCount, setHitlPendingCount] = useState<number>(0);
   const [isThemeExpanded, setIsThemeExpanded] = useState<boolean>(false);
   const [isAiExpanded, setIsAiExpanded] = useState<boolean>(true);
   const [isAdminDbExpanded, setIsAdminDbExpanded] = useState<boolean>(false);
+
+  useEffect(() => {
+    void fetchHitlQueue('pending_approval')
+      .then((res) => setHitlPendingCount(res.pendingCount || 0))
+      .catch(() => {});
+  }, []);
 
   const isAllExpanded = isThemeExpanded && isAiExpanded && isAdminDbExpanded;
   const toggleExpandAll = () => {
@@ -389,6 +402,89 @@ You MUST respond with a valid JSON object ONLY, strictly matching this structure
         </div>
       </div>
 
+      {/* =========================================================
+          5-TAB AI COMMAND & GOVERNANCE BAR (TOR 4.5.1 - 4.5.18)
+      ========================================================= */}
+      <div
+        style={{
+          display: 'flex',
+          gap: '8px',
+          flexWrap: 'wrap',
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '14px',
+          padding: '10px 12px',
+          boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04)',
+          fontFamily: "'Kanit', sans-serif"
+        }}
+      >
+        {(
+          [
+            ['ai-provider', '1. AI Provider & No-Training', '#2563eb'],
+            ['agents', '2. จัดการตัวแทน AI (Agents)', '#7c3aed'],
+            ['hitl', '3. คิวอนุมัติ AI (HITL)', '#d97706'],
+            ['quota', '4. โควตา Token & งบประมาณ', '#059669'],
+            ['system', '5. ธีมระบบ, Key Pool & ฐานข้อมูล', '#475569']
+          ] as const
+        ).map(([tabId, label, accent]) => {
+          const active = activeSettingsTab === tabId;
+          return (
+            <button
+              key={tabId}
+              type="button"
+              onClick={() => setActiveSettingsTab(tabId)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '9px 14px',
+                borderRadius: '10px',
+                border: active ? `1.5px solid ${accent}` : '1px solid #e2e8f0',
+                backgroundColor: active ? accent : '#f8fafc',
+                color: active ? '#ffffff' : '#334155',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              <span>{label}</span>
+              {tabId === 'hitl' && hitlPendingCount > 0 && (
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    padding: '1px 7px',
+                    borderRadius: '999px',
+                    backgroundColor: active ? '#ffffff' : '#dc2626',
+                    color: active ? '#dc2626' : '#ffffff'
+                  }}
+                >
+                  {hitlPendingCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeSettingsTab === 'ai-provider' && <AdminAiProviderPanel />}
+      {activeSettingsTab === 'agents' && (
+        <AdminAgentManagementPanel
+          onHitlQueued={() => {
+            void fetchHitlQueue('pending_approval')
+              .then((res) => setHitlPendingCount(res.pendingCount || 0))
+              .catch(() => {});
+          }}
+        />
+      )}
+      {activeSettingsTab === 'hitl' && (
+        <AdminHitlApprovalPanel onPendingCountChange={(cnt) => setHitlPendingCount(cnt)} />
+      )}
+      {activeSettingsTab === 'quota' && <AdminTokenQuotaPanel />}
+
+      {activeSettingsTab === 'system' && (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* =========================================================
           ROW 1: รูปแบบธีมของแพลตฟอร์ม (Platform Theme)
       ========================================================= */}
@@ -1652,6 +1748,8 @@ You MUST respond with a valid JSON object ONLY, strictly matching this structure
           </div>
         )}
       </div>
+      </div>
+      )}
     </div>
   );
 };

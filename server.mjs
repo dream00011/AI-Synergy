@@ -21,6 +21,12 @@ import {
   generateTraceId,
   getClientIp
 } from './platformLogEngine.mjs';
+import {
+  AI_GOVERNANCE_DDL_PG,
+  AI_GOVERNANCE_DDL_SQLITE,
+  createAiGatewayEngine
+} from './aiGatewayEngine.mjs';
+import { createAgenticOrchestrator } from './agenticOrchestrator.mjs';
 
 let pgPool = null;
 let pgMdcPool = null;
@@ -495,6 +501,7 @@ async function initMdcTables(pool) {
     CREATE INDEX IF NOT EXISTS idx_task_project_proj ON task_project (project_id);
     CREATE INDEX IF NOT EXISTS idx_task_project_status ON task_project (status);
     ${PLATFORM_LOGS_DDL_PG}
+    ${AI_GOVERNANCE_DDL_PG}
   `);
   console.log('[PostgreSQL] Tables in "DB-MDC" are ready!');
 
@@ -967,11 +974,26 @@ db.exec(`
   );
 
   ${PLATFORM_LOGS_DDL_SQLITE}
+  ${AI_GOVERNANCE_DDL_SQLITE}
 `);
 
 const platformLogEngine = createPlatformLogEngine({
   getPgPool: () => pgMdcPool,
   sqliteDb: db
+});
+
+const aiGatewayEngine = createAiGatewayEngine({
+  getPgPool: () => pgMdcPool,
+  sqliteDb: db,
+  platformLogEngine,
+  sendAdminAlertNotification: (...args) => sendAdminAlertNotification(...args)
+});
+
+const agenticOrchestrator = createAgenticOrchestrator({
+  getPgPool: () => pgMdcPool,
+  sqliteDb: db,
+  aiGatewayEngine,
+  platformLogEngine
 });
 
 const readJsonBody = (req) =>
@@ -6350,6 +6372,25 @@ const server = http.createServer(async (req, res) => {
       if (handled) return;
     }
 
+    if (
+      pathname === '/api/ai/gateway' ||
+      pathname.startsWith('/api/admin/ai-providers') ||
+      pathname.startsWith('/api/admin/token-quota') ||
+      pathname === '/api/admin/ai-cache/clear'
+    ) {
+      const handled = await aiGatewayEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+      if (handled) return;
+    }
+
+    if (
+      pathname.startsWith('/api/admin/agents') ||
+      pathname.startsWith('/api/admin/hitl') ||
+      pathname.startsWith('/api/nlp-signals')
+    ) {
+      const handled = await agenticOrchestrator.handleHttpRequest(req, res, urlObj, readJsonBody);
+      if (handled) return;
+    }
+
     if (pathname === '/api/health') {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -6445,6 +6486,8 @@ const server = http.createServer(async (req, res) => {
 // Initialize PostgreSQL and ensure database "DB-MDC" and tables
 await initPostgresMdc();
 await platformLogEngine.seedDefaultRetention();
+await aiGatewayEngine.seedDefaults();
+await agenticOrchestrator.seedDefaults();
 platformLogEngine.enqueue({
   category: 'system',
   level: 'INFO',
