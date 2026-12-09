@@ -939,12 +939,25 @@ export function createAgenticOrchestrator({
       );
     }
     const nlpStatus = decision === 'rejected' ? 'rejected' : 'approved';
-    await dbExec(
-      'UPDATE nlp_social_signals SET approval_status = $1 WHERE hitl_item_id = $2',
-      [nlpStatus, id],
-      'UPDATE nlp_social_signals SET approval_status = ? WHERE hitl_item_id = ?',
-      [nlpStatus, id]
-    );
+    const editedSummary =
+      decision === 'edited_and_approved' && editedOutput
+        ? String(editedOutput.summary_th || editedOutput.text || '').trim()
+        : '';
+    if (editedSummary) {
+      await dbExec(
+        'UPDATE nlp_social_signals SET approval_status = $1, summary_th = $2 WHERE hitl_item_id = $3',
+        [nlpStatus, editedSummary.slice(0, 1000), id],
+        'UPDATE nlp_social_signals SET approval_status = ?, summary_th = ? WHERE hitl_item_id = ?',
+        [nlpStatus, editedSummary.slice(0, 1000), id]
+      );
+    } else {
+      await dbExec(
+        'UPDATE nlp_social_signals SET approval_status = $1 WHERE hitl_item_id = $2',
+        [nlpStatus, id],
+        'UPDATE nlp_social_signals SET approval_status = ? WHERE hitl_item_id = ?',
+        [nlpStatus, id]
+      );
+    }
 
     platformLogEngine?.enqueue({
       trace_id: existing.trace_id || undefined,
@@ -1027,6 +1040,39 @@ export function createAgenticOrchestrator({
       avgSatisfaction: v.total > 0 ? Number((v._satSum / v.total).toFixed(1)) : 0
     }));
 
+    // Time-series satisfaction trend for Executive Dashboard (TOR 4.5.5)
+    const trendMap = new Map();
+    for (const it of items) {
+      const dateKey = String(it.created_at || '').slice(0, 10) || 'unknown';
+      const cur = trendMap.get(dateKey) || { date: dateKey, total: 0, positive: 0, neutral: 0, negative: 0, highSeverity: 0, _satSum: 0 };
+      cur.total += 1;
+      cur[it.sentiment] = (cur[it.sentiment] || 0) + 1;
+      if (Number(it.severity_level) >= 4) cur.highSeverity += 1;
+      cur._satSum += Number(it.satisfaction_score || 50);
+      trendMap.set(dateKey, cur);
+    }
+    const satisfactionTrend = Array.from(trendMap.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((t) => {
+        let label = t.date;
+        try {
+          const d = new Date(`${t.date}T00:00:00Z`);
+          if (!Number.isNaN(d.getTime())) {
+            label = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+          }
+        } catch {}
+        return {
+          date: t.date,
+          label,
+          total: t.total,
+          positive: t.positive,
+          neutral: t.neutral,
+          negative: t.negative,
+          highSeverity: t.highSeverity,
+          avgSatisfaction: t.total > 0 ? Number((t._satSum / t.total).toFixed(1)) : 0
+        };
+      });
+
     const pendingCount = rows.filter((r) => r.approval_status === 'pending_approval').length;
 
     return {
@@ -1045,6 +1091,7 @@ export function createAgenticOrchestrator({
       bySeverity,
       byVirtue,
       bySource: Array.from(bySourceMap.values()),
+      satisfactionTrend,
       items
     };
   }
@@ -1224,6 +1271,14 @@ export function createAgenticOrchestrator({
       return true;
     }
 
+    // Run Scheduled Autonomous Agent Cycle (TOR 4.5.6 & 4.5.9)
+    if (req.method === 'POST' && pathname === '/api/admin/agents/run-scheduled') {
+      const results = await runScheduledAutonomousCycle(actorId);
+      res.statusCode = 200;
+      res.end(JSON.stringify({ ok: true, executed: results.length, runs: results }));
+      return true;
+    }
+
     // Run Agentic AI workflow: POST /api/admin/agents/:id/run
     if (req.method === 'POST' && pathname.startsWith('/api/admin/agents/') && pathname.endsWith('/run')) {
       const id = pathname.slice('/api/admin/agents/'.length, -'/run'.length).trim();
@@ -1291,8 +1346,60 @@ export function createAgenticOrchestrator({
       return true;
     }
 
+    if (req.method === 'POST' && pathname === '/api/nlp-signals/analyze-batch') {
+      const body = await readJsonBody(req);
+      const list = Array.isArray(body?.items) ? body.items.slice(0, 25) : [];
+      const results = [];
+      let hitlCount = 0;
+      for (const item of list) {
+        const r = await analyzeAndIngestNlpSignal(
+          {
+            text: item.text || item.raw_text || item.content || '',
+            sourceType: item.sourceType || item.source_type || body?.defaultSourceType || 'complaint',
+            sourceName: item.sourceName || item.source_name || body?.defaultSourceName || 'นำเข้าชุดไฟล์ NLP',
+            sourceUrl: item.sourceUrl || item.source_url || '',
+            province: item.province || body?.defaultProvince || 'ภาพรวมประเทศ'
+          },
+          body?.actorId || actorId,
+          actorRole,
+          traceId
+        );
+        if (r.ok) {
+          results.push(r.signal);
+          if (r.routedToHitl) hitlCount += 1;
+        }
+      }
+      res.statusCode = 200;
+      res.end(JSON.stringify({ ok: true, processed: results.length, routedToHitlCount: hitlCount, signals: results }));
+      return true;
+    }
+
     return false;
   }
+
+  async function runScheduledAutonomousCycle(triggeredBy = 'autonomous_scheduler') {
+    const agents = await listAgents();
+    const scheduledAgents = agents.filter((a) => a.isActive && a.scheduleCron && a.scheduleCron.trim());
+    const outputs = [];
+    for (const ag of scheduledAgents.slice(0, 3)) {
+      const res = await runAgent({
+        agentId: ag.id,
+        goalPrompt: `[Autonomous Scheduled Run — ${ag.scheduleCron}] ตรวจสอบสัญญาณทางสังคม ชุดข้อมูลล่าสุด และสังเคราะห์ข้อเสนอแนะเชิงรุกตามบทบาท ${ag.roleTitle}`,
+        triggerType: 'scheduled_autonomous',
+        actorId: triggeredBy,
+        actorRole: 'system',
+        title: `[Autonomous] ${ag.name} (${new Date().toLocaleDateString('th-TH')})`
+      });
+      if (res.ok) outputs.push(res);
+    }
+    return outputs;
+  }
+
+  // Autonomous background check every 6 hours (.unref so Node can exit cleanly)
+  const autonomousTimer = setInterval(() => {
+    void runScheduledAutonomousCycle('autonomous_scheduler').catch(() => {});
+  }, 6 * 60 * 60 * 1000);
+  if (typeof autonomousTimer.unref === 'function') autonomousTimer.unref();
 
   return {
     seedDefaults,
@@ -1301,6 +1408,7 @@ export function createAgenticOrchestrator({
     upsertAgent,
     deleteAgent,
     runAgent,
+    runScheduledAutonomousCycle,
     listAgentRuns,
     listHitlQueue,
     reviewHitlItem,

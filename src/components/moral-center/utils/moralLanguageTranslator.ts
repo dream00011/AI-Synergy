@@ -36,6 +36,157 @@ export function setStoredMoralLanguage(lang: MoralLanguageCode): void {
 
 // Phrase dictionary ordered from longer/more specific phrases to shorter terms
 const PHRASE_DICTIONARY: Array<{ th: string; en: string; zh: string }> = [
+  // TOR 4.5 AI Governance, Agentic AI, HITL, Token Quota, NLP Sentiment & Platform Logs
+  {
+    th: 'แดชบอร์ดสัญญาณทางสังคมและแนวโน้มความพึงพอใจสำหรับผู้บริหาร',
+    en: 'Executive Social Signal & Public Satisfaction Trend Dashboard',
+    zh: '行政社会信号与公众满意度趋势仪表板'
+  },
+  {
+    th: 'แนวโน้มคะแนนความพึงพอใจสำหรับผู้บริหารตามช่วงเวลา (Executive Satisfaction Trend)',
+    en: 'Executive Satisfaction Score Trend Over Time',
+    zh: '行政满意度评分时间趋势'
+  },
+  {
+    th: 'แนวโน้มความรู้สึก (Positive / Neutral / Negative) แยกตามคุณธรรม 5 ประการ',
+    en: 'Sentiment Distribution (Positive / Neutral / Negative) by 5 Moral Virtues',
+    zh: '按五大道德维度划分的情感分布'
+  },
+  {
+    th: 'วิเคราะห์ข้อความ / ข้อร้องเรียน / URL เว็บราชการด้วย NLP Agent',
+    en: 'Analyze Text / Complaints / Official Gov URL with NLP Agent',
+    zh: '使用 NLP 智能体分析文本/投诉/政府网址'
+  },
+  {
+    th: 'คิวตรวจสอบและอนุมัติผลวิเคราะห์ AI (Human-in-the-Loop : HITL — TOR 4.5.6 & 4.5.16)',
+    en: 'AI Analysis Human-in-the-Loop (HITL) Approval Queue',
+    zh: 'AI 分析人工审核批准队列 (HITL)'
+  },
+  {
+    th: 'กำหนดเพดาน Token รายเดือน, สมมติฐาน และ Per-User Rate Limit (TOR 4.5.13)',
+    en: 'Monthly Token Quota, Assumptions & Per-User Rate Limits',
+    zh: '月度令牌配额、假设与用户速率限制'
+  },
+  {
+    th: 'ตั้งค่าบทบาท สิทธิ์เครื่องมือ และขอบเขตข้อมูล (TOR 4.5.14 & 4.5.17)',
+    en: 'Agent Role, Tool Permissions & Data Scope Configuration',
+    zh: '智能体角色、工具权限与数据范围配置'
+  },
+  {
+    th: 'ทดสอบสั่งงาน Agentic AI แบบ Multi-Step (Planning → Tool Calling → Reasoning → HITL)',
+    en: 'Multi-Step Agentic AI Playground (Planning → Tool Calling → Reasoning → HITL)',
+    zh: '多步骤智能体演练场 (规划→调用工具→推理→人工审核)'
+  },
+  {
+    th: 'สัญญาณสังคม (NLP)',
+    en: 'Social Signals (NLP)',
+    zh: '社会信号 (NLP)'
+  },
+  {
+    th: '1. AI Provider & No-Training',
+    en: '1. AI Provider & No-Training',
+    zh: '1. AI 提供商与零训练策略'
+  },
+  {
+    th: '2. จัดการตัวแทน AI (Agents)',
+    en: '2. Agent Management',
+    zh: '2. 智能体管理 (Agents)'
+  },
+  {
+    th: '3. คิวอนุมัติ AI (HITL)',
+    en: '3. HITL Approval Queue',
+    zh: '3. 人工审批队列 (HITL)'
+  },
+  {
+    th: '4. โควตา Token & งบประมาณ',
+    en: '4. Token Quota & Budget',
+    zh: '4. 令牌配额与预算'
+  },
+  {
+    th: '5. ธีมระบบ, Key Pool & ฐานข้อมูล',
+    en: '5. Theme, Key Pool & Database',
+    zh: '5. 主题、密钥池与数据库'
+  },
+  {
+    th: 'ดัชนีความพึงพอใจเฉลี่ย',
+    en: 'Average Satisfaction Score',
+    zh: '平均满意度评分'
+  },
+  {
+    th: 'สัญญาณทั้งหมดในระบบ',
+    en: 'Total Verified Signals',
+    zh: '已验证信号总数'
+  },
+  {
+    th: 'ความรู้สึกเชิงบวก (Positive)',
+    en: 'Positive Sentiment',
+    zh: '正面情感'
+  },
+  {
+    th: 'ความรู้สึกเชิงลบ (Negative)',
+    en: 'Negative Sentiment',
+    zh: '负面情感'
+  },
+  {
+    th: 'ประเด็นความรุนแรงสูง (4–5)',
+    en: 'High Severity Alerts (4–5)',
+    zh: '高严重度预警 (4-5)'
+  },
+  {
+    th: 'ดูเหตุผล & แหล่งที่มา',
+    en: 'View Reasoning & Sources',
+    zh: '查看推理与来源'
+  },
+  {
+    th: 'ซ่อนเหตุผล AI',
+    en: 'Hide AI Reasoning',
+    zh: '隐藏 AI 推理'
+  },
+  {
+    th: 'วิเคราะห์ด้วย NLP Agent',
+    en: 'Analyze with NLP Agent',
+    zh: '使用 NLP 智能体分析'
+  },
+  {
+    th: 'นำเข้าไฟล์ชุด (.CSV / .JSON / .TXT)',
+    en: 'Bulk Import (.CSV / .JSON / .TXT)',
+    zh: '批量导入 (.CSV / .JSON / .TXT)'
+  },
+  {
+    th: 'อนุมัติเผยแพร่ทันที',
+    en: 'Approve & Publish',
+    zh: '批准并发布'
+  },
+  {
+    th: 'บันทึกฉบับแก้ไขและอนุมัติ',
+    en: 'Save Edits & Approve',
+    zh: '保存修改并批准'
+  },
+  {
+    th: 'ตีกลับ / ไม่อนุมัติ',
+    en: 'Reject',
+    zh: '退回/不批准'
+  },
+  {
+    th: 'ทดสอบการเชื่อมต่อ Provider',
+    en: 'Test Provider Connection',
+    zh: '测试提供商连接'
+  },
+  {
+    th: 'รันรอบ Autonomous ตามตารางทันที',
+    en: 'Trigger Autonomous Cycle Now',
+    zh: '立即运行自动计划周期'
+  },
+  {
+    th: 'พิมพ์รายงานไตรมาส',
+    en: 'Print Quarterly Report',
+    zh: '打印季度报告'
+  },
+  {
+    th: 'ร่างหนังสือชี้แจงล่วงหน้า 15 วัน',
+    en: 'Draft 15-Day Advance Notice',
+    zh: '起草15天提前通知函'
+  },
   // Main Sectors & Headers
   {
     th: 'ระดับนโยบาย (Policy Maker Dashboard)',

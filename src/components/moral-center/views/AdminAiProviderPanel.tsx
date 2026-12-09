@@ -3,6 +3,7 @@ import { ShieldCheck, Server, Save, CheckCircle2, AlertTriangle, Layers, Lock, E
 import {
   fetchAiProviderConfig,
   saveAiProviderConfig,
+  testAiProviderConnection,
   type AiProviderConfig,
   type AiProviderId
 } from '../../../services/aiGovernanceService';
@@ -21,6 +22,7 @@ export const AdminAiProviderPanel: React.FC = () => {
   const [cacheEnabled, setCacheEnabled] = useState(true);
   const [cacheTtlSeconds, setCacheTtlSeconds] = useState(3600);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   useEffect(() => {
@@ -72,6 +74,19 @@ export const AdminAiProviderPanel: React.FC = () => {
       setFeedback({ ok: false, msg: err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setFeedback(null);
+    try {
+      const res = await testAiProviderConnection('fast');
+      setFeedback({ ok: Boolean(res.ok), msg: res.message || (res.ok ? 'เชื่อมต่อสำเร็จ' : 'เชื่อมต่อไม่สำเร็จ') });
+    } catch (err: unknown) {
+      setFeedback({ ok: false, msg: err instanceof Error ? err.message : 'เชื่อมต่อไม่สำเร็จ' });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -287,27 +302,50 @@ export const AdminAiProviderPanel: React.FC = () => {
                 {feedback.msg}
               </span>
             ) : <span />}
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '10px 20px',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: '#2563eb',
-                color: '#ffffff',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า AI Gateway'}</span>
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={testing}
+                onClick={() => void handleTestConnection()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '10px 15px',
+                  borderRadius: '10px',
+                  border: '1px solid #a7f3d0',
+                  backgroundColor: '#ecfdf5',
+                  color: '#047857',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <CheckCircle2 size={14} />
+                <span>{testing ? 'กำลังทดสอบ...' : 'ทดสอบการเชื่อมต่อ Provider'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '10px 20px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Save size={15} />
+                <span>{saving ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า AI Gateway'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

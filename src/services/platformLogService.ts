@@ -527,24 +527,90 @@ export function initPlatformTelemetry(): void {
         return originalFetch(input, init);
       }
 
-      // Case A: OpenRouter Chat Completions -> automatically record AI Log (model, masked key, tokens, latency, 429)
+      // Case A: OpenRouter Chat Completions -> route transparently through Server AI Gateway (/api/ai/gateway)
+      // so ALL 16 legacy AI features automatically gain: Multi-Provider No Vendor Lock-in (4.5.11),
+      // No-Training/ZDR enforcement (4.5.12), SHA-256 Response Caching, Per-User Rate Limit & 80% Quota Alerts (4.5.13)!
       if (urlStr.includes('openrouter.ai/api/v1/chat/completions')) {
         const startMs = Date.now();
         const traceId = createTraceId();
         let model = 'unknown';
         let featureTitle = extractHeaderValue(init?.headers, 'X-Title') || 'OpenRouter LLM Call';
         const authHeader = extractHeaderValue(init?.headers, 'Authorization');
+        const rawBearerKey = authHeader.replace(/^Bearer\s+/i, '').trim();
         const maskedKey = maskSecretKey(authHeader);
+        const isKeyPoolDiagnostic = featureTitle.includes('Key Pool Diagnostic');
 
+        let parsedBody: Record<string, unknown> | null = null;
         if (typeof init?.body === 'string') {
           try {
-            const parsed = JSON.parse(init.body);
-            if (typeof parsed?.model === 'string') model = parsed.model;
+            parsedBody = JSON.parse(init.body);
+            if (typeof parsedBody?.model === 'string') model = parsedBody.model;
           } catch {}
         }
 
+        // Route production AI calls via centralized Server AI Gateway (preserving exact OpenAI Response contract)
+        if (!isKeyPoolDiagnostic && parsedBody && Array.isArray(parsedBody.messages)) {
+          try {
+            const actor = getCurrentActorSnapshot();
+            const gwRes = await originalFetch('/api/ai/gateway', {
+              method: 'POST',
+              signal: init?.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Request-Id': traceId,
+                'X-MDC-Actor': actor.actor_id,
+                'X-MDC-Actor-Role': actor.actor_role,
+                ...(actor.actor_tier ? { 'X-MDC-Actor-Tier': actor.actor_tier } : {})
+              },
+              body: JSON.stringify({
+                messages: parsedBody.messages,
+                model: typeof parsedBody.model === 'string' ? parsedBody.model : '',
+                temperature: parsedBody.temperature ?? 0.2,
+                maxTokens: parsedBody.max_tokens ?? 1800,
+                responseFormat: parsedBody.response_format,
+                tools: parsedBody.tools,
+                toolChoice: parsedBody.tool_choice,
+                useCache: true,
+                feature: featureTitle,
+                traceId,
+                overrideApiKey: rawBearerKey
+              })
+            });
+
+            const gwJson = await gwRes.json().catch(() => null);
+            if (gwRes.status === 429) {
+              return new Response(
+                JSON.stringify({ error: { message: gwJson?.error || 'Rate limit exceeded (TOR 4.5.13)' } }),
+                { status: 429, statusText: 'Too Many Requests', headers: { 'Content-Type': 'application/json', 'X-MDC-AI-Gateway': 'true' } }
+              );
+            }
+            if (gwRes.ok && gwJson?.ok && gwJson?.data) {
+              return new Response(JSON.stringify(gwJson.data), {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-MDC-AI-Gateway': 'true',
+                  'X-MDC-No-Training': String(Boolean(gwJson.noTrainingEnforced)),
+                  'X-MDC-Cache-Hit': String(Boolean(gwJson.cacheHit))
+                }
+              });
+            }
+          } catch {
+            // Graceful fallback to direct fetch below if backend is unreachable
+          }
+        }
+
+        // Direct fetch fallback (or Key Pool Diagnostic ping): still inject No-Training provider directive!
+        let directInit = init;
+        if (parsedBody && !parsedBody.provider) {
+          directInit = {
+            ...init,
+            body: JSON.stringify({ ...parsedBody, provider: { data_collection: 'deny' } })
+          };
+        }
+
         try {
-          const response = await originalFetch(input, init);
+          const response = await originalFetch(input, directInit);
           const latencyMs = Date.now() - startMs;
 
           if (response.ok) {

@@ -210,6 +210,16 @@ export interface NlpSignalsResponse {
     avgSatisfaction: number;
   }>;
   bySource: Array<{ sourceType: string; count: number }>;
+  satisfactionTrend?: Array<{
+    date: string;
+    label: string;
+    total: number;
+    positive: number;
+    neutral: number;
+    negative: number;
+    highSeverity: number;
+    avgSatisfaction: number;
+  }>;
   items: NlpSocialSignalItem[];
 }
 
@@ -243,6 +253,17 @@ export async function saveAiProviderConfig(
   const j = await r.json();
   if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j.config;
+}
+
+export async function testAiProviderConnection(
+  modelTier: ModelTier = 'fast'
+): Promise<{ ok: boolean; provider: string; model: string; durationMs: number; noTrainingEnforced: boolean; message: string }> {
+  const r = await fetch('/api/admin/ai-providers/test', {
+    method: 'POST',
+    headers: actorHeaders(),
+    body: JSON.stringify({ modelTier })
+  });
+  return r.json();
 }
 
 // --- 2. Token Quota, Caching & Cost Governance ---
@@ -351,6 +372,21 @@ export async function runAiAgent(
   return j;
 }
 
+export async function runScheduledAutonomousAgents(): Promise<{
+  ok: boolean;
+  executed: number;
+  runs: AgentRunResult[];
+}> {
+  const r = await fetch('/api/admin/agents/run-scheduled', {
+    method: 'POST',
+    headers: actorHeaders(),
+    body: '{}'
+  });
+  const j = await r.json();
+  if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
 // --- 4. HITL Pending Approval Queue ---
 export async function fetchHitlQueue(
   status: 'all' | 'pending_approval' | 'approved' | 'edited_and_approved' | 'rejected' = 'all'
@@ -413,6 +449,23 @@ export async function analyzeNlpSignal(payload: {
 }): Promise<{ ok: boolean; signal: NlpSocialSignalItem; modelUsed: string; routedToHitl: boolean }> {
   const actor = getCurrentActorSnapshot();
   const r = await fetch('/api/nlp-signals/analyze', {
+    method: 'POST',
+    headers: actorHeaders(),
+    body: JSON.stringify({ ...payload, actorId: actor.actor_id })
+  });
+  const j = await r.json();
+  if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+export async function analyzeNlpSignalsBatch(payload: {
+  items: Array<{ text: string; sourceType?: string; sourceName?: string; province?: string; sourceUrl?: string }>;
+  defaultSourceType?: string;
+  defaultSourceName?: string;
+  defaultProvince?: string;
+}): Promise<{ ok: boolean; processed: number; routedToHitlCount: number; signals: NlpSocialSignalItem[] }> {
+  const actor = getCurrentActorSnapshot();
+  const r = await fetch('/api/nlp-signals/analyze-batch', {
     method: 'POST',
     headers: actorHeaders(),
     body: JSON.stringify({ ...payload, actorId: actor.actor_id })

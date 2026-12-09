@@ -1253,7 +1253,8 @@ export function createAiGatewayEngine({
           actorRole: body?.actorRole || actorRole,
           feature: body?.feature || 'MDC AI Gateway',
           traceId: body?.traceId || traceId,
-          agentId: body?.agentId || ''
+          agentId: body?.agentId || '',
+          overrideApiKey: typeof body?.overrideApiKey === 'string' ? body.overrideApiKey.trim() : ''
         });
         res.statusCode = result.ok ? 200 : (result.status || 500);
         res.end(JSON.stringify(result));
@@ -1261,6 +1262,42 @@ export function createAiGatewayEngine({
       } catch (err) {
         res.statusCode = 400;
         res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+        return true;
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/ai-providers/test') {
+      try {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const tier = body?.modelTier || 'fast';
+        const result = await chatCompletion({
+          messages: [{ role: 'user', content: 'ping (reply OK)' }],
+          modelTier: tier,
+          maxTokens: 8,
+          temperature: 0,
+          useCache: false,
+          actorId,
+          actorRole,
+          feature: 'AI Provider Connection Diagnostic',
+          traceId
+        });
+        res.statusCode = result.ok ? 200 : (result.status || 502);
+        res.end(
+          JSON.stringify({
+            ok: Boolean(result.ok),
+            provider: result.provider || '',
+            model: result.model || '',
+            durationMs: result.durationMs || 0,
+            noTrainingEnforced: Boolean(result.noTrainingEnforced),
+            message: result.ok
+              ? `เชื่อมต่อ ${result.provider} (${result.model}) สำเร็จ (${result.durationMs}ms • No-Training: ${result.noTrainingEnforced ? 'ON' : 'OFF'})`
+              : String(result.error || 'เชื่อมต่อผู้ให้บริการ AI ไม่สำเร็จ')
+          })
+        );
+        return true;
+      } catch (err) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ ok: false, message: String(err?.message || err) }));
         return true;
       }
     }

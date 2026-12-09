@@ -13,12 +13,16 @@ import {
   HelpCircle,
   CheckCircle2,
   Clock,
-  ExternalLink
+  ExternalLink,
+  Upload,
+  TrendingUp
 } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   Tooltip,
@@ -30,6 +34,7 @@ import { isAdminAuthenticated } from '../utils/adminAuthService';
 import {
   fetchNlpSignals,
   analyzeNlpSignal,
+  analyzeNlpSignalsBatch,
   type NlpSignalsResponse,
   type NlpSocialSignalItem
 } from '../../../services/aiGovernanceService';
@@ -70,6 +75,7 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
     routedToHitl: boolean;
   } | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
 
   const isAdmin = isAdminAuthenticated();
 
@@ -117,6 +123,58 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
       await loadSignals();
     } catch (err: unknown) {
       setAnalyzeError(err instanceof Error ? err.message : 'วิเคราะห์ข้อมูลไม่สำเร็จ');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleBatchFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    setBatchFeedback(null);
+    try {
+      const text = await file.text();
+      let items: Array<{ text: string; sourceType?: string; sourceName?: string; province?: string }> = [];
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(text);
+        const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [parsed];
+        items = arr
+          .map((row: Record<string, unknown>) => ({
+            text: String(row.text || row.raw_text || row.content || row.message || '').trim(),
+            sourceType: typeof row.sourceType === 'string' ? row.sourceType : sourceType,
+            sourceName: typeof row.sourceName === 'string' ? row.sourceName : file.name,
+            province: typeof row.province === 'string' ? row.province : province
+          }))
+          .filter((r: { text: string }) => r.text.length > 0);
+      } else {
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 4 && !/^text,|^ข้อความ,/i.test(l));
+        items = lines.slice(0, 25).map((line) => ({
+          text: line.replace(/^"|"$/g, ''),
+          sourceType,
+          sourceName: file.name,
+          province
+        }));
+      }
+      if (items.length === 0) {
+        setAnalyzeError('ไม่พบรายการข้อความที่นำเข้าได้ในไฟล์นี้');
+        return;
+      }
+      const res = await analyzeNlpSignalsBatch({
+        items,
+        defaultSourceType: sourceType,
+        defaultSourceName: file.name,
+        defaultProvince: province
+      });
+      setBatchFeedback(`นำเข้าและวิเคราะห์ไฟล์ "${file.name}" สำเร็จ ${res.processed} รายการ (ส่งเข้าคิว HITL ความรุนแรงสูง ${res.routedToHitlCount} รายการ)`);
+      await loadSignals();
+    } catch (err: unknown) {
+      setAnalyzeError(err instanceof Error ? err.message : 'นำเข้าไฟล์ไม่สำเร็จ');
     } finally {
       setAnalyzing(false);
     }
@@ -244,6 +302,38 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
           </div>
         </div>
 
+        {/* Executive Time-Series Satisfaction Trend AreaChart (TOR 4.5.5) */}
+        {data?.satisfactionTrend && data.satisfactionTrend.length > 0 && (
+          <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '18px', marginBottom: '18px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+              <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <TrendingUp size={17} color="#2563eb" />
+                <span>แนวโน้มคะแนนความพึงพอใจสำหรับผู้บริหารตามช่วงเวลา (Executive Satisfaction Trend)</span>
+              </div>
+              <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                คะแนน 0–100 คำนวณจากสัญญาณที่ผ่านการจำแนกความรู้สึกและรับรองแล้ว
+              </span>
+            </div>
+            <div style={{ width: '100%', height: '220px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data.satisfactionTrend} margin={{ top: 8, right: 16, left: -10, bottom: 4 }}>
+                  <defs>
+                    <linearGradient id="satGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0.03} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="avgSatisfaction" name="คะแนนความพึงพอใจเฉลี่ย" stroke="#2563eb" strokeWidth={2.5} fill="url(#satGrad)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+
         {/* Analytics Charts + Live NLP Analyzer */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '16px', marginBottom: '18px' }}>
           {/* Chart: Sentiment & Satisfaction by 5 Virtues */}
@@ -322,9 +412,11 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
             />
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '11px', color: '#64748b' }}>
-                * หากความรุนแรง ≥ 4 ระบบจะส่งเข้า <strong>คิวรออนุมัติ HITL</strong> อัตโนมัติ (TOR 4.5.16)
-              </span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', color: '#334155', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                <Upload size={13} />
+                <span>นำเข้าไฟล์ชุด (.CSV / .JSON / .TXT)</span>
+                <input type="file" accept=".csv,.json,.txt" onChange={(e) => void handleBatchFileUpload(e)} style={{ display: 'none' }} />
+              </label>
               <button
                 type="submit"
                 disabled={analyzing}
@@ -334,6 +426,14 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
                 <span>{analyzing ? 'กำลังวิเคราะห์...' : 'วิเคราะห์ด้วย NLP Agent'}</span>
               </button>
             </div>
+            <div style={{ fontSize: '11px', color: '#64748b' }}>
+              * หากความรุนแรง ≥ 4 ระบบจะส่งเข้า <strong>คิวรออนุมัติ HITL</strong> อัตโนมัติ (TOR 4.5.16)
+            </div>
+            {batchFeedback && (
+              <div style={{ fontSize: '12px', color: '#047857', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', padding: '8px 10px', borderRadius: '8px', fontWeight: 700 }}>
+                {batchFeedback}
+              </div>
+            )}
 
             {analyzeError && (
               <div style={{ fontSize: '12px', color: '#dc2626', backgroundColor: '#fef2f2', padding: '8px 10px', borderRadius: '8px' }}>

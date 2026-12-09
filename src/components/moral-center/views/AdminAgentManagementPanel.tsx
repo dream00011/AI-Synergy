@@ -18,6 +18,7 @@ import {
   saveAiAgent,
   deleteAiAgent,
   runAiAgent,
+  runScheduledAutonomousAgents,
   type AiAgentConfig,
   type AgentToolCatalogItem,
   type AgentRunResult,
@@ -35,6 +36,9 @@ const DATASET_OPTIONS = [
 export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> = ({ onHitlQueued }) => {
   const [agents, setAgents] = useState<AiAgentConfig[]>([]);
   const [toolCatalog, setToolCatalog] = useState<AgentToolCatalogItem[]>([]);
+  const [recentRuns, setRecentRuns] = useState<Array<Record<string, unknown>>>([]);
+  const [runningAutonomous, setRunningAutonomous] = useState(false);
+  const [autonomousFeedback, setAutonomousFeedback] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>('');
   const [draft, setDraft] = useState<Partial<AiAgentConfig> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -53,6 +57,7 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
       const res = await fetchAiAgents();
       setAgents(res.agents);
       setToolCatalog(res.toolCatalog);
+      setRecentRuns(res.recentRuns || []);
       if (res.agents.length > 0 && !selectedId) {
         setSelectedId(res.agents[0].id);
         setDraft(res.agents[0]);
@@ -139,6 +144,21 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
     await loadData();
   };
 
+  const handleRunAutonomousCycle = async () => {
+    setRunningAutonomous(true);
+    setAutonomousFeedback(null);
+    try {
+      const res = await runScheduledAutonomousAgents();
+      setAutonomousFeedback(`รันรอบ Autonomous อัตโนมัติสำเร็จ ${res.executed} ตัวแทน (ส่งรายการที่ต้องอนุมัติเข้าคิว HITL แล้ว)`);
+      await loadData();
+      onHitlQueued?.();
+    } catch (err: unknown) {
+      setAutonomousFeedback(`เกิดข้อผิดพลาด: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRunningAutonomous(false);
+    }
+  };
+
   const handleRunPlayground = async () => {
     if (!draft?.id || !goalPrompt.trim()) return;
     setRunning(true);
@@ -147,6 +167,7 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
     try {
       const res = await runAiAgent(draft.id, goalPrompt.trim());
       setLastRun(res);
+      await loadData();
       if (res.status === 'pending_approval' && onHitlQueued) {
         onHitlQueued();
       }
@@ -363,10 +384,26 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
 
             {/* Live Autonomous Agent Playground */}
             <div style={{ backgroundColor: '#ffffff', border: '1px solid #ddd6fe', borderRadius: '14px', padding: '18px' }}>
-              <div style={{ fontSize: '14px', fontWeight: 800, color: '#5b21b6', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Play size={15} />
-                <span>ทดสอบสั่งงาน Agentic AI แบบ Multi-Step (Planning → Tool Calling → Reasoning → HITL)</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#5b21b6', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Play size={15} />
+                  <span>ทดสอบสั่งงาน Agentic AI แบบ Multi-Step (Planning → Tool Calling → Reasoning → HITL)</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={runningAutonomous}
+                  onClick={() => void handleRunAutonomousCycle()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '6px 12px', borderRadius: '8px', border: '1px solid #c4b5fd', backgroundColor: '#f5f3ff', color: '#6d28d9', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  <Clock size={13} />
+                  <span>{runningAutonomous ? 'กำลังรันรอบอัตโนมัติ...' : 'รันรอบ Autonomous ตามตารางทันที'}</span>
+                </button>
               </div>
+              {autonomousFeedback && (
+                <div style={{ marginBottom: '10px', padding: '8px 11px', borderRadius: '8px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: '12px', fontWeight: 700 }}>
+                  {autonomousFeedback}
+                </div>
+              )}
               <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                 <input
                   type="text"
@@ -441,6 +478,29 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
                   {/* Output */}
                   <div style={{ backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '9px', padding: '12px', whiteSpace: 'pre-wrap', fontSize: '12.5px', lineHeight: 1.6, color: '#0f172a' }}>
                     {lastRun.output.text}
+                  </div>
+                </div>
+              )}
+
+              {recentRuns.length > 0 && (
+                <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #f1f5f9' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#334155', marginBottom: '8px' }}>
+                    ประวัติการรัน Agentic AI ล่าสุด ({recentRuns.length} รอบ)
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {recentRuns.slice(0, 6).map((r, idx) => (
+                      <div key={String(r.id || idx)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '7px 10px', borderRadius: '8px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11.5px', flexWrap: 'wrap' }}>
+                        <span>
+                          <strong style={{ color: '#4f46e5' }}>{String(r.agent_name || r.agent_id)}</strong>
+                          <span style={{ color: '#64748b', marginLeft: '6px' }}>[{String(r.trigger_type || 'manual')}]</span>
+                          <span style={{ color: '#334155', marginLeft: '6px' }}>{String(r.goal_prompt || '').slice(0, 65)}</span>
+                        </span>
+                        <span style={{ display: 'inline-flex', gap: '8px', color: '#475569', fontFamily: 'monospace' }}>
+                          <strong>{String(r.status || '')}</strong>
+                          <span>{Number(r.duration_ms || 0)}ms</span>
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
