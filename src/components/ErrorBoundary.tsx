@@ -1,5 +1,6 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, LogIn } from 'lucide-react';
+import { logClientError } from '../services/platformLogService';
 
 interface Props {
   children: ReactNode;
@@ -24,6 +25,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error caught by ErrorBoundary:', error, errorInfo);
+    logClientError(
+      'REACT_ERROR_BOUNDARY',
+      error?.message || 'React render crash',
+      [error?.stack || '', errorInfo?.componentStack || ''].filter(Boolean).join('\n--- Component Stack ---\n'),
+      { name: error?.name || 'Error' }
+    );
     this.setState({ errorInfo });
   }
 

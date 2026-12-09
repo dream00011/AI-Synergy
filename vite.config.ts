@@ -17,6 +17,12 @@ import {
   buildInternalDatasetsCatalog,
   resolveInternalDatasetPayload
 } from './mdcInternalDatasetsApi.mjs';
+import {
+  PLATFORM_LOGS_DDL_SQLITE,
+  createPlatformLogEngine,
+  generateTraceId,
+  getClientIp
+} from './platformLogEngine.mjs';
 
 function createPilotSqlitePlugin(): Plugin {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -37,12 +43,18 @@ function createPilotSqlitePlugin(): Plugin {
   }
 
   const db = new DatabaseSync(dbPath);
-  try {
-    db.exec('PRAGMA journal_mode = WAL;');
-    db.exec('PRAGMA busy_timeout = 5000;');
-  } catch (e) {
-    // ignore pragma error if already open
-  }
+    try {
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA busy_timeout = 5000;');
+    } catch (e) {
+      // ignore pragma error if already open
+    }
+    db.exec(PLATFORM_LOGS_DDL_SQLITE);
+    const devPlatformLogEngine = createPlatformLogEngine({
+      getPgPool: () => null,
+      sqliteDb: db
+    });
+    void devPlatformLogEngine.seedDefaultRetention();
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS pilot_agency_registrations (
@@ -703,10 +715,19 @@ function createPilotSqlitePlugin(): Plugin {
             !req.url.startsWith('/api/duckdb') &&
             !req.url.startsWith('/api/grant-agency') &&
             !req.url.startsWith('/api/v1/synergy') &&
-            !req.url.startsWith('/api/v1/datasets'))
+            !req.url.startsWith('/api/v1/datasets') &&
+            !req.url.startsWith('/api/logs/ingest') &&
+            !req.url.startsWith('/api/admin/logs'))
         ) {
           return next();
         }
+
+        const reqStartMs = Date.now();
+        const incomingTraceId =
+          (typeof req.headers['x-request-id'] === 'string' && req.headers['x-request-id'].trim()) ||
+          (typeof req.headers['x-trace-id'] === 'string' && req.headers['x-trace-id'].trim()) ||
+          generateTraceId();
+        res.setHeader('X-Request-Id', incomingTraceId);
 
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -714,6 +735,34 @@ function createPilotSqlitePlugin(): Plugin {
         try {
           const urlObj = new URL(req.url, 'http://localhost');
           const rawPathname = decodeURIComponent(urlObj.pathname);
+
+          if (rawPathname === '/api/logs/ingest' || rawPathname.startsWith('/api/admin/logs')) {
+            const handled = await devPlatformLogEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+            if (handled) return;
+          }
+
+          res.on('finish', () => {
+            const statusCode = res.statusCode || 200;
+            const durationMs = Date.now() - reqStartMs;
+            const isSecurityEvent = statusCode === 401 || statusCode === 403;
+            devPlatformLogEngine.enqueue({
+              trace_id: incomingTraceId,
+              session_id: String(req.headers['x-mdc-session'] || '').trim(),
+              category: isSecurityEvent ? 'security' : 'system',
+              level: statusCode >= 500 ? 'ERROR' : statusCode >= 400 ? 'WARN' : 'INFO',
+              action: isSecurityEvent ? 'API_ACCESS_DENIED' : `HTTP_${req.method || 'GET'}`,
+              message: `${req.method || 'GET'} ${rawPathname} → HTTP ${statusCode} (${durationMs}ms)`,
+              actor_id: String(req.headers['x-mdc-actor'] || 'anonymous').trim(),
+              actor_role: String(req.headers['x-mdc-actor-role'] || 'anonymous').trim(),
+              actor_tier: String(req.headers['x-mdc-actor-tier'] || '').trim(),
+              http_method: req.method || 'GET',
+              endpoint: rawPathname + (urlObj.search ? urlObj.search.slice(0, 180) : ''),
+              status_code: statusCode,
+              duration_ms: durationMs,
+              ip_address: getClientIp(req),
+              user_agent: String(req.headers['user-agent'] || '').slice(0, 320)
+            });
+          });
           const pathname = rawPathname.startsWith('/api/activity/')
             ? rawPathname.replace('/api/activity/', '/api/pilot-sqlite/')
             : rawPathname.startsWith('/api/pilot-postgres/')

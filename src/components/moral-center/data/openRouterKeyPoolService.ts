@@ -1,3 +1,5 @@
+import { logAiOperation, logAudit } from '../../../services/platformLogService';
+
 /**
  * OpenRouter Multi-Key Pool & Round-Robin Rotation Manager
  * ----------------------------------------------------------------------------
@@ -260,6 +262,24 @@ export class OpenRouterKeyPoolManager {
         cooldownDurationMs / 1000
       )}s (Rate limited ${existing.rateLimitCount} times)`
     );
+    const slotIdx = this.keys.indexOf(clean);
+    logAiOperation({
+      action: 'KEYPOOL_COOLDOWN_FAILOVER',
+      message: `Key Slot #${slotIdx >= 0 ? slotIdx + 1 : '?'} [${maskApiKey(clean)}] ติด Rate Limit (429) — พักคีย์ ${Math.round(
+        cooldownDurationMs / 1000
+      )} วินาที (สะสม ${existing.rateLimitCount} ครั้ง) และสลับไปคีย์ถัดไปใน Pool (${this.keys.length} คีย์)`,
+      level: 'WARN',
+      keySlot: slotIdx >= 0 ? `Slot #${slotIdx + 1} (${maskApiKey(clean)})` : maskApiKey(clean),
+      attempts: existing.rateLimitCount,
+      status: '429_failover',
+      statusCode: 429,
+      metadata: {
+        keyIndex: slotIdx,
+        poolSize: this.keys.length,
+        cooldownSeconds: Math.round(cooldownDurationMs / 1000),
+        rateLimitCount: existing.rateLimitCount
+      }
+    });
   }
 
   /**
@@ -285,6 +305,9 @@ export class OpenRouterKeyPoolManager {
    */
   public resetCooldowns(): void {
     this.cooldownMap.clear();
+    logAudit('KEYPOOL_COOLDOWNS_RESET', `รีเซ็ตสถานะ Cooldown ของ OpenRouter Key Pool ทั้งหมด (${this.keys.length} คีย์)`, {
+      poolSize: this.keys.length
+    });
   }
 
   /**

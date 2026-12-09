@@ -1,3 +1,5 @@
+import { logSecurityEvent } from '../../../services/platformLogService';
+
 // ----------------------------------------------------------------------------
 // Admin Authentication, User Profiles & Voting Announcement Service
 // ----------------------------------------------------------------------------
@@ -192,6 +194,14 @@ export function authenticateAccount(user: string, pass: string): AuthResult {
       window.dispatchEvent(new CustomEvent(AUTH_EVENT_NAME, { detail: { isAdmin: true } }));
       window.dispatchEvent(new CustomEvent(PROFILE_EVENT_NAME, { detail: ADMIN_USER_PROFILE }));
     } catch {}
+    logSecurityEvent('AUTH_LOGIN_SUCCESS', 'ผู้ดูแลระบบ (admin) เข้าสู่ระบบสำเร็จ (Tier A1)', {
+      level: 'INFO',
+      actor_id: 'admin',
+      actor_name: ADMIN_USER_PROFILE.name,
+      actor_role: 'admin',
+      actor_tier: 'A1',
+      metadata: { loginMethod: 'password', accountType: 'admin' }
+    });
     return {
       success: true,
       isAdmin: true,
@@ -211,6 +221,14 @@ export function authenticateAccount(user: string, pass: string): AuthResult {
       window.dispatchEvent(new CustomEvent(AUTH_EVENT_NAME, { detail: { isAdmin: false } }));
       window.dispatchEvent(new CustomEvent(PROFILE_EVENT_NAME, { detail: dummy.profile }));
     } catch {}
+    logSecurityEvent('AUTH_LOGIN_SUCCESS', `เข้าสู่ระบบสำเร็จ: ${dummy.profile.name} (${dummy.profile.tier || 'A3'})`, {
+      level: 'INFO',
+      actor_id: cleanUser,
+      actor_name: dummy.profile.name,
+      actor_role: 'user',
+      actor_tier: dummy.profile.tier || 'A3',
+      metadata: { loginMethod: 'password', roleName: dummy.profile.roleName }
+    });
     return {
       success: true,
       isAdmin: false,
@@ -229,6 +247,14 @@ export function authenticateAccount(user: string, pass: string): AuthResult {
       window.dispatchEvent(new CustomEvent(AUTH_EVENT_NAME, { detail: { isAdmin: false } }));
       window.dispatchEvent(new CustomEvent(PROFILE_EVENT_NAME, { detail: DEFAULT_REGULAR_USER }));
     } catch {}
+    logSecurityEvent('AUTH_LOGIN_SUCCESS', `เข้าสู่ระบบสำเร็จ: ${DEFAULT_REGULAR_USER.name}`, {
+      level: 'INFO',
+      actor_id: cleanUser,
+      actor_name: DEFAULT_REGULAR_USER.name,
+      actor_role: 'user',
+      actor_tier: 'A3',
+      metadata: { loginMethod: 'legacy_password' }
+    });
     return {
       success: true,
       isAdmin: false,
@@ -237,6 +263,16 @@ export function authenticateAccount(user: string, pass: string): AuthResult {
     };
   }
 
+  logSecurityEvent(
+    'AUTH_LOGIN_FAILED',
+    `ความพยายามเข้าสู่ระบบไม่สำเร็จสำหรับบัญชี "${cleanUser || '(ว่าง)'}"`,
+    {
+      level: 'WARN',
+      actor_id: cleanUser || 'anonymous',
+      actor_role: 'anonymous',
+      metadata: { attemptedUsername: cleanUser || '(empty)' }
+    }
+  );
   return {
     success: false,
     isAdmin: false,
@@ -279,6 +315,18 @@ export function isAccountLoggedIn(): boolean {
 
 export function logoutSystem(): void {
   try {
+    const prevProfile = getCurrentUserProfile();
+    const prevActorId =
+      prevProfile.isAdmin
+        ? 'admin'
+        : (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('current_user') : null) || prevProfile.name;
+    logSecurityEvent('AUTH_LOGOUT', `ผู้ใช้งาน "${prevProfile.name}" ออกจากระบบ`, {
+      level: 'INFO',
+      actor_id: prevActorId,
+      actor_name: prevProfile.name,
+      actor_role: prevProfile.role,
+      actor_tier: prevProfile.tier || ''
+    });
     sessionStorage.setItem('is_authenticated', 'false');
     sessionStorage.removeItem('current_user');
     sessionStorage.removeItem('user_profile');

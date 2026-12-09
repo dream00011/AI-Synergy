@@ -26,6 +26,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/server.mjs ./server.mjs
 COPY --from=builder /app/synergyOpenApiCatalog.mjs ./synergyOpenApiCatalog.mjs
 COPY --from=builder /app/mdcInternalDatasetsApi.mjs ./mdcInternalDatasetsApi.mjs
+COPY --from=builder /app/platformLogEngine.mjs ./platformLogEngine.mjs
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/data ./data_seed
 

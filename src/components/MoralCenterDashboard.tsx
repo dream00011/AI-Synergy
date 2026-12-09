@@ -25,6 +25,7 @@ import {
   User,
   Eye,
   EyeOff,
+  ExternalLink,
   CheckCircle2,
   AlertCircle,
   X
@@ -52,6 +53,8 @@ import { PolicyMoralCreditDashboardView } from './moral-center/views/PolicyMoral
 import { PolicyNationalIndexView } from './moral-center/views/PolicyNationalIndexView';
 import { PilotRegionalMainView } from './moral-center/views/PilotRegionalMainView';
 import { PilotHackathonVoteView } from './moral-center/views/PilotHackathonVoteView';
+import { AdminSystemLogsView } from './moral-center/views/AdminSystemLogsView';
+import { logAudit } from '../services/platformLogService';
 import { ProjectTrackingMainView } from './moral-center/views/ProjectTrackingMainView';
 import {
   useMoralLanguage,
@@ -197,13 +200,24 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
         window.history.pushState({}, '', url.toString());
       }
     };
+    const handleOpenSystemLogs = () => {
+      setSelectedSubItem('admin-logs');
+      logAudit('OPEN_SYSTEM_LOGS', 'ผู้ดูแลระบบเปิดหน้า Platform Log & Audit Center');
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.set('page', 'admin-logs');
+        window.history.pushState({}, '', url.toString());
+      }
+    };
 
     window.addEventListener('mdc_open_database_modal', handleOpenDb);
     window.addEventListener('mdc_open_dataset_pool_modal', handleOpenDataset);
+    window.addEventListener('mdc_open_system_logs', handleOpenSystemLogs);
 
     return () => {
       window.removeEventListener('mdc_open_database_modal', handleOpenDb);
       window.removeEventListener('mdc_open_dataset_pool_modal', handleOpenDataset);
+      window.removeEventListener('mdc_open_system_logs', handleOpenSystemLogs);
     };
   }, [isAdmin]);
 
@@ -363,17 +377,24 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="mdc-nav-text">หน่วยงาน</span>
                     </button>
 
-                    {/* 3. Social Eye (อยู่ระหว่างเมนู หน่วยงาน และ กิจกรรม — เปิดให้ผู้ใช้ทุกคนเข้าถึงได้) */}
+                    {/* 3. Social Eye (เปิดแพลตฟอร์มจริง https://socialeye.addpay.in.th/ ในแท็บใหม่) */}
                     <button
                       type="button"
-                      className={`mdc-nav-item ${selectedSubItem === 'social-eye' ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem('social-eye')}
-                      title="Social Eye (วิเคราะห์กระแสสังคมและการรับรู้คุณธรรม 5 ด้าน)"
+                      className="mdc-nav-item"
+                      onClick={() => window.open('https://socialeye.addpay.in.th/', '_blank', 'noopener,noreferrer')}
+                      title="Social Eye — ระบบติดตามดัชนีคุณธรรม 5 ด้านจากสื่อออนไลน์ (เปิด https://socialeye.addpay.in.th/ ในแท็บใหม่)"
                     >
                       <div className="mdc-nav-icon-box">
                         <Eye size={21} />
                       </div>
-                      <span className="mdc-nav-text" data-no-translate="true">Social Eye</span>
+                      <span
+                        className="mdc-nav-text"
+                        data-no-translate="true"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                      >
+                        Social Eye
+                        <ExternalLink size={12} style={{ opacity: 0.7 }} />
+                      </span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -483,17 +504,17 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
                       <span className="moral-slim-btn-label">หน่วยงาน</span>
                     </button>
 
-                    {/* 3. Social Eye (อยู่ระหว่างเมนู หน่วยงาน และ กิจกรรม — เปิดให้ผู้ใช้ทุกคนเข้าถึงได้) */}
+                    {/* 3. Social Eye (เปิดแพลตฟอร์มจริง https://socialeye.addpay.in.th/ ในแท็บใหม่) */}
                     <button
                       type="button"
-                      className={`moral-slim-icon-btn ${selectedSubItem === 'social-eye' ? 'active' : ''}`}
-                      onClick={() => setSelectedSubItem('social-eye')}
-                      title="Social Eye (วิเคราะห์กระแสสังคมและการรับรู้คุณธรรม 5 ด้าน)"
+                      className="moral-slim-icon-btn"
+                      onClick={() => window.open('https://socialeye.addpay.in.th/', '_blank', 'noopener,noreferrer')}
+                      title="Social Eye — ระบบติดตามดัชนีคุณธรรม 5 ด้านจากสื่อออนไลน์ (เปิด https://socialeye.addpay.in.th/ ในแท็บใหม่)"
                     >
                       <div className="moral-nav-item-icon">
                         <Eye size={19} />
                       </div>
-                      <span className="moral-slim-btn-label" data-no-translate="true">Social Eye</span>
+                      <span className="moral-slim-btn-label" data-no-translate="true">Social Eye ↗</span>
                     </button>
 
                     {/* 6. กิจกรรม */}
@@ -742,9 +763,45 @@ export const MoralCenterDashboard: React.FC<MoralCenterDashboardProps> = ({ onLo
               <SocialEyeDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />
             )}
 
+            {/* 13. Platform System & Audit Log Center (สงวนสิทธิ์เฉพาะ Account Admin เท่านั้น) */}
+            {selectedSubItem === 'admin-logs' && (
+              isAdmin ? (
+                <AdminSystemLogsView />
+              ) : (
+                <div style={{ padding: '48px 24px', maxWidth: '580px', margin: '48px auto', textAlign: 'center', backgroundColor: '#ffffff', borderRadius: '16px', boxShadow: '0 4px 20px rgba(0,0,0,0.06)', border: '1px solid #e2e8f0', fontFamily: "'Kanit', sans-serif" }}>
+                  <div style={{ width: 60, height: 60, borderRadius: '50%', backgroundColor: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                    <Lock size={30} />
+                  </div>
+                  <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>
+                    สงวนสิทธิ์เฉพาะบัญชีผู้ดูแลระบบ (Account Admin Only)
+                  </h3>
+                  <p style={{ fontSize: '14px', color: '#64748b', marginBottom: '24px', lineHeight: 1.6 }}>
+                    หน้าติดตามและตรวจสอบประวัติการทำงานระบบ (Platform Log & Audit Center) เปิดให้ใช้งานเฉพาะบัญชีผู้ดูแลระบบ (Admin) เท่านั้น
+                  </p>
+                  <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={handleOpenAdminModal}
+                      style={{ padding: '10px 22px', backgroundColor: '#4f46e5', color: '#ffffff', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '14px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <Lock size={16} />
+                      <span>เข้าสู่ระบบ Admin</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubItem('moral-analysis')}
+                      style={{ padding: '10px 20px', backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '8px', fontWeight: 600, fontSize: '14px', cursor: 'pointer' }}
+                    >
+                      กลับหน้าหลัก
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+
             {!['moral-analysis', 'reports', 'agencies', 'social-eye', 'policy-1-1', 'policy-1-2', 'policy-national', 'policy-moral-lecturers', 'policy-moral-credit',
                'project-tracking', 'public-meeting', 'public-realtime-projects',
-               'settings', 'pilot-vote', 'datasets'
+               'settings', 'pilot-vote', 'datasets', 'admin-logs'
                ].includes(selectedSubItem) && !selectedSubItem.startsWith('pilot-') && !selectedSubItem.startsWith('custom-dashboard:') && (
               <PolicyMoralAnalysisDashboardView onNavigatePage={(pageId) => setSelectedSubItem(pageId)} />
             )}

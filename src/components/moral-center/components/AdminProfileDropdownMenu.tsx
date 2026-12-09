@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Database,
   Layers,
+  ScrollText,
   LogOut,
   ShieldCheck,
   ChevronRight,
@@ -23,6 +24,7 @@ export interface AdminProfileDropdownMenuProps {
   isLoggedIn?: boolean;
   onOpenDatabase: () => void;
   onOpenDataset: () => void;
+  onOpenLog?: () => void;
   onLogoutAdmin?: () => void;
   onOpenAdminLogin?: () => void;
   onLogoutSystem?: () => void;
@@ -39,6 +41,7 @@ export const AdminProfileDropdownMenu: React.FC<AdminProfileDropdownMenuProps> =
   isLoggedIn,
   onOpenDatabase,
   onOpenDataset,
+  onOpenLog,
   onLogoutAdmin,
   onOpenAdminLogin,
   onLogoutSystem,
@@ -435,6 +438,68 @@ export const AdminProfileDropdownMenu: React.FC<AdminProfileDropdownMenuProps> =
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
                 Dataset
+              </div>
+            </div>
+            <ChevronRight size={15} color="#94a3b8" />
+          </button>
+
+          {/* MENU ITEM 3: LOG (Directly under Dataset) */}
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+              if (onOpenLog) {
+                onOpenLog();
+              } else {
+                window.dispatchEvent(new CustomEvent('mdc_open_system_logs'));
+              }
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              width: '100%',
+              padding: '8px 12px',
+              borderRadius: '10px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: '#1e293b',
+              cursor: 'pointer',
+              textAlign: 'left',
+              transition: 'background-color 0.15s ease',
+              pointerEvents: 'auto'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = '#f5f3ff';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }}
+          >
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#f5f3ff',
+                color: '#7c3aed',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}
+            >
+              <ScrollText size={17} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
+                Log
+              </div>
+              <div style={{ fontSize: '11px', color: '#64748b' }}>
+                Audit • AI • System • Security
               </div>
             </div>
             <ChevronRight size={15} color="#94a3b8" />

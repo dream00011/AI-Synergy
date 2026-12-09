@@ -14,6 +14,13 @@ import {
   buildInternalDatasetsCatalog,
   resolveInternalDatasetPayload
 } from './mdcInternalDatasetsApi.mjs';
+import {
+  PLATFORM_LOGS_DDL_PG,
+  PLATFORM_LOGS_DDL_SQLITE,
+  createPlatformLogEngine,
+  generateTraceId,
+  getClientIp
+} from './platformLogEngine.mjs';
 
 let pgPool = null;
 let pgMdcPool = null;
@@ -487,6 +494,7 @@ async function initMdcTables(pool) {
     );
     CREATE INDEX IF NOT EXISTS idx_task_project_proj ON task_project (project_id);
     CREATE INDEX IF NOT EXISTS idx_task_project_status ON task_project (status);
+    ${PLATFORM_LOGS_DDL_PG}
   `);
   console.log('[PostgreSQL] Tables in "DB-MDC" are ready!');
 
@@ -957,7 +965,14 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  ${PLATFORM_LOGS_DDL_SQLITE}
 `);
+
+const platformLogEngine = createPlatformLogEngine({
+  getPgPool: () => pgMdcPool,
+  sqliteDb: db
+});
 
 const readJsonBody = (req) =>
   new Promise((resolve, reject) => {
@@ -1481,6 +1496,19 @@ async function executeApiSyncJob(sched, options = {}) {
       VALUES ($1, $2, $3, $4, 'api_sync', $5, 'completed')
     `, [logId, datasetId, datasetName, now, JSON.stringify(logSummary)]);
 
+    platformLogEngine.enqueue({
+      category: 'etl',
+      level: 'INFO',
+      action: 'API_SYNC_COMPLETED',
+      message: `API Sync (${syncMode.toUpperCase()}) สำเร็จ: ${datasetName} → ตาราง ${safeTable} (${totalRowsInTable} แถว)`,
+      actor_id: 'api_scheduler',
+      actor_name: 'API Sync Scheduler',
+      actor_role: 'system',
+      endpoint: sched.endpoint_url || '',
+      status_code: 200,
+      metadata: { datasetId, datasetName, safeTable, syncMode, insertedCount, totalRowsInTable }
+    });
+
     await sendAdminAlertNotification(
       `🔔 [MDC Dataset Alert] ดึงข้อมูล API (${syncMode}) สำเร็จ: "${datasetName}"`,
       `ตารางปลายทาง: ${safeTable}\n${statusMsg}\nวัน-เวลา: ${now}`
@@ -1499,6 +1527,18 @@ async function executeApiSyncJob(sched, options = {}) {
     };
   } catch (err) {
     console.error(`[API Scheduler Error] ${sched.dataset_name}:`, err.message);
+    platformLogEngine.enqueue({
+      category: 'etl',
+      level: 'ERROR',
+      action: 'API_SYNC_FAILED',
+      message: `API Sync ล้มเหลว: ${sched.dataset_name || sched.id} — ${err?.message || err}`,
+      actor_id: 'api_scheduler',
+      actor_name: 'API Sync Scheduler',
+      actor_role: 'system',
+      endpoint: sched.endpoint_url || '',
+      stack_trace: err?.stack || '',
+      metadata: { scheduleId: sched.id, datasetName: sched.dataset_name }
+    });
     if (preservePendingOnFail) {
       const pendingMsg = `สร้างตาราง PostgreSQL และ Dataset แล้ว • รอ Sync รอบถัดไป (เชื่อมต่อรอบแรกไม่สำเร็จ: ${err.message})`;
       if (pgMdcPool) {
@@ -6240,9 +6280,75 @@ async function handleOpenInternalDatasetsApiRequest(req, res, urlObj) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const reqStartMs = Date.now();
+  const incomingTraceId =
+    (typeof req.headers['x-request-id'] === 'string' && req.headers['x-request-id'].trim()) ||
+    (typeof req.headers['x-trace-id'] === 'string' && req.headers['x-trace-id'].trim()) ||
+    generateTraceId();
+  res.setHeader('X-Request-Id', incomingTraceId);
+
+  let parsedPathname = '/';
   try {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = decodeURIComponent(urlObj.pathname);
+    parsedPathname = pathname;
+
+    // Non-blocking HTTP access/error/security telemetry for /api/* routes
+    const shouldAutoLogApi =
+      pathname.startsWith('/api/') &&
+      pathname !== '/api/health' &&
+      !pathname.startsWith('/api/admin/logs') &&
+      pathname !== '/api/logs/ingest';
+
+    if (shouldAutoLogApi) {
+      res.on('finish', () => {
+        const statusCode = res.statusCode || 200;
+        const durationMs = Date.now() - reqStartMs;
+        const isSecurityEvent = statusCode === 401 || statusCode === 403;
+        const isEtlRoute =
+          pathname.includes('api-sync') ||
+          pathname.includes('transformation-logs') ||
+          pathname.includes('central-datasets');
+        const category = isSecurityEvent ? 'security' : isEtlRoute && req.method !== 'GET' ? 'etl' : 'system';
+        const level =
+          statusCode >= 500
+            ? 'ERROR'
+            : statusCode >= 400
+            ? 'WARN'
+            : durationMs >= 3000
+            ? 'WARN'
+            : 'INFO';
+        const actorHeader = String(req.headers['x-mdc-actor'] || '').trim();
+        const actorNameHeader = String(req.headers['x-mdc-actor-name'] || '').trim();
+        const actorRoleHeader = String(req.headers['x-mdc-actor-role'] || '').trim();
+        const actorTierHeader = String(req.headers['x-mdc-actor-tier'] || '').trim();
+        const hasAgencyKey = Boolean(req.headers['x-api-key'] || urlObj.searchParams.get('api_key'));
+
+        platformLogEngine.enqueue({
+          trace_id: incomingTraceId,
+          session_id: String(req.headers['x-mdc-session'] || '').trim(),
+          category,
+          level,
+          action: isSecurityEvent ? 'API_ACCESS_DENIED' : `HTTP_${req.method || 'GET'}`,
+          message: `${req.method || 'GET'} ${pathname} → HTTP ${statusCode} (${durationMs}ms)`,
+          actor_id: actorHeader || (hasAgencyKey ? 'agency_api_client' : 'anonymous'),
+          actor_name: actorNameHeader || (hasAgencyKey ? 'External Agency API Client' : ''),
+          actor_role: actorRoleHeader || (hasAgencyKey ? 'agency_api' : 'anonymous'),
+          actor_tier: actorTierHeader,
+          http_method: req.method || 'GET',
+          endpoint: pathname + (urlObj.search ? urlObj.search.slice(0, 180) : ''),
+          status_code: statusCode,
+          duration_ms: durationMs,
+          ip_address: getClientIp(req),
+          user_agent: String(req.headers['user-agent'] || '').slice(0, 320)
+        });
+      });
+    }
+
+    if (pathname === '/api/logs/ingest' || pathname.startsWith('/api/admin/logs')) {
+      const handled = await platformLogEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+      if (handled) return;
+    }
 
     if (pathname === '/api/health') {
       res.statusCode = 200;
@@ -6314,14 +6420,58 @@ const server = http.createServer(async (req, res) => {
     res.end('Not Found');
   } catch (err) {
     console.error('Server error:', err);
+    platformLogEngine.enqueue({
+      trace_id: incomingTraceId,
+      category: 'system',
+      level: 'CRITICAL',
+      action: 'UNHANDLED_SERVER_ERROR',
+      message: `Unhandled server exception on ${req.method || 'GET'} ${parsedPathname}: ${String(err?.message || err)}`,
+      actor_id: String(req.headers['x-mdc-actor'] || 'system'),
+      actor_role: 'system',
+      http_method: req.method || 'GET',
+      endpoint: parsedPathname,
+      status_code: 500,
+      duration_ms: Date.now() - reqStartMs,
+      ip_address: getClientIp(req),
+      user_agent: String(req.headers['user-agent'] || '').slice(0, 320),
+      stack_trace: err?.stack || ''
+    });
     res.statusCode = 500;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+    res.end(JSON.stringify({ ok: false, traceId: incomingTraceId, error: String(err?.message || err) }));
   }
 });
 
 // Initialize PostgreSQL and ensure database "DB-MDC" and tables
 await initPostgresMdc();
+await platformLogEngine.seedDefaultRetention();
+platformLogEngine.enqueue({
+  category: 'system',
+  level: 'INFO',
+  action: 'SERVER_BOOT',
+  message: `MDC Synergy Server started on port ${PORT} (PostgreSQL: ${pgMdcStatus}, Log Engine: ${platformLogEngine.getEngineHealth().storageEngine})`,
+  actor_id: 'system',
+  actor_name: 'MDC Platform Server',
+  actor_role: 'system',
+  metadata: { port: PORT, pgMdcStatus }
+});
+
+const gracefulShutdown = async (signal) => {
+  try {
+    platformLogEngine.enqueue({
+      category: 'system',
+      level: 'INFO',
+      action: 'SERVER_SHUTDOWN',
+      message: `Received ${signal} — flushing pending platform logs before shutdown`,
+      actor_id: 'system',
+      actor_role: 'system'
+    });
+    await platformLogEngine.shutdown();
+  } catch {}
+  process.exit(0);
+};
+process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Workshop Production Server] Listening on http://0.0.0.0:${PORT}`);
