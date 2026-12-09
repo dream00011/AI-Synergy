@@ -109,7 +109,7 @@ export const AdminTokenQuotaPanel: React.FC = () => {
       )
       .join('');
     openPrintableOfficialDocument(
-      'รายงานทบทวนปริมาณการใช้งานโทเคนรายไตรมาส (TOR 4.5.13)',
+      'รายงานทบทวนปริมาณการใช้งานโทเคนรายไตรมาส',
       `<h1>รายงานทบทวนปริมาณการใช้งาน AI Token รายไตรมาส</h1>
       <p style="text-align:center;color:#475569;">${String(rep.torReference || '')} • ศูนย์คุณธรรม (องค์การมหาชน)</p>
       <h2>1. สรุปการใช้งานย้อนหลัง 3 เดือน</h2>
@@ -155,7 +155,7 @@ export const AdminTokenQuotaPanel: React.FC = () => {
             <ShieldAlert size={22} />
             <div>
               <div style={{ fontSize: '14px', fontWeight: 800 }}>
-                แจ้งเตือนโควตา Token ตามเงื่อนไข TOR 4.5.13(3) / 4.5.18
+                แจ้งเตือนโควตา Token ตามนโยบายการบริหารทรัพยากร AI
               </div>
               <div style={{ fontSize: '12.5px' }}>
                 การใช้งานปัจจุบัน {pct}% ({summary.usage.usedTokens.toLocaleString()} / {summary.budget.monthlyTokenLimit.toLocaleString()} tokens) — พยากรณ์สิ้นเดือน {summary.usage.projectedMonthEndTokens.toLocaleString()} tokens
@@ -209,7 +209,7 @@ export const AdminTokenQuotaPanel: React.FC = () => {
         </div>
 
         <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}>
-          <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700 }}>รายงานตามเกณฑ์ TOR 4.5.13(4) & 4.5.18</div>
+          <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700 }}>รายงานสรุปและหนังสือชี้แจงโควตา</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <div style={{ display: 'flex', gap: '6px' }}>
               <button type="button" onClick={() => void handleExportQuarterly(true)} style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px', padding: '7px 8px', borderRadius: '8px', border: '1px solid #bfdbfe', backgroundColor: '#eff6ff', color: '#1d4ed8', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}>
@@ -231,7 +231,7 @@ export const AdminTokenQuotaPanel: React.FC = () => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '7px' }}>
             <Gauge size={16} color="#2563eb" />
-            <span>กำหนดเพดาน Token รายเดือน, สมมติฐาน และ Per-User Rate Limit (TOR 4.5.13)</span>
+            <span>กำหนดเพดาน Token รายเดือน, สมมติฐาน และ Per-User Rate Limit</span>
           </div>
           <button
             type="button"

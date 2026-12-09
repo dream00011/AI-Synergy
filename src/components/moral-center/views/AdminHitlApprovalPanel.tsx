@@ -81,7 +81,7 @@ export const AdminHitlApprovalPanel: React.FC<{ onPendingCountChange?: (cnt: num
         <div>
           <div style={{ fontSize: '15.5px', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ShieldCheck size={18} color="#d97706" />
-            <span>คิวตรวจสอบและอนุมัติผลวิเคราะห์ AI (Human-in-the-Loop : HITL — TOR 4.5.6 & 4.5.16)</span>
+            <span>คิวตรวจสอบและอนุมัติผลวิเคราะห์ AI (Human-in-the-Loop : HITL)</span>
             <span style={{ fontSize: '12px', padding: '2px 9px', borderRadius: '999px', backgroundColor: pendingCount > 0 ? '#fef3c7' : '#ecfdf5', color: pendingCount > 0 ? '#b45309' : '#047857', fontWeight: 800 }}>
               ค้างอนุมัติ {pendingCount} รายการ
             </span>

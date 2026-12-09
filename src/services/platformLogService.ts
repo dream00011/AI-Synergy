@@ -580,7 +580,7 @@ export function initPlatformTelemetry(): void {
             const gwJson = await gwRes.json().catch(() => null);
             if (gwRes.status === 429) {
               return new Response(
-                JSON.stringify({ error: { message: gwJson?.error || 'Rate limit exceeded (TOR 4.5.13)' } }),
+                JSON.stringify({ error: { message: gwJson?.error || 'Rate limit exceeded' } }),
                 { status: 429, statusText: 'Too Many Requests', headers: { 'Content-Type': 'application/json', 'X-MDC-AI-Gateway': 'true' } }
               );
             }

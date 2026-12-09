@@ -232,7 +232,7 @@ export const MonitorPage: React.FC = () => {
         <div style={{ background: '#fff', borderRadius: '12px', padding: '24px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-            <h1 style={{ margin: 0, fontSize: '24px', color: '#0f172a' }}>ระบบติดตามข้อมูล TOR ทั่วประเทศ (TOR Data Monitor Nationwide)</h1>
+            <h1 style={{ margin: 0, fontSize: '24px', color: '#0f172a' }}>ระบบติดตามข้อมูลโครงการคุณธรรมทั่วประเทศ (Moral Project Data Monitor Nationwide)</h1>
             
             <div style={{ display: 'flex', gap: '12px' }}>
               <button 
@@ -301,7 +301,7 @@ export const MonitorPage: React.FC = () => {
               <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 10, borderBottom: '1px solid #e2e8f0' }}>
                 <tr>
                   <th style={{ padding: '16px 24px', textAlign: 'left', width: '40px' }}><input type="checkbox" defaultChecked /></th>
-                  <th style={{ padding: '16px 12px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>ชื่อโครงการ TOR</th>
+                  <th style={{ padding: '16px 12px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>ชื่อโครงการคุณธรรม</th>
                   <th style={{ padding: '16px 12px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>หน่วยงานเจ้าของ</th>
                   <th style={{ padding: '16px 12px', textAlign: 'center', color: '#475569', fontWeight: 600 }}>กระบวนการข้อมูล</th>
                   <th style={{ padding: '16px 12px', textAlign: 'center', color: '#475569', fontWeight: 600 }}>ผลลัพธ์</th>

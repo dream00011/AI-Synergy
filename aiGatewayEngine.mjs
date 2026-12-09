@@ -190,7 +190,7 @@ export const DEFAULT_TOKEN_ASSUMPTIONS = {
   scheduledAgentRunsPerMonth: 180,
   safetyBufferPercent: 20,
   primaryModels: 'Gemini 2.0 Flash (Fast), GPT-4o-mini (Standard), Claude 3.5 Sonnet (Reasoning)',
-  estimatedCostNote: 'อยู่ภายใต้ความรับผิดชอบของผู้รับจ้างตลอดระยะเวลาสัญญา (TOR 4.5.13 & 4.5.18)'
+  estimatedCostNote: 'อยู่ภายใต้ความรับผิดชอบของผู้ให้บริการตลอดระยะเวลาโครงการ'
 };
 
 function currentMonthKey(date = new Date()) {
@@ -478,6 +478,9 @@ export function createAiGatewayEngine({
     let assumptions = { ...DEFAULT_TOKEN_ASSUMPTIONS };
     try {
       if (row?.assumptions_json) assumptions = { ...assumptions, ...JSON.parse(row.assumptions_json) };
+      if (typeof assumptions.estimatedCostNote === 'string' && /\bTOR\b/i.test(assumptions.estimatedCostNote)) {
+        assumptions.estimatedCostNote = DEFAULT_TOKEN_ASSUMPTIONS.estimatedCostNote;
+      }
     } catch {}
 
     return {
@@ -726,7 +729,7 @@ export function createAiGatewayEngine({
       if (typeof sendAdminAlertNotification === 'function') {
         void sendAdminAlertNotification(
           `⚠️ [MDC AI Quota Alert] การใช้ Token ถึง ${summary.usage.usagePct}% ของโควตาเดือน ${mKey}`,
-          `ใช้ไปแล้ว: ${summary.usage.usedTokens.toLocaleString()} / ${summary.budget.monthlyTokenLimit.toLocaleString()} tokens\nแนวทางแนะนำ (TOR 4.5.13): ปรับงานทั่วไปเป็น Fast Model, เปิด Cache TTL และจัดลำดับความสำคัญงานนโยบาย`
+          `ใช้ไปแล้ว: ${summary.usage.usedTokens.toLocaleString()} / ${summary.budget.monthlyTokenLimit.toLocaleString()} tokens\nแนวทางแนะนำ: ปรับงานทั่วไปเป็น Fast Model, เปิด Cache TTL และจัดลำดับความสำคัญงานนโยบาย`
         ).catch(() => {});
       }
     }
@@ -742,7 +745,7 @@ export function createAiGatewayEngine({
         category: 'ai',
         level: 'WARN',
         action: 'TOKEN_QUOTA_15D_FORECAST_ALERT',
-        message: `⚠️ พยากรณ์อัตราใช้ Token เดือน ${mKey} มีแนวโน้มเกินโควตา (คาดสิ้นเดือน ${summary.usage.projectedMonthEndTokens.toLocaleString()} tokens) — ควรจัดทำหนังสือชี้แจงคณะกรรมการฯ ล่วงหน้า 15 วันตาม TOR 4.5.18`,
+        message: `⚠️ พยากรณ์อัตราใช้ Token เดือน ${mKey} มีแนวโน้มเกินโควตา (คาดสิ้นเดือน ${summary.usage.projectedMonthEndTokens.toLocaleString()} tokens) — ควรจัดทำหนังสือชี้แจงคณะกรรมการฯ ล่วงหน้า 15 วัน`,
         actor_id: 'system',
         actor_role: 'system',
         metadata: summary.usage
@@ -1173,7 +1176,7 @@ export function createAiGatewayEngine({
 
     return {
       generatedAt: now.toISOString(),
-      torReference: 'TOR ข้อ 4.5.13 (4) — รายงานทบทวนปริมาณการใช้งานโทเคนรายไตรมาส',
+      torReference: 'รายงานทบทวนปริมาณการใช้งานโทเคนรายไตรมาส',
       quarterMonths: months.map((m) => ({
         monthKey: m.usage.monthKey,
         monthlyLimit: m.budget.monthlyTokenLimit,
@@ -1201,7 +1204,7 @@ export function createAiGatewayEngine({
     const todayTh = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
     return {
       generatedAt: new Date().toISOString(),
-      torReference: 'TOR ข้อ 4.5.18 — หนังสือชี้แจงล่วงหน้าไม่น้อยกว่า 15 วันกรณีแนวโน้มการใช้งานเกินโควตา',
+      torReference: 'หนังสือชี้แจงล่วงหน้าไม่น้อยกว่า 15 วันกรณีแนวโน้มการใช้งานเกินโควตา',
       documentTitle: `หนังสือชี้แจงและขอพิจารณาแนวทางการบริหารโควตา AI Token (ประจำเดือน ${mKey})`,
       dateText: todayTh,
       toRecipient: 'คณะกรรมการตรวจรับพัสดุ โครงการพัฒนาระบบศูนย์กลางข้อมูลสารสนเทศดิจิทัลด้านคุณธรรม (Moral Data Center: MDC) ระยะที่ 3',
@@ -1210,7 +1213,7 @@ export function createAiGatewayEngine({
       bodyParagraphs: [
         `ตามที่ผู้รับจ้างได้ให้บริการระบบประมวลผลและวิเคราะห์ข้อมูลด้วยปัญญาประดิษฐ์ (AI-Centric Data Analysis & Agentic AI) ภายใต้โควตาประจำเดือน ${mKey} จำนวน ${summary.budget.monthlyTokenLimit.toLocaleString()} โทเคน`,
         `จากการติดตามอัตราการใช้งานจริง (Burn-Rate Monitoring) ณ วันที่ ${todayTh} พบว่ามีการใช้งานสะสมแล้วจำนวน ${summary.usage.usedTokens.toLocaleString()} โทเคน (คิดเป็นร้อยละ ${summary.usage.usagePct}) อัตราเฉลี่ย ${summary.usage.dailyBurnRate.toLocaleString()} โทเคน/วัน และพยากรณ์ปริมาณการใช้งานสิ้นเดือนที่ ${summary.usage.projectedMonthEndTokens.toLocaleString()} โทเคน`,
-        `ผู้รับจ้างจึงขอเรียนชี้แจงล่วงหน้าไม่น้อยกว่า 15 วัน ตามเงื่อนไข TOR ข้อ 4.5.18 พร้อมเสนอแนวทางบริหารจัดการร่วมกัน ได้แก่ (1) ปรับจัดลำดับความสำคัญงานวิเคราะห์นโยบายเร่งด่วน (2) เพิ่มสัดส่วนการใช้ Fast Model และระบบ Caching สำหรับคำขอซ้ำ และ (3) พิจารณาปรับสมมติฐานโควตาให้สอดคล้องกับปริมาณผู้ใช้งานจริง`
+        `ผู้รับจ้างจึงขอเรียนชี้แจงล่วงหน้าไม่น้อยกว่า 15 วัน พร้อมเสนอแนวทางบริหารจัดการร่วมกัน ได้แก่ (1) ปรับจัดลำดับความสำคัญงานวิเคราะห์นโยบายเร่งด่วน (2) เพิ่มสัดส่วนการใช้ Fast Model และระบบ Caching สำหรับคำขอซ้ำ และ (3) พิจารณาปรับสมมติฐานโควตาให้สอดคล้องกับปริมาณผู้ใช้งานจริง`
       ]
     };
   }

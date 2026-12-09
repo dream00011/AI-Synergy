@@ -58,17 +58,17 @@ const PHRASE_DICTIONARY: Array<{ th: string; en: string; zh: string }> = [
     zh: '使用 NLP 智能体分析文本/投诉/政府网址'
   },
   {
-    th: 'คิวตรวจสอบและอนุมัติผลวิเคราะห์ AI (Human-in-the-Loop : HITL — TOR 4.5.6 & 4.5.16)',
+    th: 'คิวตรวจสอบและอนุมัติผลวิเคราะห์ AI (Human-in-the-Loop : HITL)',
     en: 'AI Analysis Human-in-the-Loop (HITL) Approval Queue',
     zh: 'AI 分析人工审核批准队列 (HITL)'
   },
   {
-    th: 'กำหนดเพดาน Token รายเดือน, สมมติฐาน และ Per-User Rate Limit (TOR 4.5.13)',
+    th: 'กำหนดเพดาน Token รายเดือน, สมมติฐาน และ Per-User Rate Limit',
     en: 'Monthly Token Quota, Assumptions & Per-User Rate Limits',
     zh: '月度令牌配额、假设与用户速率限制'
   },
   {
-    th: 'ตั้งค่าบทบาท สิทธิ์เครื่องมือ และขอบเขตข้อมูล (TOR 4.5.14 & 4.5.17)',
+    th: 'ตั้งค่าบทบาท สิทธิ์เครื่องมือ และขอบเขตข้อมูล',
     en: 'Agent Role, Tool Permissions & Data Scope Configuration',
     zh: '智能体角色、工具权限与数据范围配置'
   },

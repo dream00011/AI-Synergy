@@ -259,7 +259,7 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
             <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
                 <div>
-                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>ตั้งค่าบทบาท สิทธิ์เครื่องมือ และขอบเขตข้อมูล (TOR 4.5.14 & 4.5.17)</div>
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>ตั้งค่าบทบาท สิทธิ์เครื่องมือ และขอบเขตข้อมูล</div>
                   <div style={{ fontSize: '11.5px', color: '#64748b', fontFamily: 'monospace' }}>Agent ID: {draft.id}</div>
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -324,7 +324,7 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
               <div style={{ marginBottom: '12px' }}>
                 <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <Wrench size={13} color="#7c3aed" />
-                  <span>เครื่องมือที่อนุญาตให้ Agent เรียกใช้ (Function Calling Tools — TOR 4.5.14):</span>
+                  <span>เครื่องมือที่อนุญาตให้ Agent เรียกใช้ (Function Calling Tools):</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '6px' }}>
                   {toolCatalog.map((t) => {
@@ -364,7 +364,7 @@ export const AdminAgentManagementPanel: React.FC<{ onHitlQueued?: () => void }> 
                     <input type="checkbox" checked={Boolean(draft.requireHitl)} onChange={(e) => setDraft({ ...draft, requireHitl: e.target.checked })} />
                     <div>
                       <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#92400e' }}>บังคับส่งเข้าคิวอนุมัติ HITL (Pending Approval)</div>
-                      <div style={{ fontSize: '11px', color: '#b45309' }}>เจ้าหน้าที่ต้องตรวจสอบ/อนุมัติก่อนเผยแพร่ (TOR 4.5.6 & 4.5.16)</div>
+                      <div style={{ fontSize: '11px', color: '#b45309' }}>เจ้าหน้าที่ต้องตรวจสอบ/อนุมัติก่อนเผยแพร่สู่สาธารณะ</div>
                     </div>
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', cursor: 'pointer' }}>

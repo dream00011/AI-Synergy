@@ -1580,7 +1580,7 @@ export const AdminSystemLogsView: React.FC = () => {
                           <div style={{ fontSize: '13px', fontWeight: 700, color: '#5b21b6', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                               <Sparkles size={15} />
-                              <span>AI Telemetry & Governance (TOR 4.5.7 / 4.5.12)</span>
+                              <span>AI Telemetry & Governance</span>
                             </span>
                             <span style={{ display: 'inline-flex', gap: '6px' }}>
                               {noTraining && (

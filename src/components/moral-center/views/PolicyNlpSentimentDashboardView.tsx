@@ -202,7 +202,7 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
         activePillar="policy-nlp-sentiment"
         onNavigatePillar={(p) => onNavigatePage?.(p)}
         defaultTitle="ศูนย์วิเคราะห์สัญญาณสังคมและความพึงพอใจ (NLP Sentiment & Severity Hub)"
-        defaultSubtitle="จำแนกความรู้สึก บวก/ลบ/เป็นกลาง พร้อมระดับความรุนแรง 1–5 จากข้อร้องเรียน ข่าวสาร ข้อเสนอแนะ เว็บราชการ และ SocialEye (TOR 4.5.5)"
+        defaultSubtitle="จำแนกความรู้สึก บวก/ลบ/เป็นกลาง พร้อมระดับความรุนแรง 1–5 จากข้อร้องเรียน ข่าวสาร ข้อเสนอแนะ เว็บราชการ และ SocialEye"
       />
 
       <div style={{ maxWidth: '1460px', margin: '0 auto', padding: '18px 24px 0' }}>
@@ -224,7 +224,7 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '999px', backgroundColor: 'rgba(255,255,255,0.16)', border: '1px solid rgba(255,255,255,0.28)' }}>
-                TOR 4.5.5 • NLP Classification, Summarization & Severity 1–5
+                NLP Classification, Summarization & Severity 1–5
               </span>
               <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '999px', backgroundColor: 'rgba(16,185,129,0.25)', border: '1px solid rgba(16,185,129,0.45)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                 <ShieldCheck size={12} /> HITL Verified Feed
@@ -427,7 +427,7 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
               </button>
             </div>
             <div style={{ fontSize: '11px', color: '#64748b' }}>
-              * หากความรุนแรง ≥ 4 ระบบจะส่งเข้า <strong>คิวรออนุมัติ HITL</strong> อัตโนมัติ (TOR 4.5.16)
+              * หากความรุนแรง ≥ 4 ระบบจะส่งเข้า <strong>คิวรออนุมัติ HITL</strong> อัตโนมัติก่อนเผยแพร่
             </div>
             {batchFeedback && (
               <div style={{ fontSize: '12px', color: '#047857', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', padding: '8px 10px', borderRadius: '8px', fontWeight: 700 }}>
@@ -545,7 +545,7 @@ export const PolicyNlpSentimentDashboardView: React.FC<PolicyNlpSentimentDashboa
 
                     {showReason && (
                       <div style={{ marginTop: '10px', padding: '10px 12px', borderRadius: '9px', backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', fontSize: '12px', color: '#0c4a6e' }}>
-                        <div><strong>เหตุผลการวิเคราะห์ (Explainability — TOR 4.5.7):</strong> {item.reasoning_text}</div>
+                        <div><strong>เหตุผลการวิเคราะห์ (Explainability):</strong> {item.reasoning_text}</div>
                         <div style={{ marginTop: '4px' }}>
                           <strong>แหล่งที่มา:</strong> {item.source_name}
                           {item.source_url ? ` (${item.source_url})` : ''} • <strong>คะแนนความพึงพอใจ:</strong> {item.satisfaction_score}/100

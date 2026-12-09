@@ -769,7 +769,7 @@ export function createAgenticOrchestrator({
       reasoningSteps.push({
         step: reasoningSteps.length + 1,
         phase: 'hitl_gate',
-        detail: `ส่งผลลัพธ์เข้าคิวรออนุมัติโดยเจ้าหน้าที่ (HITL ID: ${hitlItemId}) ตาม TOR 4.5.6 & 4.5.16`
+        detail: `ส่งผลลัพธ์เข้าคิวรออนุมัติโดยเจ้าหน้าที่ (HITL ID: ${hitlItemId})`
       });
     }
 

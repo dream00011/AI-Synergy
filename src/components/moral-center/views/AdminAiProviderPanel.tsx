@@ -114,7 +114,7 @@ export const AdminAiProviderPanel: React.FC = () => {
           </div>
           <div>
             <div style={{ fontSize: '15px', fontWeight: 800, color: '#065f46' }}>
-              Multi-Provider AI Gateway (No Vendor Lock-in) & No-Training Enforcement (TOR 4.5.11 & 4.5.12)
+              Multi-Provider AI Gateway (No Vendor Lock-in) & No-Training Enforcement
             </div>
             <div style={{ fontSize: '12.5px', color: '#334155', marginTop: '3px', lineHeight: 1.5 }}>
               สลับผู้ให้บริการ Foundation Model ได้อิสระ (OpenRouter / OpenAI / Azure OpenAI / Google Gemini / Self-Hosted Ollama-vLLM)
@@ -243,7 +243,7 @@ export const AdminAiProviderPanel: React.FC = () => {
         <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '18px' }}>
           <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '7px' }}>
             <Layers size={16} color="#7c3aed" />
-            <span>2. Model Routing ตามความซับซ้อนของงาน (TOR 4.5.13)</span>
+            <span>2. Model Routing ตามความซับซ้อนของงาน</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div>

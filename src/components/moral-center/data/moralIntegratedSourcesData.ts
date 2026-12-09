@@ -729,7 +729,7 @@ export const INTEGRATED_DATASETS_MASTER: Record<string, IntegratedDatasetInfo> =
     agencyName: 'ศูนย์คุณธรรม (องค์การมหาชน)',
     agencyTag: 'ศคธ. Open Data',
     datasetTitle: 'ชุดข้อมูลเปิดด้านคุณธรรม 18 รายการ ตามมาตรฐาน DGA',
-    description: 'บัญชีชุดข้อมูลเปิด (Open Data Catalog) ครบทั้ง 18 ชุดข้อมูลตามข้อกำหนด TOR พร้อม API ให้บริการ',
+    description: 'บัญชีชุดข้อมูลเปิด (Open Data Catalog) ครบทั้ง 18 ชุดข้อมูลตามมาตรฐานข้อมูลเปิดภาครัฐ พร้อม API ให้บริการ',
     category: 'คลังข้อมูลเปิดแห่งชาติ',
     format: 'JSON',
     portalUrl: 'https://moralcenter.or.th/opendata',
