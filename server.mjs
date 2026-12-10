@@ -27,6 +27,7 @@ import {
   createAiGatewayEngine
 } from './aiGatewayEngine.mjs';
 import { createAgenticOrchestrator } from './agenticOrchestrator.mjs';
+import { createUnstructuredTransformEngine } from './unstructuredTransformEngine.mjs';
 
 let pgPool = null;
 let pgMdcPool = null;
@@ -994,6 +995,13 @@ const agenticOrchestrator = createAgenticOrchestrator({
   sqliteDb: db,
   aiGatewayEngine,
   platformLogEngine
+});
+
+const unstructuredTransformEngine = createUnstructuredTransformEngine({
+  aiGatewayEngine,
+  platformLogEngine,
+  cwd: process.cwd(),
+  distDir: path.resolve(process.cwd(), 'dist')
 });
 
 const readJsonBody = (req) =>
@@ -6369,6 +6377,16 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/logs/ingest' || pathname.startsWith('/api/admin/logs')) {
       const handled = await platformLogEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+      if (handled) return;
+    }
+
+    if (
+      pathname === '/api/ai/unstructured-to-table' ||
+      pathname === '/api/duckdb/tables/register' ||
+      pathname === '/api/duckdb/tables' ||
+      pathname === '/api/duckdb/table'
+    ) {
+      const handled = await unstructuredTransformEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
       if (handled) return;
     }
 

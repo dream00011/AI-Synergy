@@ -152,6 +152,11 @@ import {
 import { SixStepUploadPipelineCard } from '../components/SixStepUploadPipelineCard';
 import { MdcCoreTopicFormCard, renderMdcTopicIcon } from '../components/MdcCoreTopicFormCard';
 import { ExternalAgencyFormCard } from '../components/ExternalAgencyFormCard';
+import {
+  UnstructuredImportPanel,
+  type UnstructuredTransformPayload
+} from '../components/UnstructuredImportPanel';
+import { registerDuckDbAnalyticalTable } from '../data/unstructuredTransformService';
 import { SynergyCompatibilityStepsPanel } from '../components/SynergyCompatibilityStepsPanel';
 import { SynergyAnalysisSummaryCard } from '../components/SynergyAnalysisSummaryCard';
 import { GeneratedSynergyDashboardView } from '../components/GeneratedSynergyDashboardView';
@@ -426,8 +431,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     totalRows: 0
   });
 
-  // Drill-down Import Action Bar Drawer: 'none' | 'file' | 'api' | 'mdc_file'
-  const [importDrawer, setImportDrawer] = useState<'none' | 'file' | 'api' | 'mdc_file'>('none');
+  // Drill-down Import Action Bar Drawer: 'none' | 'file' | 'api' | 'mdc_file' | 'mdc_unstructured' | 'unstructured'
+  const [importDrawer, setImportDrawer] = useState<'none' | 'file' | 'api' | 'mdc_file' | 'mdc_unstructured' | 'unstructured'>('none');
+  const [unstructuredMeta, setUnstructuredMeta] = useState<{
+    duckdbTableName: string;
+    prompt: string;
+    columns: Array<{ name: string; type: 'VARCHAR' | 'BIGINT' | 'DOUBLE' | 'DATE' }>;
+    sourceFiles: string[];
+    extractionNotes: string;
+    confidenceScore: number;
+    modelUsed: string;
+  } | null>(null);
 
   // Interactive 6-Step Data Preparation & Cleansing Progress Bar + Live Log State
   const [isCleansingAnimating, setIsCleansingAnimating] = useState<boolean>(false);
@@ -1807,8 +1821,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     showToast(`🗑️ ลบหน่วยงาน "${agencyRecord.name}" เรียบร้อยแล้ว`);
   };
 
-  // Quick-open External Import Drawer (File or API) pre-targeted to a specific Agency
-  const handleOpenExternalImportForAgency = (agencyName: string, website: string, drawerMode: 'file' | 'api') => {
+  // Quick-open External Import Drawer (File, Unstructured AI, or API) pre-targeted to a specific Agency
+  const handleOpenExternalImportForAgency = (agencyName: string, website: string, drawerMode: 'file' | 'api' | 'unstructured') => {
     setPoolViewSection('external');
     setIsAgencyEditorOpen(false);
     setEditingExternalAgency(null);
@@ -2002,11 +2016,11 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   };
 
   // Quick-open Import Drawer pre-targeted to a specific MDC Core Topic
-  const handleOpenMdcImportForTopic = (topicId: string) => {
+  const handleOpenMdcImportForTopic = (topicId: string, drawerMode: 'mdc_file' | 'mdc_unstructured' = 'mdc_file') => {
     setPoolViewSection('mdc_core');
     setIsTopicEditorOpen(false);
     setEditingMdcTopic(null);
-    setImportDrawer('mdc_file');
+    setImportDrawer(drawerMode);
     setImportMeta((prev) => ({
       ...prev,
       targetDomain: topicId,
@@ -2373,7 +2387,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
     const dsName = importMeta.datasetName.trim() || uploadedFileName.replace(/\.[^/.]+$/, '') || 'ชุดข้อมูลนำเข้า';
     const agencyLabel =
       importMeta.sourceAgency.trim() ||
-      (importDrawer === 'mdc_file' ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานภายนอก');
+      (importDrawer === 'mdc_file' || importDrawer === 'mdc_unstructured' ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : 'หน่วยงานภายนอก');
 
     // Run real 6-step engine immediately so every step's progress, metrics, and log lines are 100% real
     const fullReport = runSixStepDataPrepPipeline(
@@ -2482,7 +2496,8 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
   const handleSaveCleansedToPool = async () => {
     if (!uploadedRawData) return;
 
-    const isMdc = poolViewSection === 'mdc_core' || importDrawer === 'mdc_file';
+    const isMdc = poolViewSection === 'mdc_core' || importDrawer === 'mdc_file' || importDrawer === 'mdc_unstructured';
+    const isUnstructured = importDrawer === 'mdc_unstructured' || importDrawer === 'unstructured' || Boolean(unstructuredMeta);
     if (!importMeta.sourceAgency.trim()) {
       alert(
         isMdc
@@ -2517,27 +2532,64 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       );
     }
 
+    const safeDuckTableId = isUnstructured && unstructuredMeta?.duckdbTableName
+      ? unstructuredMeta.duckdbTableName
+      : isMdc
+        ? `mdc_custom_${Date.now()}`
+        : `ext_${Date.now()}`;
+
     const newDs = {
-      id: isMdc ? `mdc_custom_${Date.now()}` : `ext_${Date.now()}`,
+      id: safeDuckTableId,
       name: dsName,
       category: isMdc ? 'mdc_core' : 'external_agency',
       domainId: isMdc ? importMeta.targetDomain : 'unassigned',
       synergyDomains: isMdc ? undefined : [],
-      sourceType: 'CSV/Excel',
+      sourceType: isUnstructured ? 'AI Unstructured (DuckDB)' : 'CSV/Excel',
       sourceAgency: importMeta.sourceAgency.trim() || (isMdc ? 'ศูนย์คุณธรรม (องค์การมหาชน)' : ''),
       sourceWebsite: isMdc ? 'https://moralcenter.or.th' : (importMeta.sourceWebsite.trim() || ''),
       rowCount: dataToSave.length,
       columnCount: Object.keys(dataToSave[0] || {}).length,
-      columns: Object.keys(dataToSave[0] || {}).map((k) => ({
-        name: k,
-        type: typeof dataToSave[0][k]
-      })),
+      columns: Object.keys(dataToSave[0] || {}).map((k) => {
+        const duckCol = unstructuredMeta?.columns.find((c) => c.name === k);
+        return {
+          name: k,
+          type: duckCol?.type || typeof dataToSave[0][k]
+        };
+      }),
       rawData: uploadedRawData,
       cleansedData: isCleaned ? dataToSave : [],
       qualityProfile: finalQualityProfile,
       isCleansed: Boolean(isCleaned),
       isReadyForSynergy: Boolean(isCleaned && cleansingResult && cleansingResult.healthMetrics.completenessRate >= 70)
     };
+
+    // If created from Unstructured AI Transform, register as a persistent DuckDB Analytical Table too!
+    let duckDbRegisteredName = '';
+    if (isUnstructured) {
+      try {
+        const duckRes = await registerDuckDbAnalyticalTable({
+          tableName: safeDuckTableId,
+          displayName: dsName,
+          scope: isMdc ? 'mdc_core' : 'external_agency',
+          domainId: newDs.domainId,
+          sourceAgency: newDs.sourceAgency,
+          sourceUrl: newDs.sourceWebsite,
+          description:
+            unstructuredMeta?.extractionNotes ||
+            `ตาราง DuckDB ที่แปลงจาก Unstructured Data ด้วย AI (${newDs.sourceAgency})`,
+          columns: newDs.columns,
+          rows: dataToSave,
+          extractionPrompt: unstructuredMeta?.prompt || '',
+          sourceFiles: unstructuredMeta?.sourceFiles || (uploadedFileName ? [uploadedFileName] : [])
+        });
+        if (duckRes.ok && duckRes.tableName) {
+          duckDbRegisteredName = duckRes.tableName;
+          newDs.id = duckRes.tableName;
+        }
+      } catch (duckErr) {
+        console.warn('registerDuckDbAnalyticalTable warning:', duckErr);
+      }
+    }
 
     const ok = await saveCentralDatasetToApi(newDs);
     if (ok) {
@@ -2551,11 +2603,16 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
       }
       await loadPoolData();
       showToast(
-        newDs.isReadyForSynergy
-          ? `💾 บันทึกชุดข้อมูล "${dsName}" เข้าคลังข้อมูลพร้อมสถานะ Ready for Synergy สำเร็จ!`
-          : `📥 บันทึกชุดข้อมูลดิบ "${dsName}" เรียบร้อยแล้ว (สามารถกด Clean 6 ขั้นตอนได้ทุกเมื่อ)`
+        isUnstructured
+          ? newDs.isReadyForSynergy
+            ? `🦆 บันทึกตาราง DuckDB "${duckDbRegisteredName || newDs.id}" เข้าหน่วยงาน "${newDs.sourceAgency}" พร้อมสถานะ Ready for Synergy สำเร็จ!`
+            : `🦆 บันทึกตาราง DuckDB "${duckDbRegisteredName || newDs.id}" (รอ Clean 6 ขั้นตอน) เข้าหน่วยงาน "${newDs.sourceAgency}" เรียบร้อยแล้ว`
+          : newDs.isReadyForSynergy
+            ? `💾 บันทึกชุดข้อมูล "${dsName}" เข้าคลังข้อมูลพร้อมสถานะ Ready for Synergy สำเร็จ!`
+            : `📥 บันทึกชุดข้อมูลดิบ "${dsName}" เรียบร้อยแล้ว (สามารถกด Clean 6 ขั้นตอนได้ทุกเมื่อ)`
       );
       setImportDrawer('none');
+      setUnstructuredMeta(null);
       setUploadedRawData(null); setUploadedParseInfo(null);
       setUploadOutlierActions({});
       setCleansingResult(null);
@@ -4018,6 +4075,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               onClick={() => {
                                 setIsTopicEditorOpen(false);
                                 setEditingMdcTopic(null);
+                                setUnstructuredMeta(null);
                                 setImportDrawer(importDrawer === 'mdc_file' ? 'none' : 'mdc_file');
                                 if (importDrawer !== 'mdc_file') {
                                   setImportMeta((prev) => ({
@@ -4047,6 +4105,45 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV/JSON)</span>
                               {importDrawer === 'mdc_file' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
+
+                            <button
+                              onClick={() => {
+                                setIsTopicEditorOpen(false);
+                                setEditingMdcTopic(null);
+                                setUploadedRawData(null);
+                                setUploadedParseInfo(null);
+                                setCleansingResult(null);
+                                setSixStepReport(null);
+                                setUnstructuredMeta(null);
+                                setImportDrawer(importDrawer === 'mdc_unstructured' ? 'none' : 'mdc_unstructured');
+                                if (importDrawer !== 'mdc_unstructured') {
+                                  setImportMeta((prev) => ({
+                                    ...prev,
+                                    sourceAgency: 'ศูนย์คุณธรรม (องค์การมหาชน)',
+                                    sourceWebsite: 'https://moralcenter.or.th'
+                                  }));
+                                }
+                              }}
+                              style={{
+                                padding: '9px 18px',
+                                borderRadius: '10px',
+                                border: importDrawer === 'mdc_unstructured' ? '2px solid #4f46e5' : '1.5px solid #c7d2fe',
+                                background: importDrawer === 'mdc_unstructured' ? 'linear-gradient(135deg, #4f46e5, #7c3aed)' : '#eef2ff',
+                                color: importDrawer === 'mdc_unstructured' ? '#ffffff' : '#4338ca',
+                                fontWeight: 700,
+                                fontSize: '12px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                boxShadow: importDrawer === 'mdc_unstructured' ? '0 4px 12px rgba(79,70,229,0.3)' : 'none',
+                                transition: 'all 0.2s ease'
+                              }}
+                            >
+                              <Sparkles size={15} />
+                              <span>✨ นำเข้า Unstructured Data (รูปภาพ / PDF → ตาราง AI)</span>
+                              {importDrawer === 'mdc_unstructured' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            </button>
                           </div>
                         </>
                       ) : (
@@ -4059,9 +4156,12 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               เลือกช่องทางการนำเข้าและเตรียมความพร้อมข้อมูลจากหน่วยงานพันธมิตร
                             </span>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                             <button
-                              onClick={() => setImportDrawer(importDrawer === 'file' ? 'none' : 'file')}
+                              onClick={() => {
+                                setUnstructuredMeta(null);
+                                setImportDrawer(importDrawer === 'file' ? 'none' : 'file');
+                              }}
                               style={{
                                 padding: '9px 18px',
                                 borderRadius: '10px',
@@ -4081,6 +4181,43 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               <FileSpreadsheet size={15} />
                               <span>📂 นำเข้าชุด File ข้อมูล (Excel/CSV/JSON)</span>
                               {importDrawer === 'file' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setUploadedRawData(null);
+                                setUploadedParseInfo(null);
+                                setCleansingResult(null);
+                                setSixStepReport(null);
+                                setUnstructuredMeta(null);
+                                if (importMeta.sourceAgency === 'ศูนย์คุณธรรม (องค์การมหาชน)' || importMeta.sourceWebsite === 'https://moralcenter.or.th') {
+                                  setImportMeta((prev) => ({
+                                    ...prev,
+                                    sourceAgency: prev.sourceAgency === 'ศูนย์คุณธรรม (องค์การมหาชน)' ? '' : prev.sourceAgency,
+                                    sourceWebsite: prev.sourceWebsite === 'https://moralcenter.or.th' ? '' : prev.sourceWebsite
+                                  }));
+                                }
+                                setImportDrawer(importDrawer === 'unstructured' ? 'none' : 'unstructured');
+                              }}
+                              style={{
+                                padding: '9px 18px',
+                                borderRadius: '10px',
+                                border: importDrawer === 'unstructured' ? '2px solid #7c3aed' : '1.5px solid #ddd6fe',
+                                background: importDrawer === 'unstructured' ? 'linear-gradient(135deg, #7c3aed, #6d28d9)' : '#f5f3ff',
+                                color: importDrawer === 'unstructured' ? '#ffffff' : '#6d28d9',
+                                fontWeight: 700,
+                                fontSize: '12px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                boxShadow: importDrawer === 'unstructured' ? '0 4px 12px rgba(124,58,237,0.3)' : 'none',
+                                transition: 'all 0.2s ease'
+                              }}
+                            >
+                              <Sparkles size={15} />
+                              <span>✨ นำเข้า Unstructured Data (รูปภาพ / PDF → ตาราง AI)</span>
+                              {importDrawer === 'unstructured' ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                             </button>
 
                             <button
@@ -4130,14 +4267,17 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                   {/* =================================================================
                       CONTEXTUAL INGESTION DRAWER (DRAG & DROP, RAW PREVIEW, PROGRESS, DUAL TABLE)
                   ================================================================= */}
-                  {(importDrawer === 'mdc_file' || importDrawer === 'file') && (
+                  {(importDrawer === 'mdc_file' || importDrawer === 'file' || importDrawer === 'mdc_unstructured' || importDrawer === 'unstructured') && (() => {
+                    const isMdcImport = importDrawer === 'mdc_file' || importDrawer === 'mdc_unstructured';
+                    const isUnstructuredDrawer = importDrawer === 'mdc_unstructured' || importDrawer === 'unstructured';
+                    return (
                     <div
                       style={{
                         background: '#ffffff',
                         borderRadius: '20px',
-                        border: '2px solid #0284c7',
+                        border: isUnstructuredDrawer ? '2px solid #7c3aed' : '2px solid #0284c7',
                         padding: '24px',
-                        boxShadow: '0 8px 30px rgba(2, 132, 199, 0.12)',
+                        boxShadow: isUnstructuredDrawer ? '0 8px 30px rgba(124, 58, 237, 0.14)' : '0 8px 30px rgba(2, 132, 199, 0.12)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '20px'
@@ -4146,15 +4286,23 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       {/* Drawer Header */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '14px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: importDrawer === 'mdc_file' ? '#dbeafe' : '#d1fae5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {importDrawer === 'mdc_file' ? <Building2 size={20} color="#1d4ed8" /> : <Globe size={20} color="#059669" />}
+                          <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: isUnstructuredDrawer ? '#ede9fe' : isMdcImport ? '#dbeafe' : '#d1fae5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {isUnstructuredDrawer ? <Sparkles size={20} color="#7c3aed" /> : isMdcImport ? <Building2 size={20} color="#1d4ed8" /> : <Globe size={20} color="#059669" />}
                           </div>
                           <div>
                             <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                              {importDrawer === 'mdc_file' ? '🏛️ นำเข้าชุดข้อมูลของศูนย์คุณธรรม (MDC Core Data Ingestion)' : '📂 นำเข้าชุด File ข้อมูลภายนอก (External File Ingestion)'}
+                              {isUnstructuredDrawer
+                                ? isMdcImport
+                                  ? '✨ นำเข้า Unstructured Data ศูนย์คุณธรรม → แปลงเป็นตาราง DuckDB ด้วย AI'
+                                  : '✨ นำเข้า Unstructured Data หน่วยงานภายนอก → แปลงเป็นตาราง DuckDB ด้วย AI'
+                                : isMdcImport
+                                  ? '🏛️ นำเข้าชุดข้อมูลของศูนย์คุณธรรม (MDC Core Data Ingestion)'
+                                  : '📂 นำเข้าชุด File ข้อมูลภายนอก (External File Ingestion)'}
                             </h4>
                             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
-                              รองรับไฟล์ Excel (.xlsx, .xls), CSV และ JSON (.json) พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ และเตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน
+                              {isUnstructuredDrawer
+                                ? 'อัปโหลดรูปภาพ (PNG/JPG/WEBP), PDF, Word (.docx) หรือ TXT แล้วพิมพ์ Prompt กำหนดตารางและฟิลด์ → AI แปลงเป็นตาราง DuckDB → ตรวจสอบคุณภาพ & Clean 6 ขั้นตอน → พร้อมเชื่อมโยง Synergy'
+                                : 'รองรับไฟล์ Excel (.xlsx, .xls), CSV และ JSON (.json) พร้อมพื้นที่ลากวาง (Drag & Drop), แสดงตารางข้อมูลดิบ และเตรียมข้อมูล 6 ขั้นตอนเต็มรูปแบบ พร้อม Progress รายขั้นตอน'}
                             </p>
                           </div>
                         </div>
@@ -4162,6 +4310,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         <button
                           onClick={() => {
                             setImportDrawer('none');
+                            setUnstructuredMeta(null);
                             setUploadedRawData(null); setUploadedParseInfo(null);
                             setCleansingResult(null);
                             setSixStepReport(null);
@@ -4192,7 +4341,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                       </div>
 
                       {/* Ingestion Topic Selector for MDC Core (Unified Drop Down List for All Topics) */}
-                      {importDrawer === 'mdc_file' && (() => {
+                      {isMdcImport && (() => {
                         const selectedTargetTopic =
                           allMdcTopics.find((t) => t.domainId === importMeta.targetDomain) || allMdcTopics[0];
                         return (
@@ -4263,7 +4412,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                             type="text"
                             value={importMeta.datasetName}
                             onChange={(e) => setImportMeta({ ...importMeta, datasetName: e.target.value })}
-                            placeholder={importDrawer === 'mdc_file' ? 'เช่น ผลสำรวจคุณธรรมเชิงพื้นที่ปี 2567' : 'เช่น สถิติอุบัติเหตุจราจรรายจังหวัด'}
+                            placeholder={isMdcImport ? 'เช่น ผลสำรวจคุณธรรมเชิงพื้นที่ปี 2567' : 'เช่น สถิติอุบัติเหตุจราจรรายจังหวัด'}
                             style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                           />
                         </div>
@@ -4272,7 +4421,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                             หน่วยงานเจ้าของข้อมูล (Agency) *
                           </label>
-                          {importDrawer === 'file' ? (
+                          {!isMdcImport ? (
                             renderExternalAgencyPicker()
                           ) : (
                             <input
@@ -4285,7 +4434,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           )}
                         </div>
 
-                        {importDrawer === 'file' && (
+                        {!isMdcImport && (
                           <div>
                             <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                               เว็บไซต์แหล่งที่มา (Source Website URL)
@@ -4301,7 +4450,64 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                         )}
                       </div>
 
-                      {/* DRAG & DROP ZONE */}
+                      {/* UNSTRUCTURED AI TRANSFORM PANEL vs STRUCTURED FILE DRAG & DROP ZONE */}
+                      {isUnstructuredDrawer ? (
+                        <UnstructuredImportPanel
+                          scope={isMdcImport ? 'mdc_core' : 'external_agency'}
+                          datasetName={importMeta.datasetName}
+                          sourceAgency={importMeta.sourceAgency}
+                          onToast={showToast}
+                          onTransformed={(payload: UnstructuredTransformPayload) => {
+                            setUnstructuredMeta({
+                              duckdbTableName: payload.duckdbTableName,
+                              prompt: payload.prompt,
+                              columns: payload.columns,
+                              sourceFiles: payload.sourceFiles,
+                              extractionNotes: payload.result.extractionNotes,
+                              confidenceScore: payload.result.confidenceScore,
+                              modelUsed: payload.result.modelUsed
+                            });
+                            setUploadedFileName(payload.sourceFiles.join(', ') || payload.duckdbTableName);
+                            setUploadedParseInfo(null);
+                            setUploadedRawData(payload.rows);
+                            setCleansingResult(null);
+                            setSixStepReport(null);
+                            setSixStepPercents({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 });
+                            setSixStepActiveStep(0);
+                            setSixStepLiveLogs([]);
+                            setCleansingProgress(0);
+                            setIsCleansingAnimating(false);
+                            setRawPreviewPage(1);
+                            setCleansedPreviewPage(1);
+                            if (!importMeta.datasetName.trim() && payload.result.suggestedDatasetName) {
+                              setImportMeta((prev) => ({
+                                ...prev,
+                                datasetName: prev.datasetName.trim() || payload.result.suggestedDatasetName
+                              }));
+                            }
+                            if (!isMdcImport && !importMeta.sourceAgency.trim() && payload.result.suggestedAgency) {
+                              setImportMeta((prev) => ({
+                                ...prev,
+                                sourceAgency: prev.sourceAgency.trim() || payload.result.suggestedAgency
+                              }));
+                            }
+                          }}
+                          onRowsEdited={(nextRows, nextCols, nextTableName) => {
+                            setUploadedRawData(nextRows);
+                            setCleansingResult(null);
+                            setSixStepReport(null);
+                            setUnstructuredMeta((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    duckdbTableName: nextTableName || prev.duckdbTableName,
+                                    columns: nextCols
+                                  }
+                                : prev
+                            );
+                          }}
+                        />
+                      ) : (
                       <div
                         onDragOver={(e) => {
                           e.preventDefault();
@@ -4378,6 +4584,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                           </div>
                         )}
                       </div>
+                      )}
 
                       {/* STAGE 1: LIVE RAW DATA PREVIEW TABLE (Before Cleansing) + GATE 1 GATEKEEPER CARD */}
                       {uploadedRawData && uploadedRawData.length > 0 && !cleansingResult && !isCleansingAnimating && (
@@ -4988,9 +5195,14 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               onClick={() => {
                                 setUploadedRawData(null); setUploadedParseInfo(null);
                                 setCleansingResult(null);
+                                setSixStepReport(null);
                                 setUploadedFileName('');
                                 setCleansingProgress(0);
-                                fileInputRef.current?.click();
+                                if (!isUnstructuredDrawer) {
+                                  fileInputRef.current?.click();
+                                } else {
+                                  setUnstructuredMeta(null);
+                                }
                               }}
                               style={{
                                 padding: '10px 18px',
@@ -5003,7 +5215,7 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 cursor: 'pointer'
                               }}
                             >
-                              🔄 เลือกไฟล์อื่น
+                              {isUnstructuredDrawer ? '🔄 รีเซ็ตผลลัพธ์เพื่อปรับ Prompt ใหม่' : '🔄 เลือกไฟล์อื่น'}
                             </button>
 
                             <button
@@ -5013,7 +5225,9 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                 padding: '12px 28px',
                                 borderRadius: '12px',
                                 border: 'none',
-                                background: 'linear-gradient(135deg, #059669, #047857)',
+                                background: isUnstructuredDrawer
+                                  ? 'linear-gradient(135deg, #7c3aed, #059669)'
+                                  : 'linear-gradient(135deg, #059669, #047857)',
                                 color: '#ffffff',
                                 fontSize: '13px',
                                 fontWeight: 800,
@@ -5025,13 +5239,18 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                               }}
                             >
                               <CheckCircle2 size={16} />
-                              <span>💾 บันทึกชุดข้อมูลเข้าสู่คลัง (Ready for Synergy)</span>
+                              <span>
+                                {isUnstructuredDrawer
+                                  ? '🦆 บันทึกเป็นตาราง DuckDB + เข้าคลังหน่วยงาน (Ready for Synergy)'
+                                  : '💾 บันทึกชุดข้อมูลเข้าสู่คลัง (Ready for Synergy)'}
+                              </span>
                             </button>
                           </div>
                         </div>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* DRAWER 2: API SERVICE DRAWER (FORM + ACTIVE SCHEDULES + INLINE POSTGRESQL VIEWER) */}
                   {importDrawer === 'api' && (
@@ -6075,26 +6294,48 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                           ? 'ยังไม่มีชุดข้อมูลที่ผ่าน Clean 6 ขั้นตอนในหัวข้อนี้ (ลองสลับไปดูแท็บ "ทั้งหมด" หรือ "🟡 ข้อมูลดิบ" เพื่อกด Clean)'
                                           : `ยังไม่มีชุดข้อมูลในหัวข้อ "${domain.domainTitle}"`}
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenMdcImportForTopic(domain.domainId)}
-                                        style={{
-                                          padding: '9px 18px',
-                                          borderRadius: '10px',
-                                          border: 'none',
-                                          background: domain.color,
-                                          color: '#ffffff',
-                                          fontSize: '12px',
-                                          fontWeight: 800,
-                                          cursor: 'pointer',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '6px'
-                                        }}
-                                      >
-                                        <UploadCloud size={15} />
-                                        <span>📂 นำเข้าไฟล์ Excel/CSV เข้าหัวข้อนี้</span>
-                                      </button>
+                                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenMdcImportForTopic(domain.domainId, 'mdc_file')}
+                                          style={{
+                                            padding: '9px 18px',
+                                            borderRadius: '10px',
+                                            border: 'none',
+                                            background: domain.color,
+                                            color: '#ffffff',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px'
+                                          }}
+                                        >
+                                          <UploadCloud size={15} />
+                                          <span>📂 นำเข้าไฟล์ Excel/CSV เข้าหัวข้อนี้</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenMdcImportForTopic(domain.domainId, 'mdc_unstructured')}
+                                          style={{
+                                            padding: '9px 18px',
+                                            borderRadius: '10px',
+                                            border: '1.5px solid #7c3aed',
+                                            background: '#f5f3ff',
+                                            color: '#5b21b6',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px'
+                                          }}
+                                        >
+                                          <Sparkles size={15} />
+                                          <span>✨ นำเข้า Unstructured (ภาพ/PDF → AI)</span>
+                                        </button>
+                                      </div>
                                     </div>
                                   )}
 
@@ -7073,6 +7314,26 @@ export const DatasetManagementHubView: React.FC<DatasetManagementHubViewProps> =
                                         >
                                           <FileSpreadsheet size={14} />
                                           <span>📂 นำเข้าไฟล์ Excel/CSV เข้าหน่วยงานนี้</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenExternalImportForAgency(group.agency, group.website, 'unstructured')}
+                                          style={{
+                                            padding: '8px 16px',
+                                            borderRadius: '9px',
+                                            border: '1.5px solid #7c3aed',
+                                            background: '#f5f3ff',
+                                            color: '#5b21b6',
+                                            fontSize: '12px',
+                                            fontWeight: 800,
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px'
+                                          }}
+                                        >
+                                          <Sparkles size={14} />
+                                          <span>✨ นำเข้า Unstructured (ภาพ/PDF → AI)</span>
                                         </button>
                                         <button
                                           type="button"

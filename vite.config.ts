@@ -28,6 +28,7 @@ import {
   createAiGatewayEngine
 } from './aiGatewayEngine.mjs';
 import { createAgenticOrchestrator } from './agenticOrchestrator.mjs';
+import { createUnstructuredTransformEngine } from './unstructuredTransformEngine.mjs';
 
 function createPilotSqlitePlugin(): Plugin {
   const dataDir = path.resolve(process.cwd(), 'data');
@@ -74,6 +75,12 @@ function createPilotSqlitePlugin(): Plugin {
       platformLogEngine: devPlatformLogEngine
     });
     void devAgenticOrchestrator.seedDefaults();
+    const devUnstructuredEngine = createUnstructuredTransformEngine({
+      aiGatewayEngine: devAiGatewayEngine,
+      platformLogEngine: devPlatformLogEngine,
+      cwd: process.cwd(),
+      distDir: path.resolve(process.cwd(), 'dist')
+    });
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS pilot_agency_registrations (
@@ -738,6 +745,7 @@ function createPilotSqlitePlugin(): Plugin {
             !req.url.startsWith('/api/logs/ingest') &&
             !req.url.startsWith('/api/admin/logs') &&
             !req.url.startsWith('/api/ai/gateway') &&
+            !req.url.startsWith('/api/ai/unstructured-to-table') &&
             !req.url.startsWith('/api/admin/ai-providers') &&
             !req.url.startsWith('/api/admin/token-quota') &&
             !req.url.startsWith('/api/admin/ai-cache') &&
@@ -764,6 +772,16 @@ function createPilotSqlitePlugin(): Plugin {
 
           if (rawPathname === '/api/logs/ingest' || rawPathname.startsWith('/api/admin/logs')) {
             const handled = await devPlatformLogEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
+            if (handled) return;
+          }
+
+          if (
+            rawPathname === '/api/ai/unstructured-to-table' ||
+            rawPathname === '/api/duckdb/tables/register' ||
+            rawPathname === '/api/duckdb/tables' ||
+            rawPathname === '/api/duckdb/table'
+          ) {
+            const handled = await devUnstructuredEngine.handleHttpRequest(req, res, urlObj, readJsonBody);
             if (handled) return;
           }
 

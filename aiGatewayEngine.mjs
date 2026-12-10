@@ -858,6 +858,8 @@ export function createAiGatewayEngine({
     model = '',
     temperature = 0.2,
     maxTokens = 1800,
+    timeoutMs = 45000,
+    plugins = undefined,
     responseFormat = undefined,
     tools = undefined,
     toolChoice = undefined,
@@ -992,7 +994,10 @@ export function createAiGatewayEngine({
         payload.tools = tools;
         if (toolChoice) payload.tool_choice = toolChoice;
       }
-      // TOR 4.5.12: Enforce Zero-Data-Retention / No-Training on OpenRouter
+      if (cfg.activeProvider === 'openrouter' && Array.isArray(plugins) && plugins.length > 0) {
+        payload.plugins = plugins;
+      }
+      // Enforce Zero-Data-Retention / No-Training on OpenRouter
       if (cfg.activeProvider === 'openrouter' && cfg.enforceNoTraining) {
         payload.provider = {
           data_collection: 'deny',
@@ -1000,8 +1005,9 @@ export function createAiGatewayEngine({
         };
       }
 
+      const safeTimeout = Math.max(10000, Math.min(120000, Number(timeoutMs) || 45000));
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 45000);
+      const timeoutId = setTimeout(() => controller.abort(), safeTimeout);
       try {
         const resp = await fetch(endpointUrl, {
           method: 'POST',

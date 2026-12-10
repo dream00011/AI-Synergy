@@ -23,7 +23,7 @@ export interface DatasetPoolItem {
   id: string; // e.g. 'mdc_moral_national_overview'
   name: string;
   category: string;
-  sourceType: 'DuckDB' | 'SQLite' | 'External API' | 'CSV/Excel';
+  sourceType: 'DuckDB' | 'SQLite' | 'External API' | 'CSV/Excel' | 'AI Unstructured (DuckDB)';
   sourceAgency: string;
   rowCount: number;
   columnCount: number;
@@ -701,6 +701,7 @@ export function getTableDatabaseEngine(tableName: string): DatabaseEngineType {
   if (
     tableName.startsWith('mdc_moral_') ||
     tableName.startsWith('mdc_lifecapital_') ||
+    tableName.startsWith('mdc_ai_') ||
     tableName.startsWith('ext_') ||
     tableName.startsWith('moral_lecturers_') ||
     tableName.startsWith('moral_credit_')

@@ -30,6 +30,7 @@ COPY --from=builder /app/platformLogEngine.mjs ./platformLogEngine.mjs
 COPY --from=builder /app/aiGatewayEngine.mjs ./aiGatewayEngine.mjs
 COPY --from=builder /app/agentToolsRegistry.mjs ./agentToolsRegistry.mjs
 COPY --from=builder /app/agenticOrchestrator.mjs ./agenticOrchestrator.mjs
+COPY --from=builder /app/unstructuredTransformEngine.mjs ./unstructuredTransformEngine.mjs
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/data ./data_seed
 
