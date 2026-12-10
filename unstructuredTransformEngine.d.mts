@@ -25,6 +25,11 @@ export interface UnstructuredTransformEngine {
     actorId?: string,
     traceId?: string
   ) => Record<string, any>;
+  deleteDuckDbTableRecord: (
+    rawName: string,
+    actorId?: string,
+    traceId?: string
+  ) => Record<string, any>;
   getMergedDuckDbTablesIndex: () => Record<string, any>;
   getMergedDuckDbTable: (tableName: string) => string | null;
 }

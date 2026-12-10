@@ -278,6 +278,13 @@ export function createUnstructuredTransformEngine({
     ).trim();
     const sourceUrl = String(payload.sourceUrl || payload.sourceWebsite || '').trim();
     const rowsInput = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rowsInput.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'กรุณาระบุข้อมูลอย่างน้อย 1 แถว (rows) ก่อนลงทะเบียนตาราง DuckDB'
+      };
+    }
 
     // Resolve columns and DuckDB types
     const colOrder = [];
@@ -407,6 +414,57 @@ export function createUnstructuredTransformEngine({
       rowCount: normalizedRows.length,
       columnCount: columns.length
     };
+  }
+
+  /**
+   * Deletes a dynamically registered AI analytical table from persistent data/duckdb_tables/.
+   * Static built-in 20 tables are protected and cannot be deleted via this endpoint.
+   */
+  function deleteDuckDbTableRecord(rawName, actorId = 'admin', traceId = '') {
+    const safeName = String(rawName || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeName) {
+      return { ok: false, status: 400, error: 'กรุณาระบุชื่อตารางที่ต้องการลบ' };
+    }
+    const targetFile = path.resolve(persistentDuckDir, `${safeName}.json`);
+    const persistentIdxPath = path.resolve(persistentDuckDir, 'index.json');
+    const curIdx = readJsonFileSafe(persistentIdxPath);
+    const hadInIdx = Array.isArray(curIdx?.tables) && curIdx.tables.some((t) => t.tableName === safeName);
+    const hadFile = fs.existsSync(targetFile);
+    if (!hadFile && !hadInIdx) {
+      return { ok: false, status: 404, error: `ไม่พบตารางแบบไดนามิก "${safeName}" ในคลัง DuckDB` };
+    }
+    try {
+      if (hadFile) fs.unlinkSync(targetFile);
+    } catch {}
+    if (curIdx && Array.isArray(curIdx.tables)) {
+      const remaining = curIdx.tables.filter((t) => t.tableName !== safeName);
+      const nextIdx = {
+        ...curIdx,
+        updatedAt: new Date().toISOString(),
+        totalTables: remaining.length,
+        tables: remaining
+      };
+      ensureDirSafe(persistentDuckDir);
+      fs.writeFileSync(persistentIdxPath, JSON.stringify(nextIdx, null, 2), 'utf8');
+    }
+    // Also clean dev mirror ONLY for dynamic AI tables (mdc_ai_ / ext_ai_)
+    if (/^(mdc_ai_|ext_ai_)/.test(safeName)) {
+      try {
+        const pubFile = path.resolve(publicDuckDir, `${safeName}.json`);
+        if (fs.existsSync(pubFile)) fs.unlinkSync(pubFile);
+      } catch {}
+    }
+    platformLogEngine?.enqueue({
+      trace_id: traceId || undefined,
+      category: 'etl',
+      level: 'INFO',
+      action: 'ETL_DUCKDB_TABLE_DELETED',
+      message: `ลบตารางวิเคราะห์ DuckDB แบบไดนามิก "${safeName}" ออกจากคลังข้อมูลแล้ว`,
+      actor_id: actorId,
+      actor_role: 'admin',
+      metadata: { tableName: safeName }
+    });
+    return { ok: true, status: 200, deletedTable: safeName };
   }
 
   /**
@@ -761,9 +819,21 @@ export function createUnstructuredTransformEngine({
         const body = await readJsonBody(req);
         const actorId = String(body.actorId || req.headers['x-actor-id'] || 'admin').trim();
         const result = registerDuckDbTableRecord(body, actorId, traceId);
-        sendJson(res, 200, result);
+        sendJson(res, result.status || (result.ok ? 200 : 400), result);
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || 'Failed to register DuckDB table' });
+      }
+      return true;
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/duckdb/table') {
+      try {
+        const tableName = urlObj.searchParams.get('name') || '';
+        const actorId = String(req.headers['x-actor-id'] || 'admin').trim();
+        const result = deleteDuckDbTableRecord(tableName, actorId, traceId);
+        sendJson(res, result.status || (result.ok ? 200 : 400), result);
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: err?.message || 'Failed to delete DuckDB table' });
       }
       return true;
     }
@@ -794,6 +864,7 @@ export function createUnstructuredTransformEngine({
     handleHttpRequest,
     transformUnstructuredToTable,
     registerDuckDbTableRecord,
+    deleteDuckDbTableRecord,
     getMergedDuckDbTablesIndex,
     getMergedDuckDbTable
   };
